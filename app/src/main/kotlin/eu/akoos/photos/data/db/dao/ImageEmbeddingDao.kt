@@ -73,6 +73,11 @@ interface ImageEmbeddingDao {
     @Query("SELECT photoKey FROM image_embedding WHERE userId = :userId")
     suspend fun scannedKeysForUser(userId: String): List<String>
 
+    /** The photo keys whose stored blob is exactly [embedding], which with the walk's zero-vector blob
+     *  names the photos settled as tombstones. */
+    @Query("SELECT photoKey FROM image_embedding WHERE userId = :userId AND embedding = :embedding")
+    suspend fun keysWithEmbedding(userId: String, embedding: ByteArray): List<String>
+
     /** How many photos are embedded for the account, so the indexer can report progress. */
     @Query("SELECT COUNT(*) FROM image_embedding WHERE userId = :userId")
     suspend fun countForUser(userId: String): Int

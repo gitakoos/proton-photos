@@ -44,12 +44,12 @@ import eu.akoos.photos.domain.ocr.TextReadStage
 import eu.akoos.photos.domain.ocr.TextRecognizer
 import eu.akoos.photos.domain.ocr.cleanTextBlocks
 import eu.akoos.photos.domain.ocr.looksReadable
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,7 +86,10 @@ sealed interface OcrModelPreparation {
  * owns this instance calls when it leaves the screen. [close] terminates a run that is already inside
  * the runtime before it releases anything, so a native session is never freed underneath one.
  */
-class OnnxTextRecognizer(context: Context) : TextRecognizer {
+class OnnxTextRecognizer(
+    context: Context,
+    private val runDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : TextRecognizer {
 
     private val appContext = context.applicationContext
     private val models = OcrModelManager(appContext)
@@ -149,21 +152,38 @@ class OnnxTextRecognizer(context: Context) : TextRecognizer {
     suspend fun recognize(
         bitmap: Bitmap,
         onStage: (TextReadStage) -> Unit,
-    ): List<RecognizedTextBlock> = withContext(Dispatchers.IO) {
+    ): List<RecognizedTextBlock> = recognizeIfReady(bitmap, onStage).orEmpty()
+
+    /**
+     * As [recognize], but null when no read ran at all: a model missing from the device, or this
+     * instance already closed. Never downloads. An empty list then means the photo holds no text, which
+     * a caller storing the answer has to be able to tell from a read that never happened.
+     */
+    suspend fun recognizeIfReady(
+        bitmap: Bitmap,
+        onStage: (TextReadStage) -> Unit = {},
+    ): List<RecognizedTextBlock>? = withContext(runDispatcher) {
         // Reached only after prepare() reported Ready. Resolving again rather than trusting that is
         // what keeps a model deleted between the two from being handed to the runtime.
-        val detection = models.onDisk(OcrModelComponent.Detection) ?: return@withContext emptyList()
-        val recognition = models.onDisk(OcrModelComponent.Recognition) ?: return@withContext emptyList()
+        val detection = models.onDisk(OcrModelComponent.Detection) ?: return@withContext null
+        val recognition = models.onDisk(OcrModelComponent.Recognition) ?: return@withContext null
 
         val run = OnnxCancellation()
         activeRun = run
         // A model run is one blocking native call, so cancelling this coroutine cannot interrupt it
-        // on its own. Terminating the run from the completion handler is what makes a page swipe
-        // drop work that has already started.
-        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { run.cancel() }
+        // on its own, and a completion handler would only fire once that call had returned. A sibling
+        // that wakes on the cancellation itself terminates the run, which is what makes a page swipe
+        // or a timeout drop work that has already started.
+        val cancelWatch = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                run.cancel()
+            }
+        }
         try {
             sessionGate.withLock {
-                if (closed) return@withLock emptyList()
+                if (closed) return@withLock null
                 onStage(TextReadStage.Detecting)
                 val found = openDetector(detection).detect(bitmap, run)
                 // The reading half is opened only once there is something to read: a photo with no
@@ -174,7 +194,7 @@ class OnnxTextRecognizer(context: Context) : TextRecognizer {
                 readBlocks(bitmap, capped(found), run)
             }
         } finally {
-            cancelHandle.dispose()
+            cancelWatch.cancel()
             if (activeRun === run) activeRun = null
         }
     }

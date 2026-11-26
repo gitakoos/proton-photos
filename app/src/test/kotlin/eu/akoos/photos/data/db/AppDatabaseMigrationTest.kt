@@ -1859,8 +1859,32 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrations_registerEveryStepUpToV60() {
-        for (from in 48..59) {
+    fun migrate_v60_to_v61_createsThePhotoTextTable() {
+        Migrations.MIGRATION_60_61.migrate(db)
+
+        db.execSQL("INSERT INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', 'tofu', 1)")
+        db.execSQL("INSERT OR REPLACE INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', '', 2)")
+        db.query("SELECT text, modelVersion FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per photo, the newer read replacing the older", "", cur.getString(0))
+            assertEquals(2, cur.getInt(1))
+            assertTrue(!cur.moveToNext())
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'photo_text' AND name NOT LIKE 'sqlite_%'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("index_photo_text_userId", cur.getString(0))
+        }
+
+        Migrations.MIGRATION_60_61.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("running the step again keeps the rows", 1, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrations_registerEveryStepUpToV61() {
+        for (from in 48..60) {
             assertTrue("$from -> ${from + 1}", Migrations.ALL.any { it.startVersion == from && it.endVersion == from + 1 })
         }
     }

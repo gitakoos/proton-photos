@@ -84,7 +84,7 @@ class CloudPhotoReplacementTest {
     private fun replacementWith(live: Boolean) = CloudPhotoReplacement(
         context,
         cloud,
-        CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+        CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
     ) { _, _ -> live }
 
     private fun passThrough() = CloudPhotoReplacement.Prepare { working ->
@@ -110,7 +110,7 @@ class CloudPhotoReplacementTest {
     fun `a resume whose copy cannot be checked keeps the original and fails for a retry`() = runTest {
         val unreachable = CloudPhotoReplacement(
             context, cloud,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         ) { _, _ -> error("offline") }
 
         val result = unreachable.replace(userId, photo, passThrough(), resumeUploadedLinkId = "copy")

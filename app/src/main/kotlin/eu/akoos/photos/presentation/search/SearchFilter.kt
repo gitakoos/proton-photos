@@ -66,6 +66,14 @@ internal object SearchFilter {
             .replace(MARK_REGEX, "")
             .replace('\u0131', 'i')
 
+    /** [text] with every run of whitespace made one space and none at either end: the shape the text read
+     *  off a photo is stored in, and the shape a quoted term is compared to it in. */
+    fun textPhrase(text: String): String = text.trim().replace(SPACES, " ")
+
+    /** [lines] of text read off a photo, in reading order, as stored for quoted terms: folded and joined
+     *  by single spaces, so a phrase that wraps onto the next line still matches. */
+    fun foldedPhotoText(lines: List<String>): String = textPhrase(fold(lines.joinToString(" ")))
+
     /** [q] without its last [count] words, the rest joined by single spaces (a quoted span kept as
      *  typed): what a picked suggestion leaves of the text that spelled it. */
     fun dropLastWords(q: String, count: Int): String =
@@ -109,6 +117,8 @@ internal object SearchFilter {
      * heart lives on the device rather than in Drive. [foldedLabels] holds each labelled photo's
      * labels, pre-folded by [foldLabels], so a typed word finds a photo by its label too, and
      * [foldedPlaces] its city and country by the key of its stored location ([placesOf]).
+     * [photoTextMatches] holds, for each quoted term, the keys of the photos whose stored text holds it:
+     * a quoted term also matches a photo that shows those words, an unquoted one never does.
      */
     fun apply(
         items: List<GalleryItem>,
@@ -124,12 +134,13 @@ internal object SearchFilter {
         foldedPlaces: Map<String, String> = emptyMap(),
         scoped: Boolean = false,
         labelIndex: Map<String, Set<String>> = emptyMap(),
+        photoTextMatches: Map<String, Set<String>> = emptyMap(),
     ): List<GalleryItem> {
         val qTrimmed = q.trim()
         // Commas separate alternatives ("beach, sunset" finds a photo that matches either), and the words
         // of one alternative must all match ("beach june"). Commas and spaces alone are no query. A quoted
         // span is one term matched as typed.
-        val alternatives = SearchQuery.alternatives(qTrimmed)
+        val alternatives = SearchQuery.terms(qTrimmed)
         if (nothingAsked(if (alternatives.isEmpty()) "" else qTrimmed, filter, category, personSelected = personPhotoKeys != null, scoped = scoped)) {
             return emptyList()
         }
@@ -153,21 +164,23 @@ internal object SearchFilter {
                 var haystack: String? = null
                 var described: String? = null
                 var best = NO_MATCH
+                val shows = { term: SearchQuery.Term -> term.quoted && photoShows(item, term.text, photoTextMatches) }
                 for (words in alternatives) {
-                    val tier = if (words.all { foldedName.contains(it) }) {
+                    val tier = if (words.all { foldedName.contains(it.text) }) {
                         TIER_NAME
                     } else {
                         val full = haystack
                             ?: searchHaystack(item, cal, foldedMonths, foldedCategoryNames, foldedLabels, foldedPlaces)
                                 .also { haystack = it }
-                        if (!words.all { foldedName.contains(it) || full.contains(it) }) {
+                        if (!words.all { foldedName.contains(it.text) || full.contains(it.text) || shows(it) }) {
                             NO_MATCH
                         } else {
-                            // What the user attached or the photo's place says, as opposed to a date or a type.
+                            // What the user attached, the photo's place or the words on it say, as opposed to a
+                            // date or a type.
                             val text = described
                                 ?: listOfNotNull(labelsOf(item, foldedLabels), placesOf(item, foldedPlaces))
                                     .joinToString(FIELD.toString()).also { described = it }
-                            if (text.isNotEmpty() && words.all { foldedName.contains(it) || text.contains(it) }) {
+                            if (words.all { foldedName.contains(it.text) || (text.isNotEmpty() && text.contains(it.text)) || shows(it) }) {
                                 TIER_DESCRIBED
                             } else {
                                 TIER_METADATA
@@ -321,6 +334,14 @@ internal object SearchFilter {
             labelsOf(item, foldedLabels)?.let { append(FIELD); append(it) }
             placesOf(item, foldedPlaces)?.let { append(FIELD); append(it) }
         }
+    }
+
+    /** Whether the text read off [item], under any key it may sit under, holds [term]: [photoTextMatches]
+     *  maps each quoted term to the keys of the photos whose text does. */
+    fun photoShows(item: GalleryItem, term: String, photoTextMatches: Map<String, Set<String>>): Boolean {
+        val keys = photoTextMatches[term] ?: return false
+        if (keys.isEmpty()) return false
+        return LabelKeyReconciler.keysFor(item).any { it in keys }
     }
 
     /** [item]'s folded city and country from [foldedPlaces], read under the keys its stored location may

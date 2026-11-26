@@ -67,4 +67,22 @@ class SearchQueryTest {
     fun `stripping removes only the quote marks`() {
         assertEquals("Anna's trip", SearchQuery.stripped("“Anna's trip”"))
     }
+    @Test
+    fun `a quoted span is marked quoted and a bare word is not`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("smoked tofu", quoted = true), SearchQuery.Term("june", quoted = false))),
+            SearchQuery.terms("\"Smoked Tofu\" june"),
+        )
+    }
+
+    @Test
+    fun `an unclosed quote marks the rest of the query quoted`() {
+        assertEquals(listOf(listOf(SearchQuery.Term("tofu", quoted = true))), SearchQuery.terms("„tofu"))
+    }
+
+    @Test
+    fun `the quoted terms of a query are folded and exclude its bare words`() {
+        assertEquals(setOf("cafe", "smoked tofu"), SearchQuery.quotedTerms("\"Café\" beach, «Smoked Tofu»"))
+        assertTrue(SearchQuery.quotedTerms("beach june").isEmpty())
+    }
 }

@@ -31,15 +31,22 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import androidx.datastore.preferences.core.Preferences
 import androidx.exifinterface.media.ExifInterface
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.crypto.DecryptPriority
 import eu.akoos.photos.crypto.DecryptPriorityContext
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.ml.backgroundMlThreadFactory
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
+import eu.akoos.photos.data.db.entity.PhotoTextEntity
+import eu.akoos.photos.data.ocr.InteractiveTextReads
+import eu.akoos.photos.data.ocr.OcrModelComponent
+import eu.akoos.photos.data.ocr.OcrModelManager
+import eu.akoos.photos.data.ocr.OnnxTextRecognizer
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.repository.drive.PhotoDownloadService
@@ -48,6 +55,7 @@ import eu.akoos.photos.data.repository.drive.ThumbnailDecryptScheduler
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
+import eu.akoos.photos.presentation.search.SearchFilter
 import eu.akoos.photos.service.SemanticIndexingService
 import eu.akoos.photos.util.DeviceHealthPolicy
 import eu.akoos.photos.util.GuardedSessionHolder
@@ -207,15 +215,6 @@ internal fun semanticRekeyPairs(
         .toList()
 
 /**
- * The photos the walk still has to embed: every item whose [GalleryItem.stableId] holds no row yet. A
- * backed-up photo is keyed by its Drive linkId, the same key an embedding imported from another device's
- * shared backup carries, so an imported row counts as embedded and the photo is never embedded again here.
- * Pure so the walk's filter is unit-tested without a database.
- */
-internal fun semanticPendingItems(items: List<GalleryItem>, embeddedKeys: Set<String>): List<GalleryItem> =
-    items.filter { it.stableId !in embeddedKeys }
-
-/**
  * Mirrors a landed backup re-key into the walk's skip set: each device key no longer holds a row and
  * each cloud key does (moved there, or kept there), so the Synced photo reads as embedded and is not
  * queued for a second embedding.
@@ -273,6 +272,7 @@ class SemanticIndexingScheduler @Inject constructor(
     private val mlWalkGate: MlWalkGate,
     // Read only when a walk's tail is about to start another pass, to check the account is still signed in.
     private val accountManager: Provider<AccountManager>,
+    private val photoTextDao: PhotoTextDao,
 ) {
     /** Own scope so an unpause kick and the settings watcher outlive the caller that triggered them. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -301,6 +301,9 @@ class SemanticIndexingScheduler @Inject constructor(
     private val abandonCap = MlAbandonCap()
 
     private val semanticModelManager by lazy { SemanticModelManager(context) }
+
+    /** Only ever asked what is on disk: the walk never fetches the text reader's models. */
+    private val ocrModelManager by lazy { OcrModelManager(context) }
 
     /** A zero-vector blob written as a tombstone for a decode-unloadable photo, so it is recorded
      *  embedded (and skipped next pass) without a re-decode. All-zero bytes are 512 little-endian zero
@@ -334,6 +337,10 @@ class SemanticIndexingScheduler @Inject constructor(
      *  resets to not-paused on a fresh process (turning the feature off is the durable off switch). */
     @Volatile private var paused = false
 
+    /** False once Copy text is switched off, so a pass that set out to read text stops at its next photo.
+     *  Whether a pass reads text at all is decided at its start ([textReadingOn]). */
+    @Volatile private var textNotSwitchedOff = true
+
     /** The user's "download full-res on Wi-Fi only" choice (default on). When off, the background walk may
      *  fetch cloud full-res over mobile data too, instead of stalling at the on-device photos off Wi-Fi. */
     @Volatile private var fullresWifiOnly = true
@@ -360,9 +367,19 @@ class SemanticIndexingScheduler @Inject constructor(
     /** Keep [aiEnabled] current so a mid-walk toggle is seen on the next per-photo check. */
     private fun watchSettings() {
         scope.launch {
+            var textWasOn: Boolean? = null
             context.settingsDataStore.data.collect { prefs ->
                 aiEnabled = prefs[SettingsKeys.AI_FEATURES_ENABLED] == true && prefs[SettingsKeys.SEMANTIC_ENABLED] == true
                 fullresWifiOnly = prefs[SettingsKeys.FULLRES_WIFI_ONLY] ?: true
+                textNotSwitchedOff = prefs[SettingsKeys.OCR_ENABLED] != false
+                val textOn = prefs[SettingsKeys.OCR_ENABLED] == true
+                // Copy text turned on (by the user, or by its finished model download) after the index
+                // settled: a finished walk would not look again until the next trigger, so start the pass
+                // that reads the photos' text now.
+                if (textWasOn == false && textOn && _progress.value.state == SemanticIndexingState.Done) {
+                    scope.launch { restartIfCurrent(restart.lastUserId) }
+                }
+                textWasOn = textOn
             }
         }
     }
@@ -385,7 +402,8 @@ class SemanticIndexingScheduler @Inject constructor(
     }
 
     /**
-     * Embed every not-yet-embedded photo for [userId], newest listing first. A no-op (with the state set
+     * Embed every not-yet-embedded photo for [userId], newest listing first, and while Copy text is on
+     * read the text of every photo not read yet from the same decoded frame. A no-op (with the state set
      * accordingly) when the AI features or semantic search are off, when the user has paused indexing, or
      * when the image model is not on the device yet (a later trigger retries once it is). Safe to call
      * repeatedly; overlapping calls collapse to one walk.
@@ -408,6 +426,8 @@ class SemanticIndexingScheduler @Inject constructor(
         // that writes any keeps the auto-continue going and a pass that writes none stops cleanly. Zero
         // also means no progress (off Wi-Fi, every attempt failed transiently, or nothing is due).
         val embeddedThisPass = AtomicInteger(0)
+        // Text rows written this pass, headway for the auto-continue just as an embedding is.
+        val readThisPass = AtomicInteger(0)
         // What this pass's loads came to: files each transient failure for a backoff, and counts the
         // photos left over the download budget.
         val tally = SourcePassTally(retryBook, rescanGuard)
@@ -436,14 +456,22 @@ class SemanticIndexingScheduler @Inject constructor(
             // embedding follows it there before the pending set is taken, instead of the walk
             // embedding the photo a second time.
             rekeyBackedUpPhotos(account, items, alreadyScanned)
-            val pending = semanticPendingItems(items, alreadyScanned)
-            val total = pending.size
+            rekeyBackedUpText(account, items)
+            val readText = textReadingOn(prefs)
+            val readKeys = if (!readText) emptySet() else runCatching {
+                photoTextDao.readKeysForUser(account, PHOTO_TEXT_MODEL_VERSION).toHashSet()
+            }.getOrDefault(HashSet())
+            val tombstoneKeys = if (!readText) emptySet() else runCatching {
+                imageEmbeddingDao.keysWithEmbedding(account, tombstoneBlob).toHashSet()
+            }.getOrDefault(HashSet())
+            val pending = semanticWorkItems(items, alreadyScanned, readText, readKeys, tombstoneKeys)
+            val total = pending.count { it.embed }
             // Progress is cumulative across the auto-continue passes, not per pass: the total is the whole
             // library and the indexed value is how many photos have been embedded so far, so the bar climbs
             // steadily to full instead of resetting each pass.
             val libraryTotal = items.size
             val scannedBefore = libraryTotal - total
-            if (total == 0) {
+            if (pending.isEmpty()) {
                 retryBook.clear()
                 rescanGuard.clear()
                 _progress.value = SemanticIndexingProgress(SemanticIndexingState.Done, libraryTotal, libraryTotal)
@@ -452,7 +480,7 @@ class SemanticIndexingScheduler @Inject constructor(
             // Never-tried photos go first, then at most SOURCE_RETRIES_PER_PASS of the retries that are due,
             // so photos that keep failing can never take the pass's download budget from ones not yet
             // tried; a retry not yet due sits this pass out.
-            val planned = retryBook.planPass(pending, { it.stableId }, SystemClock.elapsedRealtime(), SOURCE_RETRIES_PER_PASS).queue
+            val planned = retryBook.planPass(pending, { it.key }, SystemClock.elapsedRealtime(), SOURCE_RETRIES_PER_PASS).queue
             // Once this process has abandoned its cap of sessions, the walk opens no more: the pass embeds
             // nothing and settles until the next process resumes it.
             val halted = abandonCap.reached()
@@ -463,13 +491,16 @@ class SemanticIndexingScheduler @Inject constructor(
             // Host a large first pass in a foreground service so it survives the app being swiped from
             // Recents; the service only reports progress and re-triggers, the walk and all gating stay
             // here. A redundant start on the already-running service is a no-op.
-            if (queue.size >= SEMANTIC_INDEX_FOREGROUND_THRESHOLD) {
+            if (queue.count { it.embed } >= SEMANTIC_INDEX_FOREGROUND_THRESHOLD) {
                 SemanticIndexingService.start(context, userId)
             }
 
             // Reassignable holder: a per-item inference timeout abandons the wedged session (leaks it rather
             // than closing it under a live native call) and opens a fresh one for the next item.
             val ml = SemanticMl { ClipImageEncoder(modelFile) }
+            // This pass's own reader on the background pool, never the viewer's, so Copy text never waits
+            // behind it; its sessions open on the first photo with text and close with the pass.
+            val reader = if (readText && queue.any { it.read }) PassReader(OnnxTextRecognizer(context, mlDispatcher)) else null
             val cursor = AtomicInteger(0)
             val processed = AtomicInteger(0)
             val decryptBudget = AtomicInteger(MAX_COLD_DECRYPTS_PER_PASS)
@@ -500,17 +531,17 @@ class SemanticIndexingScheduler @Inject constructor(
                                 if (!active()) break
                                 val i = cursor.getAndIncrement()
                                 if (i >= queue.size) break
-                                val item = queue[i]
+                                val work = queue[i]
                                 try {
-                                    indexOne(item, userId, ml, decryptBudget, embeddedThisPass, tally)
+                                    indexOne(work, userId, ml, reader, decryptBudget, embeddedThisPass, readThisPass, tally)
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {
                                     SemanticDiagnostics.recordEmbedFailure()
                                     // A photo whose embed threw waits out a backoff like any transient failure,
                                     // rather than heading the next pass again.
-                                    tally.stayed(item.stableId, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
-                                    Log.w(TAG, "index ${item.stableId} failed: ${e.message}")
+                                    tally.stayed(work.key, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
+                                    Log.w(TAG, "index ${work.key} failed: ${e.message}")
                                 }
                                 val done = processed.incrementAndGet()
                                 if (done % PROGRESS_STRIDE == 0 || done >= queue.size) {
@@ -529,6 +560,7 @@ class SemanticIndexingScheduler @Inject constructor(
                 // in flight returns. An abandoned one closes itself when its wedged run ends, so no session
                 // is freed while a native call still uses it.
                 ml.close()
+                reader?.recognizer?.close()
                 if (gated) mlWalkGate.release(MlRail.SEMANTIC)
             }
             SemanticDiagnostics.recordPass(embeddedThisPass.get(), SystemClock.elapsedRealtime() - passStart)
@@ -543,7 +575,7 @@ class SemanticIndexingScheduler @Inject constructor(
                 paused || stopRequested -> SemanticIndexingProgress(SemanticIndexingState.Paused, indexedNow, libraryTotal)
                 // A re-kick is coming (this pass wrote a row, or a restart is already queued), so stay
                 // Running to match the tail re-kick below and not flap the foreground service.
-                embeddedThisPass.get() - tally.repeats > 0 || restart.isRequested() -> SemanticIndexingProgress(SemanticIndexingState.Running, indexedNow, libraryTotal)
+                embeddedThisPass.get() + readThisPass.get() - tally.repeats > 0 || restart.isRequested() -> SemanticIndexingProgress(SemanticIndexingState.Running, indexedNow, libraryTotal)
                 // A full pass that embedded nothing and is not paused means the remainder can't be
                 // processed right now (deferred off Wi-Fi, every attempt failed transiently, or every photo
                 // left waits out a retry backoff). There is no immediate re-kick in that case, so settle to
@@ -562,7 +594,7 @@ class SemanticIndexingScheduler @Inject constructor(
             // due. A resume is for the account last asked for, a continuation for this walk's own, and either
             // starts only while that account is still the one signed in ([restartIfCurrent]).
             val resume = restart.take()
-            if (resume || (active() && embeddedThisPass.get() - tally.repeats > 0)) {
+            if (resume || (active() && embeddedThisPass.get() + readThisPass.get() - tally.repeats > 0)) {
                 val next = if (resume) restart.lastUserId else userId
                 scope.launch { restartIfCurrent(next) }
             } else if (active() && !abandonCap.reached()) {
@@ -633,7 +665,7 @@ class SemanticIndexingScheduler @Inject constructor(
     }
 
     /**
-     * Stop any running walk and drop this account's embeddings. Called on sign-out just as the other
+     * Stop any running walk and drop this account's embeddings and the text read off its photos. Called on sign-out just as the other
      * per-account rows are wiped: image embeddings are private derived data, so they leave with the
      * session rather than lingering for the next account. A restart held for the walk's tail goes too, so
      * that tail starts no pass for the account that is leaving.
@@ -651,35 +683,46 @@ class SemanticIndexingScheduler @Inject constructor(
         ThemeCacheFiles.deleteAssignments(context, userId?.id ?: PhotoLocationEntity.LOCAL_USER)
         runCatching { imageEmbeddingDao.deleteAllForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
             .onFailure { Log.w(TAG, "embedding wipe on reset failed: ${it.message}") }
+        runCatching { photoTextDao.deleteAllForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
+            .onFailure { Log.w(TAG, "photo text wipe on reset failed: ${it.message}") }
     }
 
     /**
-     * Embed one photo and write its row. A source that loaded is encoded under [mlLock] and its vector
-     * stored. A source that never loaded is tombstoned only when it will not load next pass either (a
-     * corrupt local file, a deterministic decode/decrypt wedge, or a cloud original permanently
-     * unavailable), so it is skipped next pass; a transient miss (a failed or slow download) writes
-     * nothing and waits out a backoff, and a defer (off Wi-Fi, out of budget) stays pending. An inference
-     * that wedges past the watchdog abandons the session and also waits out a backoff. [tally] learns
-     * what the load came to. Bounded source in, recycled on the way out.
+     * Does one photo's share of the pass and writes its rows. A source that loaded is embedded under
+     * [mlLock] when [SemanticWork.embed] asks and read by [reader] when [SemanticWork.read] does, both from
+     * the same bounded bitmap, recycled once the last of the two lets go of it. A source that never loaded
+     * is settled only when it will not load next pass either (a corrupt local file, a deterministic
+     * decode/decrypt wedge, or a cloud original permanently unavailable): a photo still to embed gets a
+     * zero-vector tombstone, a read-only photo an empty text row and never an embedding. A transient miss
+     * (a failed or slow download) writes nothing and waits out a backoff, and a defer (off Wi-Fi, out of
+     * budget) stays pending. An inference that wedges past the watchdog abandons the session and also
+     * waits out a backoff, as does a read that fails short of [PHOTO_TEXT_READ_ATTEMPTS]. [tally] learns
+     * one outcome per photo.
      */
     private suspend fun indexOne(
-        item: GalleryItem,
+        work: SemanticWork,
         userId: UserId?,
         ml: SemanticMl,
+        reader: PassReader?,
         decryptBudget: AtomicInteger,
         embeddedThisPass: AtomicInteger,
+        readThisPass: AtomicInteger,
         tally: SourcePassTally,
     ) {
         if (!active()) return
+        val item = work.item
+        val read = work.read && reader != null && textNotSwitchedOff
+        if (!work.embed && !read) return
         // Background semantic indexing yields the process-global crypto gate to interactive decrypts.
         withContext(DecryptPriorityContext(DecryptPriority.BACKGROUND)) {
-            val photoKey = item.stableId
+            val photoKey = work.key
+            val account = account(userId)
             val loadTimedOut = AtomicBoolean(false)
             val missNote = SourceMissNote()
             val source = loadSource(item, userId, decryptBudget, loadTimedOut, missNote) ?: run {
                 // No source this pass. A device file that opens but will not decode, one whose
                 // decode/decrypt wedged past its watchdog, or a cloud item the load reports permanently
-                // unavailable, will not load next pass either, so tombstone it rather than fetch or
+                // unavailable, will not load next pass either, so settle it rather than fetch or
                 // re-decode it every pass. A transient failure (a device file that could not be opened, a
                 // download timeout kept off loadTimedOut) waits out a backoff; a cloud item deferred off
                 // Wi-Fi or out of budget stays pending for a later pass.
@@ -691,52 +734,150 @@ class SemanticIndexingScheduler @Inject constructor(
                     val permanent = item !is GalleryItem.LocalOnly && miss == SourceMiss.PERMANENT
                     if (permanent) SemanticDiagnostics.recordPermanentSkip()
                     tally.movedOn(photoKey, permanent)
-                    writeRow(account(userId), photoKey, tombstoneBlob, embeddedThisPass)
+                    if (work.embed) {
+                        writeRow(account, photoKey, tombstoneBlob, embeddedThisPass)
+                    } else {
+                        writeText(account, photoKey, "", readThisPass)
+                    }
                 } else {
                     tally.stayed(photoKey, miss, SystemClock.elapsedRealtime())
                 }
                 return@withContext
             }
-            // Bound the native inference: one wedged ONNX run must not pin the shared lock and freeze every
-            // worker. On a timeout control returns here, mlLock releases, the wedged session is ABANDONED
-            // (closed only once that native call returns), and the next item opens a fresh one. The detached
-            // block owns [source] and recycles it in its own finally, so a leaked run keeps a valid bitmap.
-            val vector = mlLock.withLock {
-                // A photo that waited here while the process abandoned its cap of sessions opens no new one:
-                // it stays pending for the next process.
-                if (abandonCap.reached()) {
-                    if (!source.isRecycled) source.recycle()
-                    return@withContext
-                }
-                // The lease is released when the detached run ends, so the session is never closed under
-                // it, even once the walk is cancelled mid-run.
-                val lease = ml.beginRun()
-                val encoder = lease.value
-                val completed = boundedRun(ML_TIMEOUT_MS, mlDispatcher, onRunEnd = lease.release) {
-                    try {
-                        encoder.encode(source)
-                    } finally {
-                        if (!source.isRecycled) source.recycle()
-                    }
-                }
-                if (completed == null) {
-                    SemanticDiagnostics.recordWatchdogTimeout()
-                    ml.abandon()
-                    val count = abandonCap.recordAbandon()
-                    SemanticDiagnostics.recordAbandonedSessions(count, halted = abandonCap.reached())
-                    if (abandonCap.reached()) Log.w(TAG, "$count sessions abandoned, background index stops until the next start")
-                }
-                completed
+            val frame = SharedFrame(source, users = (if (work.embed) 1 else 0) + (if (read) 1 else 0))
+            val embedded = if (work.embed) embedFrame(frame, ml) else null
+            val text = if (read) readFrame(frame, requireNotNull(reader)) else null
+
+            if (embedded is EmbedResult.Vector) writeRow(account, photoKey, packEmbedding(embedded.values), embeddedThisPass)
+            // A reader that has not finished a single read this pass may be what is broken, not the photo, so
+            // its failures never settle a photo as holding no text.
+            val readSettles = text == TextResult.Failed && reader != null && reader.finished.get() > 0 &&
+                photoTextReadSettles(tally.attempts(photoKey))
+            when {
+                text is TextResult.Found -> writeText(account, photoKey, text.text, readThisPass)
+                readSettles -> writeText(account, photoKey, "", readThisPass)
             }
-            // A wedged inference is a transient hard failure: the photo waits out a backoff and is retried,
-            // rather than tombstoned when it may embed cleanly next time.
-            if (vector == null) {
-                tally.stayed(photoKey, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
-                return@withContext
+            when {
+                // A photo that waited while the process abandoned its cap of sessions stays pending for the
+                // next process, with no backoff.
+                embedded == EmbedResult.Halted -> Unit
+                // A wedged inference, or a read that failed and may finish next time, is a transient hard
+                // failure: the photo waits out a backoff and is retried rather than settled.
+                embedded == EmbedResult.Wedged || (text == TextResult.Failed && !readSettles) ->
+                    tally.stayed(photoKey, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
+                !work.embed && text == TextResult.Deferred ->
+                    tally.stayed(photoKey, SourceMiss.DEFERRED, SystemClock.elapsedRealtime())
+                else -> tally.movedOn(photoKey)
             }
-            tally.movedOn(photoKey)
-            writeRow(account(userId), photoKey, packEmbedding(vector), embeddedThisPass)
         }
+    }
+
+    /**
+     * Encodes [frame] under [mlLock]. The native inference is bounded: one wedged ONNX run must not pin
+     * the shared lock and freeze every worker. On a timeout control returns here, mlLock releases, the
+     * wedged session is ABANDONED (closed only once that native call returns), and the next item opens a
+     * fresh one. The detached run lets go of [frame] when it ends, so a leaked run keeps a valid bitmap.
+     */
+    private suspend fun embedFrame(frame: SharedFrame, ml: SemanticMl): EmbedResult = mlLock.withLock {
+        if (abandonCap.reached()) {
+            frame.release()
+            return@withLock EmbedResult.Halted
+        }
+        // The lease is released when the detached run ends, so the session is never closed under it, even
+        // once the walk is cancelled mid-run.
+        val lease = try {
+            ml.beginRun()
+        } catch (e: Throwable) {
+            frame.release()
+            throw e
+        }
+        val encoder = lease.value
+        val completed = boundedRun(ML_TIMEOUT_MS, mlDispatcher, onRunEnd = { lease.release(); frame.release() }) {
+            encoder.encode(frame.bitmap)
+        }
+        if (completed == null) {
+            SemanticDiagnostics.recordWatchdogTimeout()
+            ml.abandon()
+            val count = abandonCap.recordAbandon()
+            SemanticDiagnostics.recordAbandonedSessions(count, halted = abandonCap.reached())
+            if (abandonCap.reached()) Log.w(TAG, "$count sessions abandoned, background index stops until the next start")
+            EmbedResult.Wedged
+        } else {
+            EmbedResult.Vector(completed)
+        }
+    }
+
+    /**
+     * Reads the text on [frame]. The user's own Copy text goes first: no read starts while one is in
+     * flight, and one still running after [TEXT_YIELD_MAX_MS] leaves this photo for a later pass. The read
+     * runs under [mlLock], so it is never resident beside an embedding, on the background pool, and is
+     * terminated after [TEXT_READ_TIMEOUT_MS]. A read that did not run (the reader's models gone from the
+     * device) is [TextResult.Deferred], never "no text".
+     */
+    private suspend fun readFrame(frame: SharedFrame, reader: PassReader): TextResult {
+        val clear = withTimeoutOrNull(TEXT_YIELD_MAX_MS) { InteractiveTextReads.awaitIdle() } != null
+        if (!clear || !active() || !textNotSwitchedOff) {
+            frame.release()
+            return TextResult.Deferred
+        }
+        val timedOut = AtomicBoolean(false)
+        val failed = AtomicBoolean(false)
+        val blocks = mlLock.withLock {
+            boundedRun(TEXT_READ_TIMEOUT_MS, mlDispatcher, timedOut, onRunEnd = frame::release) {
+                try {
+                    reader.recognizer.recognizeIfReady(frame.bitmap)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "text read failed: ${e.javaClass.simpleName}")
+                    failed.set(true)
+                    null
+                }
+            }
+        }
+        return when {
+            timedOut.get() || failed.get() -> TextResult.Failed
+            blocks == null -> TextResult.Deferred
+            else -> {
+                reader.finished.incrementAndGet()
+                TextResult.Found(SearchFilter.foldedPhotoText(blocks.map { it.text }))
+            }
+        }
+    }
+
+    /** Upsert one photo's text row (empty when it holds none). [readThisPass] counts only rows stored. */
+    private suspend fun writeText(account: String, photoKey: String, text: String, readThisPass: AtomicInteger) {
+        val ok = runCatching { photoTextDao.upsert(PhotoTextEntity(account, photoKey, text, PHOTO_TEXT_MODEL_VERSION)) }
+            .onFailure { Log.w(TAG, "text upsert $photoKey failed: ${it.message}") }.isSuccess
+        if (ok) readThisPass.incrementAndGet()
+    }
+
+    /**
+     * Whether this pass reads the photos' text: the AI features on, Copy text on (an unset choice counts
+     * as on when the reader's models are on the device, the rule Settings and the viewer use), and both
+     * halves of the reader verified on disk. Only asks what is there; the walk never fetches the models.
+     */
+    private suspend fun textReadingOn(prefs: Preferences): Boolean {
+        textNotSwitchedOff = prefs[SettingsKeys.OCR_ENABLED] != false
+        if (prefs[SettingsKeys.AI_FEATURES_ENABLED] != true) return false
+        return runCatching {
+            (prefs[SettingsKeys.OCR_ENABLED] ?: ocrModelManager.filesPresentQuick()) &&
+                ocrModelManager.onDisk(OcrModelComponent.Detection) != null &&
+                ocrModelManager.onDisk(OcrModelComponent.Recognition) != null
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Moves each backed-up photo's text from its device content URI to the linkId its Synced item now
+     * carries, as [rekeyBackedUpPhotos] does for the embeddings, paired against the rows of every reader
+     * generation. A failure is logged and never stops the walk.
+     */
+    private suspend fun rekeyBackedUpText(account: String, items: List<GalleryItem>) {
+        val textKeys = runCatching { photoTextDao.keysForUser(account).toHashSet() }.getOrNull() ?: return
+        val pairs = semanticRekeyPairs(items, textKeys)
+        if (pairs.isEmpty()) return
+        runCatching { photoTextDao.rekeyPhotos(account, pairs) }
+            .onFailure { Log.w(TAG, "text rekey on backup failed: ${it.message}") }
     }
 
     /** Upsert one embedding row (a real vector or a tombstone). The row's presence is the scan marker, so
@@ -1132,6 +1273,42 @@ class SemanticIndexingScheduler @Inject constructor(
      * ([beginRun]) that its completion releases; [abandon] and [close] both retire the live encoder, which
      * closes at once when idle, else when its last run returns, and the next [beginRun] opens a fresh one.
      */
+    /** A loaded source shared by the embedding and the text read, recycled once the last of its [users]
+     *  lets go of it, so neither recycles a bitmap the other is still reading. */
+    private class SharedFrame(val bitmap: Bitmap, users: Int) {
+        private val left = AtomicInteger(users)
+
+        fun release() {
+            if (left.decrementAndGet() == 0 && !bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    /** A pass's own text reader and how many reads it has finished, which tells a photo the reader
+     *  cannot finish from a reader that finishes nothing. */
+    private class PassReader(val recognizer: OnnxTextRecognizer) {
+        val finished = AtomicInteger(0)
+    }
+
+    private sealed interface EmbedResult {
+        class Vector(val values: FloatArray) : EmbedResult
+
+        /** The inference ran past its watchdog and its session was abandoned. */
+        data object Wedged : EmbedResult
+
+        /** The process has abandoned its cap of sessions, so no inference was started. */
+        data object Halted : EmbedResult
+    }
+
+    private sealed interface TextResult {
+        class Found(val text: String) : TextResult
+
+        /** The read ran past its timeout or threw. */
+        data object Failed : TextResult
+
+        /** No read ran: Copy text was busy or switched off, or the reader's models are gone. */
+        data object Deferred : TextResult
+    }
+
     private class SemanticMl(openEncoder: () -> ClipImageEncoder) : AutoCloseable {
         private val encoders = GuardedSessionHolder(openEncoder)
 
@@ -1173,6 +1350,14 @@ class SemanticIndexingScheduler @Inject constructor(
          *  is never falsely skipped; only a true multi-second wedge trips it, freeing the shared ML lock and
          *  the worker rather than freezing every worker on one item. */
         const val ML_TIMEOUT_MS = 30_000L
+
+        /** Hard ceiling on one photo's text read, above what a dense page takes on a slow phone; past it the
+         *  run is terminated and the photo retried, then stored as holding no text. */
+        const val TEXT_READ_TIMEOUT_MS = 60_000L
+
+        /** How long a text read waits for the user's own Copy text to finish before leaving the photo for a
+         *  later pass. */
+        const val TEXT_YIELD_MAX_MS = 30_000L
 
         /** Hard ceiling on one bitmap decode (a device file or a cloud cache file), so a decode that wedges
          *  frees the worker instead of pinning it. */

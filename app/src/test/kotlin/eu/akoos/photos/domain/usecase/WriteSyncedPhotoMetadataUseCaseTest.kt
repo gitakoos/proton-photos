@@ -88,7 +88,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         rewriter = FakeExifRewriter()
         useCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, rewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true)),
         )
     }
 
@@ -534,7 +534,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         )
         val videoUseCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, videoRewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true)),
         )
 
         val result = videoUseCase(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)

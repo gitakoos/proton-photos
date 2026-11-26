@@ -56,6 +56,7 @@ object AppOwnedTables {
         "person_cover",
         "cluster_summary",
         "image_embedding",
+        "photo_text",
         "photo_label",
         "photo_label_name",
         "photo_label_state",

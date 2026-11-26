@@ -23,6 +23,7 @@
 package eu.akoos.photos.domain.usecase
 
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.label.PhotoLabelRepository
@@ -51,7 +52,8 @@ class CarryOverToReplacementTest {
     private val labels: PhotoLabelRepository = mockk(relaxed = true)
     private val faces: RekeyPhotoFacesUseCase = mockk(relaxed = true)
     private val embeddings: ImageEmbeddingDao = mockk(relaxed = true)
-    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings)
+    private val texts: PhotoTextDao = mockk(relaxed = true)
+    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings, texts)
 
     private fun listed(linkId: String, tagsCsv: String) = PhotoListingEntity(
         linkId = linkId, shareId = "s", volumeId = "v", userId = "u", captureTime = 1L, displayName = "a.jpg",
@@ -68,6 +70,7 @@ class CarryOverToReplacementTest {
         coVerify { labels.rekeyFor(userId, "old", "new") }
         coVerify { faces.invoke("u", "old", "new", any()) }
         coVerify { embeddings.rekeyPhoto("u", "old", "new") }
+        coVerify { texts.rekeyPhotos("u", listOf("old" to "new")) }
     }
 
     @Test

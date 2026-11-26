@@ -88,7 +88,7 @@ class WriteCloudPhotoMetadataUseCaseTest {
             .setQueryExecutor { it.run() }
             .build()
         labels = PhotoLabelRepository(labelDb.photoLabelDao(), accountManager)
-        carryOver = CarryOverToReplacement(cloud, noListingRow(), labels, faces, mockk(relaxed = true))
+        carryOver = CarryOverToReplacement(cloud, noListingRow(), labels, faces, mockk(relaxed = true), mockk(relaxed = true))
         useCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, rewriter, carryOver, liveLinks())
     }
 

@@ -191,6 +191,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import eu.akoos.photos.data.hidden.VaultMove
 import eu.akoos.photos.data.image.ULTRA_HDR_TAG
 import eu.akoos.photos.data.image.decodeUltraHdr
+import eu.akoos.photos.data.ocr.InteractiveTextReads
 import eu.akoos.photos.data.ocr.OcrModelPreparation
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -1087,8 +1088,10 @@ fun PhotoViewerScreen(
                             val frameW = pixels.width
                             val frameH = pixels.height
                             val found = try {
-                                textRecognizer.recognize(pixels.bitmap) { stage ->
-                                    textState = ViewerTextState.Working(stage.asViewerStage())
+                                InteractiveTextReads.run {
+                                    textRecognizer.recognize(pixels.bitmap) { stage ->
+                                        textState = ViewerTextState.Working(stage.asViewerStage())
+                                    }
                                 }
                             } finally {
                                 // A 4096px frame as ARGB_8888 is tens of megabytes, on top of the

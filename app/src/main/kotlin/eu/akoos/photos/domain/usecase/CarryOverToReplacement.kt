@@ -25,6 +25,7 @@ package eu.akoos.photos.domain.usecase
 import android.util.Log
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.label.PhotoLabelRepository
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
@@ -37,7 +38,7 @@ private const val TAG = "CarryOverToReplacement"
 /**
  * Hands what a photo holds under its Drive link to the copy that replaces it when a date or place edit
  * uploads a corrected copy and trashes the original: the favourite (a server tag the upload itself does
- * not set), the labels, the face data and the search index, all keyed by the link the copy replaces. Run
+ * not set), the labels, the face data, the search index and the text read off it, all keyed by the link the copy replaces. Run
  * before the original is trashed, while its listing row still says whether it was a favourite. Each part
  * stands alone, so one that fails costs that part only and never the edit.
  */
@@ -47,6 +48,7 @@ class CarryOverToReplacement @Inject constructor(
     private val photoLabels: PhotoLabelRepository,
     private val rekeyPhotoFaces: RekeyPhotoFacesUseCase,
     private val imageEmbeddingDao: ImageEmbeddingDao,
+    private val photoTextDao: PhotoTextDao,
 ) {
     /**
      * The favourite is read off the replaced photo's listing row, which still holds it at this point.
@@ -62,6 +64,7 @@ class CarryOverToReplacement @Inject constructor(
         step("labels") { photoLabels.rekeyFor(userId, oldLinkId, newLinkId) }
         step("faces") { rekeyPhotoFaces.invoke(userId.id, oldLinkId, newLinkId) }
         step("search index") { imageEmbeddingDao.rekeyPhoto(userId.id, oldLinkId, newLinkId) }
+        step("photo text") { photoTextDao.rekeyPhotos(userId.id, listOf(oldLinkId to newLinkId)) }
     }
 
     private suspend fun <T> step(what: String, block: suspend () -> T): T? =

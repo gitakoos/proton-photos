@@ -121,6 +121,20 @@ class SemanticRekeyPairsTest {
         assertEquals(emptyList<GalleryItem>(), items.filter { it.stableId !in embedded })
     }
 
+    @Test
+    fun `text read under the device key pairs with the cloud key, independent of the embeddings`() {
+        // The text pass pairs against the text rows: a photo read on the device whose embedding already
+        // moved (or came from another device) still has its text follow it.
+        val items = listOf(synced(DEV_A, LINK_A), synced(DEV_C, LINK_C))
+        val textKeys = hashSetOf(DEV_A)
+
+        val pairs = semanticRekeyPairs(items, textKeys)
+        textKeys.applyRekeyPairs(pairs)
+
+        assertEquals(listOf(DEV_A to LINK_A), pairs)
+        assertEquals(setOf(LINK_A), textKeys)
+    }
+
     private companion object {
         const val DEV_A = "content://media/external/images/media/1"
         const val DEV_B = "content://media/external/images/media/2"

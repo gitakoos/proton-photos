@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
 import eu.akoos.photos.data.hidden.HiddenStorageManager
@@ -70,6 +71,8 @@ import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.CloudAlbumDao
 import eu.akoos.photos.data.db.dao.FaceDao
 import eu.akoos.photos.data.db.dao.LabelUsage
+import eu.akoos.photos.data.db.dao.PhotoTextDao
+import eu.akoos.photos.data.db.dao.photoTextLikePattern
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.label.PhotoLabelRepository
 import eu.akoos.photos.domain.entity.Album
@@ -183,6 +186,7 @@ class SearchViewModel @Inject constructor(
     private val textModelProvisioner: SemanticTextModelProvisioner,
     private val modelDownloadState: ModelDownloadState,
     private val networkObserver: NetworkObserver,
+    private val photoTextDao: PhotoTextDao,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -193,6 +197,13 @@ class SearchViewModel @Inject constructor(
     // for unrelated keys all the time (once per uploaded photo), and every repeat re-filtered the library.
     private val hiddenUrisFlow = context.settingsDataStore.data.map {
         it[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()
+    }.distinctUntilChanged()
+
+    /** The text read off the photos answers quoted terms only while Copy text and the search index are
+     *  both on, as on the desktop. */
+    private val photoTextOnFlow = context.settingsDataStore.data.map {
+        it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.SEMANTIC_ENABLED] == true &&
+            it[SettingsKeys.OCR_ENABLED] != false
     }.distinctUntilChanged()
 
     /** Cloud linkIds pinned for offline — the Offline category chip filters results to these.
@@ -445,9 +456,19 @@ class SearchViewModel @Inject constructor(
                 else getGalleryItems.invoke(userId)
             combine(
                 libraryFlow,
-                combine(debouncedQuery, localizedText, foldedLabels, foldedPlaces) { q, text, labels, places ->
-                    TypedInput(q, text, labels, places)
-                },
+                combine(
+                    combine(debouncedQuery, localizedText, foldedLabels, foldedPlaces) { q, text, labels, places ->
+                        TypedInput(q, text, labels, places)
+                    },
+                    photoTextOnFlow,
+                ) { typed, textOn -> typed to textOn }
+                    .transformLatest { (typed, textOn) ->
+                        // The other fields answer at once; the photos' own words join when the database has.
+                        emit(typed)
+                        if (textOn && SearchQuery.hasQuote(typed.q)) {
+                            emit(typed.copy(shownText = photoTextMatches(userId?.id ?: PhotoLocationEntity.LOCAL_USER, typed.q)))
+                        }
+                    },
                 _contentFilter,
                 // Category, the two local id sets the chips read, and the selected person's photo keys
                 // travel together so the later sources stay within the typed combine arity; the Offline
@@ -459,7 +480,7 @@ class SearchViewModel @Inject constructor(
                 applyAll(
                     all.dropHidden(hidden), typed.q, typed.text, filter,
                     chip.category, chip.pins, chip.hearts, chip.personKeys, typed.labels, typed.places, scoped,
-                    chip.labelIndex,
+                    chip.labelIndex, typed.shownText,
                 )
             }
         }
@@ -709,7 +730,23 @@ class SearchViewModel @Inject constructor(
         val text: LocalizedText,
         val labels: Map<String, String>,
         val places: Map<String, String>,
+        val shownText: Map<String, Set<String>> = emptyMap(),
     )
+
+    /** For each quoted term of [q], the keys of [account]'s photos whose stored text holds it, asked of
+     *  the database per term so no photo's text is ever loaded here. Empty for a query with no quotes. */
+    private suspend fun photoTextMatches(account: String, q: String): Map<String, Set<String>> =
+        SearchQuery.quotedTerms(q).associateWith { term ->
+            val phrase = SearchFilter.textPhrase(term)
+            if (phrase.isEmpty()) emptySet()
+            else try {
+                photoTextDao.keysMatching(account, photoTextLikePattern(phrase)).toHashSet()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptySet()
+            }
+        }
 
     init {
         // Content search that rests on another device's embeddings needs the text model here; it is
@@ -936,6 +973,7 @@ class SearchViewModel @Inject constructor(
         foldedPlaces: Map<String, String> = emptyMap(),
         scoped: Boolean = false,
         labelIndex: Map<String, Set<String>> = emptyMap(),
+        photoTextMatches: Map<String, Set<String>> = emptyMap(),
     ): List<GalleryItem> = SearchFilter.apply(
         items = items,
         q = q,
@@ -950,6 +988,7 @@ class SearchViewModel @Inject constructor(
         foldedPlaces = foldedPlaces,
         scoped = scoped,
         labelIndex = labelIndex,
+        photoTextMatches = photoTextMatches,
     )
 
     private fun localizedContext(locale: Locale): Context {

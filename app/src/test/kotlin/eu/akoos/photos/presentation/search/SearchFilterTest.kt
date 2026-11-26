@@ -881,4 +881,79 @@ class SearchFilterTest {
     fun `quote marks alone are no query`() {
         assertTrue(search(phraseLibrary, q = "\"\"").isEmpty())
     }
+    // ── text read off the photo ─────────────────────────────────────────────────────────────────
+
+    private fun showing(items: List<GalleryItem>, q: String, matches: Map<String, Set<String>>): List<GalleryItem> =
+        SearchFilter.apply(
+            items = items, q = q, filter = ContentFilter(), category = GalleryFilter.All,
+            foldedMonths = englishMonths, foldedCategoryNames = categoryNames, photoTextMatches = matches,
+        )
+
+    @Test
+    fun `a quoted term finds a photo whose read text holds it`() {
+        val menu = local("IMG_1.jpg")
+        val other = local("IMG_2.jpg")
+
+        val out = showing(listOf(menu, other), "\"tofu\"", mapOf("tofu" to setOf(menu.stableId)))
+
+        assertEquals(listOf(menu), out)
+    }
+
+    @Test
+    fun `an unquoted term never matches the read text`() {
+        val menu = local("IMG_1.jpg")
+
+        val out = showing(listOf(menu), "tofu", mapOf("tofu" to setOf(menu.stableId)))
+
+        assertTrue(out.isEmpty())
+    }
+
+    @Test
+    fun `a quoted phrase with a space is looked up as one term`() {
+        val menu = local("IMG_1.jpg")
+
+        val out = showing(listOf(menu), "“Smoked Tofu”", mapOf("smoked tofu" to setOf(menu.stableId)))
+
+        assertEquals(listOf(menu), out)
+    }
+
+    @Test
+    fun `a quoted term still matches the name when the photo shows nothing`() {
+        val named = local("tofu_recipe.jpg")
+
+        assertEquals(listOf(named), showing(listOf(named), "\"tofu\"", emptyMap()))
+    }
+
+    @Test
+    fun `a backed-up photo is found by text still kept under its device uri`() {
+        val photo = synced("IMG_3.jpg")
+
+        val out = showing(listOf(photo), "\"tofu\"", mapOf("tofu" to setOf("content://media/IMG_3.jpg")))
+
+        assertEquals(listOf(photo), out)
+    }
+
+    @Test
+    fun `a quoted term and an unquoted word must both match`() {
+        val june = local("IMG_4.jpg", at = juneDay)
+        val july = local("IMG_5.jpg", at = julyDay)
+        val shown = mapOf("tofu" to setOf(june.stableId, july.stableId))
+
+        assertEquals(listOf(june), showing(listOf(june, july), "\"tofu\" june", shown))
+    }
+
+    @Test
+    fun `stored photo text is folded and its lines joined by single spaces`() {
+        assertEquals("smoked tofu cafe", SearchFilter.foldedPhotoText(listOf("SMOKED", "Tofu  ", "  Café")))
+    }
+
+    @Test
+    fun `a photo with no lines stores empty text`() {
+        assertEquals("", SearchFilter.foldedPhotoText(emptyList()))
+    }
+
+    @Test
+    fun `a quoted phrase keeps one space between its words when compared to stored text`() {
+        assertEquals("smoked tofu", SearchFilter.textPhrase("  smoked 	  tofu "))
+    }
 }

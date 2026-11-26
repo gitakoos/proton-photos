@@ -38,18 +38,28 @@ internal object SearchQuery {
     /** [q] with the quote marks removed. */
     fun stripped(q: String): String = q.filterNot(::isMark)
 
+    /** One folded term of an alternative, [quoted] when it was typed inside quote marks. */
+    data class Term(val text: String, val quoted: Boolean)
+
     /**
      * The query's alternatives, each the folded terms that must all match: commas outside quotes
      * separate alternatives, spaces outside quotes separate words, and a quoted span is one term.
      */
-    fun alternatives(q: String): List<List<String>> {
-        val out = ArrayList<List<String>>()
-        var terms = ArrayList<String>()
+    fun alternatives(q: String): List<List<String>> = terms(q).map { terms -> terms.map(Term::text) }
+
+    /** The folded quoted terms of [q], the ones the text read off a photo may also answer. */
+    fun quotedTerms(q: String): Set<String> =
+        terms(q).asSequence().flatten().filter(Term::quoted).map(Term::text).toSet()
+
+    /** [alternatives] with each term marked as quoted or not. */
+    fun terms(q: String): List<List<Term>> {
+        val out = ArrayList<List<Term>>()
+        var terms = ArrayList<Term>()
         val buf = StringBuilder()
         var quoted = false
         fun flush() {
             val term = if (quoted) buf.trim().toString() else buf.toString()
-            if (term.isNotBlank()) terms += SearchFilter.fold(term)
+            if (term.isNotBlank()) terms += Term(SearchFilter.fold(term), quoted)
             buf.setLength(0)
         }
         for (c in q.trim()) {
