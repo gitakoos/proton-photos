@@ -2430,6 +2430,24 @@
     <string name="folder_rename">Ordner umbenennen</string>
     <string name="folder_renamed">Umbenannt in \"%1$s\"</string>
     <string name="settings_face_excluded">Ausgeschlossene Gesichter</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s von %2$s Fotos angesehen. %3$s wartet auf einen neuen Versuch.</item>
+        <item quantity="other">%1$s von %2$s Fotos angesehen. %3$s warten auf einen neuen Versuch.</item>
+    </plurals>
+    <string name="unreadable_files_title">Dateien, die nicht gelesen werden konnten</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s Datei</item>
+        <item quantity="other">%1$s Dateien</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">In diesem Video gibt es kein lesbares Bild</string>
+    <string name="unreadable_reason_too_large">Zu groß, um es hier zu lesen</string>
+    <string name="unreadable_reason_undecodable">Konnte nicht dekodiert werden</string>
+    <string name="unreadable_reason_waits_connection">Wartet auf die Verbindung</string>
+    <string name="unreadable_reason_unreadable">Konnte nicht gelesen werden</string>
+    <string name="unreadable_state_waiting">Wartet auf einen neuen Versuch</string>
+    <string name="unreadable_state_skipped">Übersprungen</string>
+    <string name="unreadable_skip">Überspringen</string>
+    <string name="unreadable_try_again">Erneut versuchen</string>
     <string name="face_excluded_empty">Nichts ist ausgeblendet oder ausgeschlossen. Ausgeblendete Personen sowie Gesichter, die du als „Nicht diese Person“ oder „Keine Person“ markierst, erscheinen hier, damit du sie zurückholen kannst.</string>
     <string name="face_excluded_not_person_section">Nicht diese Person: %1$s</string>
     <string name="face_excluded_undo">Rückgängig</string>

@@ -2549,6 +2549,28 @@
     <string name="folder_rename">Preimenujte mapo</string>
     <string name="folder_renamed">Preimenovano v \"%1$s\"</string>
     <string name="settings_face_excluded">Izključeni obrazi</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Pregledanih %1$s od %2$s fotografij. %3$s čaka na nov poskus.</item>
+        <item quantity="two">Pregledanih %1$s od %2$s fotografij. %3$s čakata na nov poskus.</item>
+        <item quantity="few">Pregledanih %1$s od %2$s fotografij. %3$s čakajo na nov poskus.</item>
+        <item quantity="other">Pregledanih %1$s od %2$s fotografij. %3$s čaka na nov poskus.</item>
+    </plurals>
+    <string name="unreadable_files_title">Datoteke, ki jih ni bilo mogoče prebrati</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s datoteka</item>
+        <item quantity="two">%1$s datoteki</item>
+        <item quantity="few">%1$s datoteke</item>
+        <item quantity="other">%1$s datotek</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">V tem videu ni slike za branje</string>
+    <string name="unreadable_reason_too_large">Prevelika za branje tukaj</string>
+    <string name="unreadable_reason_undecodable">Ni bilo mogoče dekodirati</string>
+    <string name="unreadable_reason_waits_connection">Čaka na povezavo</string>
+    <string name="unreadable_reason_unreadable">Ni bilo mogoče prebrati</string>
+    <string name="unreadable_state_waiting">Čaka na nov poskus</string>
+    <string name="unreadable_state_skipped">Preskočeno</string>
+    <string name="unreadable_skip">Preskočite</string>
+    <string name="unreadable_try_again">Poskusite znova</string>
     <string name="face_excluded_empty">Nič ni skritega ali izključenega. Skrite osebe in obrazi, označeni kot »Ni ta oseba« ali »Ni oseba«, se prikažejo tukaj, da jih lahko vrnete.</string>
     <string name="face_excluded_not_person_section">Ni ta oseba: %1$s</string>
     <string name="face_excluded_undo">Razveljavite</string>

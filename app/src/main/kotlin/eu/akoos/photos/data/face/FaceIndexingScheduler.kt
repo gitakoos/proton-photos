@@ -136,9 +136,29 @@ import eu.akoos.photos.util.retryKickDelayMs
 import eu.akoos.photos.util.RescanGuard
 import eu.akoos.photos.util.settledCloudMiss
 import eu.akoos.photos.util.settledLocalMiss
+import eu.akoos.photos.util.RetryCause
+import eu.akoos.photos.util.retryCauseForFailure
+import eu.akoos.photos.util.retryCauseWhenFiled
 import eu.akoos.photos.util.sourceMissForDownloadFailure
 import eu.akoos.photos.util.sourceMissForUndecodedDownload
 import eu.akoos.photos.util.sourceMissForUndecodedLocal
+import eu.akoos.photos.data.ml.MlWalkKind
+import eu.akoos.photos.data.ml.grabVideoFrame
+import eu.akoos.photos.util.SkipNote
+import eu.akoos.photos.util.SourceSkipReason
+import eu.akoos.photos.util.VIDEO_ORIGINAL_FRAME_AT_US
+import eu.akoos.photos.util.VIDEO_ORIGINAL_FRAME_TIMEOUT_MS
+import eu.akoos.photos.util.VideoFrameGrab
+import eu.akoos.photos.util.VideoOriginalPlan
+import eu.akoos.photos.util.cloudRevisionOf
+import eu.akoos.photos.util.cloudRevisions
+import eu.akoos.photos.util.cloudVideoKeys
+import eu.akoos.photos.util.settledSkipReason
+import eu.akoos.photos.util.skippedPhotosToRetry
+import eu.akoos.photos.util.sourceMissForVideoFrame
+import eu.akoos.photos.util.videoOriginalDownloadTimeoutMs
+import eu.akoos.photos.util.videoOriginalPlan
+import eu.akoos.photos.util.videoOriginalOutcome
 import eu.akoos.photos.data.localcrypto.LocalFiles
 import java.io.BufferedInputStream
 import java.io.File
@@ -169,6 +189,8 @@ enum class FaceIndexingState { Idle, WaitingModel, Running, Paused, Done }
  * only ever grows within a process, and 0 means none. [grouping] says the count is faces being placed into
  * groups rather than photos scanned. [waitingForWifi] says an idle walk stopped because its remaining photos
  * are only in Drive and the full-res downloads wait for Wi-Fi, so the card can say why it is not moving.
+ * [waitingRetry] is how many photos an idle walk left waiting out a retry, so the card keeps saying the
+ * scan is not finished.
  */
 data class FaceIndexingProgress(
     val state: FaceIndexingState,
@@ -177,6 +199,7 @@ data class FaceIndexingProgress(
     val heartbeat: Long = 0L,
     val grouping: Boolean = false,
     val waitingForWifi: Boolean = false,
+    val waitingRetry: Int = 0,
 )
 
 /** How large a not-yet-indexed backlog promotes the initial walk onto a foreground service with a
@@ -621,6 +644,7 @@ class FaceIndexingScheduler @Inject constructor(
     private val appDatabase: AppDatabase,
     // Read only when a walk's tail is about to start another pass, to check the account is still signed in.
     private val accountManager: Provider<AccountManager>,
+    private val cloudVideoOriginals: eu.akoos.photos.data.ml.CloudVideoOriginals,
 ) {
     /** Own scope so an unpause kick and the settings watcher outlive the caller that triggered them. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -636,7 +660,8 @@ class FaceIndexingScheduler @Inject constructor(
      *  rescan or a new account tries everything afresh. */
     private val retryBook = SourceRetryBook()
     private val rescanGuard = RescanGuard()
-    private val skippedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Photos settled without a source and not yet written, with why, so their markers carry it. */
+    private val skippedKeys = ConcurrentHashMap<String, SkipNote>()
 
     /** What the walk keeps between process starts (the retry book and the full regroups' spacing), so a
      *  process the system killed does not begin its backoffs and its regroups again. */
@@ -882,6 +907,7 @@ class FaceIndexingScheduler @Inject constructor(
 
             val account = accountOf(userId)
             restoreWalkState(account)
+            cloudVideoOriginals.pruneFrames()
             // A name holding photos added to it by hand has a person: one an older build's regroup dropped, or
             // that came from another device under a name no face here carries, gets it back here.
             runCatching {
@@ -939,6 +965,11 @@ class FaceIndexingScheduler @Inject constructor(
                     }.onFailure { Log.w(TAG, "face rekey on backup failed: ${it.message}") }
                 }
             }
+            // A settled photo whose Drive revision changed, or a Drive video settled with no reason stored,
+            // is read again: its marker goes before the pending set is taken.
+            runCatching { reopenSkippedPhotos(account, items, passToken) }
+                .onSuccess { alreadyScanned.removeAll(it.toSet()) }
+                .onFailure { Log.w(TAG, "skipped photo recheck failed: ${it.message}") }
             val pending = items.filter { it.stableId !in alreadyScanned }
             val total = pending.size
             // Progress is cumulative across the auto-continue passes, not per pass: the total is the
@@ -1276,6 +1307,7 @@ class FaceIndexingScheduler @Inject constructor(
                 // its own once the phone is on Wi-Fi ([shouldResumeFaceScanOnUnmetered]).
                 else -> FaceIndexingProgress(
                     FaceIndexingState.Idle, indexedNow, libraryTotal, waitingForWifi = waitingForWifi(tally),
+                    waitingRetry = retryBook.size(),
                 )
             }
         } finally {
@@ -1302,6 +1334,21 @@ class FaceIndexingScheduler @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Drops the markers [skippedPhotosToRetry] picks among the account's settled photos, behind the
+     *  fence, and returns their keys (none when the fence turned the write away). */
+    private suspend fun reopenSkippedPhotos(account: String, items: List<GalleryItem>, fenceToken: Long): List<String> {
+        val markers = faceScanDao.skippedMarkers(account)
+        if (markers.isEmpty()) return emptyList()
+        val reopen = skippedPhotosToRetry(markers, cloudRevisions(items), cloudVideoKeys(items))
+        if (reopen.isEmpty()) return emptyList()
+        val dropped = appDatabase.withTransaction {
+            if (!writeFence.allows(fenceToken)) return@withTransaction false
+            faceScanDao.deleteByPhotoKeys(account, reopen)
+            true
+        }
+        return if (dropped) reopen else emptyList()
     }
 
     /**
@@ -1341,8 +1388,13 @@ class FaceIndexingScheduler @Inject constructor(
         val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
         return appDatabase.withTransaction {
             if (!writeFence.allows(fenceToken)) return@withTransaction false
-            faceScanDao.upsert(photoKeys.map { FaceScanEntity(account, it, skipped = it in skippedKeys) })
-            skippedKeys.removeAll(photoKeys.toSet())
+            faceScanDao.upsert(
+                photoKeys.map { key ->
+                    val note = skippedKeys[key]
+                    FaceScanEntity(account, key, skipped = note != null, skipReason = note?.reason?.code, skipRevision = note?.revision)
+                },
+            )
+            photoKeys.forEach { skippedKeys.remove(it) }
             true
         }
     }
@@ -1455,6 +1507,65 @@ class FaceIndexingScheduler @Inject constructor(
             restart.request()
             runCatching { indexAll(userId) }
         }
+    }
+
+    /** The photos [userId]'s walk has waiting out a retry, taking back the saved ones first when no pass of
+     *  this process has run for the account yet. */
+    suspend fun waitingRetryKeys(userId: UserId?): Set<String> = waitingRetryCauses(userId).keys
+
+    /** [waitingRetryKeys] with what each photo's last failure was on. */
+    suspend fun waitingRetryCauses(userId: UserId?): Map<String, RetryCause> {
+        val account = accountOf(userId)
+        restoreWalkState(account)
+        return if (stateRestoredFor == account) retryBook.causes() else emptyMap()
+    }
+
+    /**
+     * Settles [photoKey] for good without reading it, the user's Skip: its retry goes and a skipped marker
+     * is written behind the fence unless the photo already holds a marker, kept until the photo's Drive
+     * [revision] changes. Returns whether the fence let it write.
+     */
+    suspend fun skipUnreadable(userId: UserId?, photoKey: String, revision: String? = null): Boolean {
+        val account = accountOf(userId)
+        restoreWalkState(account)
+        val fence = writeFence.token()
+        val written = appDatabase.withTransaction {
+            if (!writeFence.allows(fence)) return@withTransaction false
+            faceScanDao.insertIfAbsent(
+                listOf(
+                    FaceScanEntity(
+                        account, photoKey, skipped = true, skipReason = SourceSkipReason.UNREADABLE.code, skipRevision = revision,
+                    ),
+                ),
+            )
+            true
+        }
+        if (written) {
+            retryBook.forget(photoKey)
+            if (!running.get()) saveWalkState(userId)
+        }
+        return written
+    }
+
+    /**
+     * The user's Try again on a photo the scan could not read: a skipped marker goes behind the fence and a
+     * waiting retry is dropped, so the photo counts as never tried and heads the next pass, which starts
+     * now unless the scan is paused. Returns whether the photo is pending again.
+     */
+    suspend fun retryUnreadable(userId: UserId?, photoKey: String): Boolean {
+        val account = accountOf(userId)
+        restoreWalkState(account)
+        val fence = writeFence.token()
+        val cleared = appDatabase.withTransaction {
+            if (!writeFence.allows(fence)) return@withTransaction false
+            faceScanDao.deleteSkipped(account, photoKey)
+            true
+        }
+        if (!cleared) return false
+        retryBook.forget(photoKey)
+        if (!running.get()) saveWalkState(userId)
+        scope.launch { runCatching { indexAll(userId) } }
+        return true
     }
 
     /** Re-run clustering now (e.g. right after the user named or merged a person) so the name attracts
@@ -1780,6 +1891,7 @@ class FaceIndexingScheduler @Inject constructor(
         retryBook.clear()
         rescanGuard.clear()
         skippedKeys.clear()
+        cloudVideoOriginals.clearFrames()
         runCatching { stateStore.delete() }
         stateRestoredFor = null
         restart.reset()
@@ -2173,11 +2285,16 @@ class FaceIndexingScheduler @Inject constructor(
                     val permanent = item !is GalleryItem.LocalOnly && miss == SourceMiss.PERMANENT
                     if (permanent) FaceDiagnostics.recordPermanentSkip()
                     tally?.movedOn(photoKey, permanent)
-                    skippedKeys.add(photoKey)
+                    skippedKeys[photoKey] = SkipNote(settledSkipReason(missNote.skip, loadTimedOut.get()), cloudRevisionOf(item))
                     scannedKeys.add(photoKey)
                     return true
                 }
-                tally?.stayed(photoKey, miss, SystemClock.elapsedRealtime())
+                tally?.stayed(
+                    photoKey,
+                    miss,
+                    SystemClock.elapsedRealtime(),
+                    retryCauseWhenFiled(missNote, cloud = item !is GalleryItem.LocalOnly && userId != null, online = networkObserver.isOnline.value),
+                )
                 return false
             }
             // The faces the detection accepts, built inside the bounded run and written below by this worker
@@ -2384,31 +2501,12 @@ class FaceIndexingScheduler @Inject constructor(
     }
 
     private fun decodeLocalVideoFrameBlocking(uri: String): Bitmap? = runCatching {
-        val u = Uri.parse(uri)
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, u))
-            val vw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val vh = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && vw > 0 && vh > 0) {
-                val sample = sampleSizeFor(vw, vh)
-                retriever.getScaledFrameAtTime(
-                    0L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    (vw / sample).coerceAtLeast(1),
-                    (vh / sample).coerceAtLeast(1),
-                )
-            } else {
-                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            }
-        } finally {
-            runCatching { retriever.release() }
-        }
+        val readable = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))
+        (grabVideoFrame(context, readable, 0L, ::sampleSizeFor) as? VideoFrameGrab.Frame)?.bitmap
     }.getOrNull()
 
     /** Route a cloud item: an image detects from its full-resolution bytes, a video from its
-     *  still-frame thumbnail (BitmapFactory cannot decode a video container, and downloading one to
-     *  discard it would waste the bandwidth). */
+     *  still-frame thumbnail, or from a frame of its original when Drive holds no thumbnail for it. */
     private suspend fun decodeCloud(
         photo: CloudPhoto,
         userId: UserId,
@@ -2418,8 +2516,117 @@ class FaceIndexingScheduler @Inject constructor(
         metrics: LoadMetrics = LoadMetrics(),
         miss: SourceMissNote = SourceMissNote(),
     ): Bitmap? =
-        if (photo.mimeType.startsWith("video/")) decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)
+        if (photo.mimeType.startsWith("video/")) decodeCloudVideo(photo, userId, decryptBudget, force, timedOut, metrics, miss)
         else decodeCloudFullRes(photo, userId, decryptBudget, force, timedOut, metrics, miss)
+
+    /**
+     * A cloud video's source: its thumbnail ([decodeCloudBounded]). When none loaded for a reason that may
+     * pass, Drive is asked whether the video has a thumbnail at all; one that has none is read from a frame
+     * of its original when that is small enough ([videoOriginalPlan]) and settled as too large otherwise.
+     */
+    private suspend fun decodeCloudVideo(
+        photo: CloudPhoto,
+        userId: UserId,
+        decryptBudget: AtomicInteger,
+        force: Boolean,
+        timedOut: AtomicBoolean,
+        metrics: LoadMetrics,
+        miss: SourceMissNote,
+    ): Bitmap? {
+        decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)?.let { return it }
+        if (timedOut.get() || miss.reason != SourceMiss.TRANSIENT) return null
+        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.FACES)?.let { return it }
+        cloudVideoOriginals.lastingSkip(userId.id, photo)?.let { return miss.giveUp(SourceMiss.PERMANENT, it) }
+        val probe = cloudVideoOriginals.probe(userId, photo.volumeId, photo.linkId)
+        val size = probe.sizeBytes ?: photo.sizeBytes.takeIf { it > 0L }
+        val plan = videoOriginalPlan(probe.thumbnail, size)
+        val frame = when (plan) {
+            VideoOriginalPlan.WAIT -> miss.giveUp(SourceMiss.TRANSIENT, cause = probe.waitCause)
+            VideoOriginalPlan.TOO_LARGE -> miss.giveUp(SourceMiss.PERMANENT, SourceSkipReason.TOO_LARGE)
+            VideoOriginalPlan.FETCH ->
+                decodeCloudVideoOriginal(photo, userId, requireNotNull(size), decryptBudget, force, timedOut, metrics, miss)
+        }
+        if (BuildConfig.DEBUG) Log.i(TAG, "video original ${photo.linkId}: ${videoOriginalOutcome(probe.thumbnail, size, plan, frame != null, miss)}")
+        return frame
+    }
+
+    /**
+     * A frame of a cloud video's original, for a video Drive holds no thumbnail for. The original is
+     * downloaded under the same Wi-Fi rule and budget as a full-resolution image, one video at a time across
+     * both walks, a worker waiting while another video has its turn
+     * ([eu.akoos.photos.data.ml.CloudVideoOriginals.withOriginalTurn]), and deleted right after the frame is
+     * taken, also when anything fails. A download failure counts as
+     * [decodeCloudFullRes]'s does; a copy that cannot be read back waits for another try; no frame, or a
+     * file the decoder will not open, is permanent with its reason.
+     */
+    private suspend fun decodeCloudVideoOriginal(
+        photo: CloudPhoto,
+        userId: UserId,
+        sizeBytes: Long,
+        decryptBudget: AtomicInteger,
+        force: Boolean,
+        timedOut: AtomicBoolean,
+        metrics: LoadMetrics,
+        miss: SourceMissNote,
+    ): Bitmap? {
+        if (!force && fullresWifiOnly && !networkObserver.currentlyOnWifi()) return miss.giveUp(SourceMiss.DEFERRED)
+        return cloudVideoOriginals.withOriginalTurn {
+            // While another video had its turn the walk may have stopped, the phone left Wi-Fi, or this video
+            // been read.
+            if (!force && !active()) return miss.giveUp(SourceMiss.DEFERRED)
+            if (!force && fullresWifiOnly && !networkObserver.currentlyOnWifi()) return miss.giveUp(SourceMiss.DEFERRED)
+            cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.FACES)?.let { return it }
+            if (!cloudVideoOriginals.reserveRoomFor(sizeBytes)) return miss.giveUp(SourceMiss.TRANSIENT, cause = RetryCause.OTHER)
+            if (!takeBudget(decryptBudget)) return miss.giveUp(SourceMiss.OVER_BUDGET)
+            val downloadTimedOut = AtomicBoolean(false)
+            val downloadError = AtomicReference<Throwable?>(null)
+            val file = downloadLock.withPermit {
+                if (!force && !active()) return miss.giveUp(SourceMiss.DEFERRED)
+                val dlStart = SystemClock.elapsedRealtime()
+                boundedRun(videoOriginalDownloadTimeoutMs(sizeBytes, DOWNLOAD_TIMEOUT_MS), Dispatchers.IO, downloadTimedOut) {
+                    val produced = runCatching { photoDownloadService.downloadFullResPhoto(userId, photo) }
+                        .onFailure { downloadError.set(it) }
+                        .getOrNull()
+                    if (downloadTimedOut.get()) {
+                        runCatching { produced?.delete() }
+                        runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+                        null
+                    } else {
+                        produced
+                    }
+                }?.also {
+                    metrics.downloadMs = SystemClock.elapsedRealtime() - dlStart
+                    metrics.downloadedBytes = runCatching { it.plainLength }.getOrDefault(0L)
+                }
+            }
+            if (file == null) {
+                runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+                return miss.giveUp(
+                    sourceMissForDownloadFailure(downloadError.get()),
+                    cause = retryCauseForFailure(downloadError.get(), downloadTimedOut.get()),
+                )
+            }
+            try {
+                val readable = runCatching { file.open(context).use { it.read() >= 0 } }.getOrDefault(false)
+                val grab = if (!readable) {
+                    VideoFrameGrab.Unopenable
+                } else {
+                    boundedRun(VIDEO_ORIGINAL_FRAME_TIMEOUT_MS, Dispatchers.IO, timedOut) {
+                        grabVideoFrame(context, file.readableUri(context), VIDEO_ORIGINAL_FRAME_AT_US, ::sampleSizeFor)
+                    } ?: return miss.giveUp(SourceMiss.TRANSIENT, SourceSkipReason.UNDECODABLE)
+                }
+                if (grab is VideoFrameGrab.Frame) {
+                    cloudVideoOriginals.keepFrame(userId.id, photo, grab.bitmap, MlWalkKind.FACES)
+                    return grab.bitmap
+                }
+                val (reason, skip) = sourceMissForVideoFrame(grab, readable)
+                return miss.giveUp(reason, skip)
+            } finally {
+                runCatching { file.delete() }
+                runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+            }
+        }
+    }
 
     /**
      * Detect a cloud image from its full-resolution bytes. On Wi-Fi and while the per-pass budget
@@ -2476,11 +2683,14 @@ class FaceIndexingScheduler @Inject constructor(
                 metrics.downloadMs = SystemClock.elapsedRealtime() - dlStart
                 metrics.downloadedBytes = runCatching { it.plainLength }.getOrDefault(0L)
             }
-        } ?: return miss.giveUp(sourceMissForDownloadFailure(downloadError.get()))
+        } ?: return miss.giveUp(
+            sourceMissForDownloadFailure(downloadError.get()),
+            cause = retryCauseForFailure(downloadError.get(), downloadTimedOut.get()),
+        )
         val unreadable = AtomicBoolean(false)
         return try {
             decodeFileBounded(file.storedFile, timedOut, unreadable)
-                ?: miss.giveUp(sourceMissForUndecodedDownload(unreadable.get()))
+                ?: miss.giveUp(sourceMissForUndecodedDownload(unreadable.get()), SourceSkipReason.UNDECODABLE.takeIf { unreadable.get() })
         } finally {
             runCatching { file.delete() }
         }
@@ -2490,9 +2700,13 @@ class FaceIndexingScheduler @Inject constructor(
      *  miss says whether the file is unreadable for good or merely could not be read now. */
     private suspend fun loadLocalOnly(uri: String, timedOut: AtomicBoolean, miss: SourceMissNote): Bitmap? {
         val threw = AtomicBoolean(false)
-        return decodeLocalBounded(uri, timedOut, threw)
-            ?: decodeLocalVideoFrame(uri)
-            ?: miss.giveUp(sourceMissForUndecodedLocal(readable = isLocalReadable(uri), decodeThrew = threw.get()))
+        decodeLocalBounded(uri, timedOut, threw)?.let { return it }
+        decodeLocalVideoFrame(uri)?.let { return it }
+        val readable = isLocalReadable(uri)
+        return miss.giveUp(
+            sourceMissForUndecodedLocal(readable = readable, decodeThrew = threw.get()),
+            SourceSkipReason.UNDECODABLE.takeIf { readable },
+        )
     }
 
     private suspend fun isLocalReadable(uri: String): Boolean = withContext(Dispatchers.IO) {
@@ -2596,9 +2810,13 @@ class FaceIndexingScheduler @Inject constructor(
         timedOut: AtomicBoolean = AtomicBoolean(false),
         miss: SourceMissNote = SourceMissNote(),
     ): Bitmap? {
-        // Warm HD wins: best detail, no crypto, no budget.
+        // Warm HD wins: best detail, no crypto, no budget. A warm file that will not decode goes, and the
+        // path below fetches it again.
         val hdCached = cloudHdThumbFile(linkId)
-        if (hdCached.exists() && hdCached.length() > 0L) return decodeFileBounded(hdCached, timedOut)
+        if (hdCached.exists() && hdCached.length() > 0L) {
+            decodeWarmThumbnail(hdCached, timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
 
         // The cipher material comes off the listing row, read before any budget is spent: a row still
         // missing it (a later listing refresh fills it in) has nothing to decrypt, so it costs the pass
@@ -2610,7 +2828,7 @@ class FaceIndexingScheduler @Inject constructor(
         val parentLinkId = entity?.parentLinkId
         if (entity == null || contentKeyPacket == null || encNodeKey == null || encNodePass == null || parentLinkId == null) {
             val warmT1 = cloudThumbFile(linkId)
-            return if (warmT1.exists() && warmT1.length() > 0L) decodeFileBounded(warmT1, timedOut) else null
+            return if (warmT1.exists() && warmT1.length() > 0L) decodeWarmThumbnail(warmT1, timedOut) else null
         }
 
         // Cold path is budgeted. Once the per-pass budget is spent, still index off a warm Type 1
@@ -2618,7 +2836,7 @@ class FaceIndexingScheduler @Inject constructor(
         if (!takeBudget(decryptBudget)) {
             val warmT1 = cloudThumbFile(linkId)
             return if (warmT1.exists() && warmT1.length() > 0L) {
-                decodeFileBounded(warmT1, timedOut)
+                decodeWarmThumbnail(warmT1, timedOut) ?: miss.giveUp(SourceMiss.OVER_BUDGET)
             } else {
                 miss.giveUp(SourceMiss.OVER_BUDGET)
             }
@@ -2640,13 +2858,19 @@ class FaceIndexingScheduler @Inject constructor(
                 )
             }.getOrNull()
         }
-        if (!hdProduced.isNullOrBlank()) return decodeFileBounded(cloudHdThumbFile(linkId), timedOut)
+        if (!hdProduced.isNullOrBlank()) {
+            decodeWarmThumbnail(cloudHdThumbFile(linkId), timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
 
         // No Type 2 thumbnail (older upload) or a transient HD failure: fall back to the Type 1 path so
         // the photo still indexes. A warm Type 1 file decodes straight off disk; a cold one rides the
         // gallery's bounded Type 1 decrypt.
         val warmT1 = cloudThumbFile(linkId)
-        if (warmT1.exists() && warmT1.length() > 0L) return decodeFileBounded(warmT1, timedOut)
+        if (warmT1.exists() && warmT1.length() > 0L) {
+            decodeWarmThumbnail(warmT1, timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
         val serverUrl = entity.serverThumbnailUrl ?: return null
         val produced = boundedRun(DECRYPT_TIMEOUT_MS, Dispatchers.IO, timedOut) {
             runCatching {
@@ -2663,7 +2887,17 @@ class FaceIndexingScheduler @Inject constructor(
                 )
             }.getOrNull()
         } ?: return null
-        return if (produced.isNotBlank()) decodeFileBounded(cloudThumbFile(linkId), timedOut) else null
+        return if (produced.isNotBlank()) decodeWarmThumbnail(cloudThumbFile(linkId), timedOut) else null
+    }
+
+    /** Decodes a cached thumbnail, deleting it when the decoder read it and could make no image of it, so
+     *  the next fetch replaces it instead of answering with it again. */
+    private suspend fun decodeWarmThumbnail(file: File, timedOut: AtomicBoolean): Bitmap? {
+        val unreadable = AtomicBoolean(false)
+        return decodeFileBounded(file, timedOut, unreadable) ?: run {
+            if (unreadable.get()) runCatching { file.delete() }
+            null
+        }
     }
 
     private fun cloudThumbFile(linkId: String): File =

@@ -202,6 +202,7 @@ sealed class Screen(val route: String) {
     data object FaceRecognition : Screen("face_recognition")
     data object SemanticSearch : Screen("semantic_search")
     data object FaceExclusions : Screen("face_exclusions")
+    data object UnreadableFiles : Screen("unreadable_files")
     data object FreeUpSpace : Screen("free_up_space")
     data object PrivacySecuritySettings : Screen("privacy_security_settings")
     data object Permissions : Screen("permissions")
@@ -1902,12 +1903,28 @@ fun NavGraph(
                 onBack = { navController.popBackStack() },
                 onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
                 onOpenExcluded = { navController.navigate(Screen.FaceExclusions.route) },
+                onOpenUnreadable = { navController.navigate(Screen.UnreadableFiles.route) },
+            )
+        }
+
+        composable(Screen.UnreadableFiles.route) {
+            eu.akoos.photos.presentation.settings.UnreadableFilesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenPhoto = { items, index ->
+                    selectedViewerItems = items
+                    selectedViewerIndex = index
+                    selectedViewerHiddenLinkIds = emptySet()
+                    viewerFromAlbum = false
+                    viewerTrashMode = false
+                    navController.navigate(Screen.Viewer.route)
+                },
             )
         }
 
         composable(Screen.SemanticSearch.route) {
             SemanticSearchScreen(
                 onBack = { navController.popBackStack() },
+                onOpenUnreadable = { navController.navigate(Screen.UnreadableFiles.route) },
             )
         }
 

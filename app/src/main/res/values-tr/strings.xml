@@ -780,6 +780,24 @@
     <string name="settings_face_section">Tanınan yüzler</string>
     <string name="settings_face_maintenance">Bakım</string>
     <string name="settings_face_excluded">Hariç tutulan yüzler</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%2$s fotoğraftan %1$s tanesine bakıldı. %3$s tanesi yeni bir deneme bekliyor.</item>
+        <item quantity="other">%2$s fotoğraftan %1$s tanesine bakıldı. %3$s tanesi yeni bir deneme bekliyor.</item>
+    </plurals>
+    <string name="unreadable_files_title">Okunamayan dosyalar</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s dosya</item>
+        <item quantity="other">%1$s dosya</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Bu videoda okunacak görüntü yok</string>
+    <string name="unreadable_reason_too_large">Burada okunamayacak kadar büyük</string>
+    <string name="unreadable_reason_undecodable">Kodu çözülemedi</string>
+    <string name="unreadable_reason_waits_connection">Bağlantıyı bekliyor</string>
+    <string name="unreadable_reason_unreadable">Okunamadı</string>
+    <string name="unreadable_state_waiting">Yeni bir deneme bekliyor</string>
+    <string name="unreadable_state_skipped">Atlandı</string>
+    <string name="unreadable_skip">Atla</string>
+    <string name="unreadable_try_again">Tekrar dene</string>
     <string name="face_excluded_empty">Gizlenen ya da hariç tutulan bir şey yok. Gizlediğin kişiler ile “Bu kişi değil” veya “Kişi değil” olarak işaretlediğin yüzler, geri getirebilmen için burada görünür.</string>
     <string name="face_excluded_not_person_section">Bu kişi değil: %1$s</string>
     <string name="face_excluded_undo">Geri al</string>

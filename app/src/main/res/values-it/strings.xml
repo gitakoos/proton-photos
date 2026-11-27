@@ -2470,6 +2470,25 @@
     <string name="folder_rename">Rinomina cartella</string>
     <string name="folder_renamed">Rinominato in \"%1$s\"</string>
     <string name="settings_face_excluded">Volti esclusi</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Guardate %1$s foto su %2$s. %3$s attende un altro tentativo.</item>
+        <item quantity="other">Guardate %1$s foto su %2$s. %3$s attendono un altro tentativo.</item>
+    </plurals>
+    <string name="unreadable_files_title">File che non è stato possibile leggere</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s file</item>
+        <item quantity="many">%1$s file</item>
+        <item quantity="other">%1$s file</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Nessuna immagine da leggere in questo video</string>
+    <string name="unreadable_reason_too_large">Troppo grande per leggerlo qui</string>
+    <string name="unreadable_reason_undecodable">Impossibile decodificare</string>
+    <string name="unreadable_reason_waits_connection">In attesa della connessione</string>
+    <string name="unreadable_reason_unreadable">Impossibile leggere</string>
+    <string name="unreadable_state_waiting">In attesa di un altro tentativo</string>
+    <string name="unreadable_state_skipped">Saltato</string>
+    <string name="unreadable_skip">Salta</string>
+    <string name="unreadable_try_again">Riprova</string>
     <string name="face_excluded_empty">Niente è nascosto o escluso. Le persone che nascondi e i volti che contrassegni come «Non è questa persona» o «Non è una persona» compaiono qui, così puoi ripristinarli.</string>
     <string name="face_excluded_not_person_section">Non è questa persona: %1$s</string>
     <string name="face_excluded_undo">Undo</string>

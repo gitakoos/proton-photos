@@ -2468,6 +2468,25 @@
     <string name="folder_rename">Renombrar carpeta</string>
     <string name="folder_renamed">Renombrado a \"%1$s\"</string>
     <string name="settings_face_excluded">Caras excluidas</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Revisadas %1$s de %2$s fotos. %3$s espera otro intento.</item>
+        <item quantity="other">Revisadas %1$s de %2$s fotos. %3$s esperan otro intento.</item>
+    </plurals>
+    <string name="unreadable_files_title">Archivos que no se pudieron leer</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s archivo</item>
+        <item quantity="many">%1$s archivos</item>
+        <item quantity="other">%1$s archivos</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">No hay ninguna imagen que leer en este vídeo</string>
+    <string name="unreadable_reason_too_large">Demasiado grande para leerlo aquí</string>
+    <string name="unreadable_reason_undecodable">No se pudo decodificar</string>
+    <string name="unreadable_reason_waits_connection">Espera la conexión</string>
+    <string name="unreadable_reason_unreadable">No se pudo leer</string>
+    <string name="unreadable_state_waiting">Espera otro intento</string>
+    <string name="unreadable_state_skipped">Omitido</string>
+    <string name="unreadable_skip">Omitir</string>
+    <string name="unreadable_try_again">Reintentar</string>
     <string name="face_excluded_empty">No hay nada oculto ni excluido. Las personas que ocultes y las caras que marques como «No es esta persona» o «No es una persona» aparecen aquí para que puedas recuperarlas.</string>
     <string name="face_excluded_not_person_section">No es esta persona: %1$s</string>
     <string name="face_excluded_undo">Deshacer</string>

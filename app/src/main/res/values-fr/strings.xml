@@ -2432,6 +2432,25 @@
     <string name="folder_rename">Renommer le dossier</string>
     <string name="folder_renamed">Renommé en \"%1$s\"</string>
     <string name="settings_face_excluded">Visages exclus</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s photos sur %2$s regardées. %3$s attend un nouvel essai.</item>
+        <item quantity="other">%1$s photos sur %2$s regardées. %3$s attendent un nouvel essai.</item>
+    </plurals>
+    <string name="unreadable_files_title">Fichiers qui n\'ont pas pu être lus</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s fichier</item>
+        <item quantity="many">%1$s fichiers</item>
+        <item quantity="other">%1$s fichiers</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Aucune image à lire dans cette vidéo</string>
+    <string name="unreadable_reason_too_large">Trop volumineux pour être lu ici</string>
+    <string name="unreadable_reason_undecodable">Impossible à décoder</string>
+    <string name="unreadable_reason_waits_connection">Attend la connexion</string>
+    <string name="unreadable_reason_unreadable">Impossible à lire</string>
+    <string name="unreadable_state_waiting">Attend un nouvel essai</string>
+    <string name="unreadable_state_skipped">Ignoré</string>
+    <string name="unreadable_skip">Ignorer</string>
+    <string name="unreadable_try_again">Réessayer</string>
     <string name="face_excluded_empty">Rien n\'est masqué ni exclu. Les personnes que vous masquez et les visages que vous marquez comme « Pas cette personne » ou « Pas une personne » apparaissent ici, pour que vous puissiez les rétablir.</string>
     <string name="face_excluded_not_person_section">Pas cette personne : %1$s</string>
     <string name="face_excluded_undo">Annuler</string>

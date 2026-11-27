@@ -2556,6 +2556,28 @@
     <string name="folder_rename">Premenovať priečinok</string>
     <string name="folder_renamed">Premenované na \"%1$s\"</string>
     <string name="settings_face_excluded">Vylúčené tváre</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+        <item quantity="few">Prezreté %1$s z %2$s fotiek. %3$s čakajú na ďalší pokus.</item>
+        <item quantity="many">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+        <item quantity="other">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+    </plurals>
+    <string name="unreadable_files_title">Súbory, ktoré sa nepodarilo prečítať</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s súbor</item>
+        <item quantity="few">%1$s súbory</item>
+        <item quantity="many">%1$s súboru</item>
+        <item quantity="other">%1$s súborov</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">V tomto videu nie je žiadny obraz na prečítanie</string>
+    <string name="unreadable_reason_too_large">Príliš veľké na prečítanie tu</string>
+    <string name="unreadable_reason_undecodable">Nepodarilo sa dekódovať</string>
+    <string name="unreadable_reason_waits_connection">Čaká na pripojenie</string>
+    <string name="unreadable_reason_unreadable">Nepodarilo sa prečítať</string>
+    <string name="unreadable_state_waiting">Čaká na ďalší pokus</string>
+    <string name="unreadable_state_skipped">Preskočené</string>
+    <string name="unreadable_skip">Preskočiť</string>
+    <string name="unreadable_try_again">Skúsiť znova</string>
     <string name="face_excluded_empty">Nič nie je skryté ani vylúčené. Skryté osoby a tváre označené ako „Nie je to táto osoba“ alebo „Nie je osoba“ sa zobrazia tu, aby ste ich mohli vrátiť späť.</string>
     <string name="face_excluded_not_person_section">Nie je to táto osoba: %1$s</string>
     <string name="face_excluded_undo">Späť</string>

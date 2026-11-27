@@ -2454,6 +2454,24 @@
     <string name="folder_rename">Map hernoemen</string>
     <string name="folder_renamed">Hernoemd naar \"%1$s\"</string>
     <string name="settings_face_excluded">Uitgesloten gezichten</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s van %2$s foto\'s bekeken. %3$s wacht op een nieuwe poging.</item>
+        <item quantity="other">%1$s van %2$s foto\'s bekeken. %3$s wachten op een nieuwe poging.</item>
+    </plurals>
+    <string name="unreadable_files_title">Bestanden die niet gelezen konden worden</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s bestand</item>
+        <item quantity="other">%1$s bestanden</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Geen beeld om te lezen in deze video</string>
+    <string name="unreadable_reason_too_large">Te groot om hier te lezen</string>
+    <string name="unreadable_reason_undecodable">Kon niet worden gedecodeerd</string>
+    <string name="unreadable_reason_waits_connection">Wacht op de verbinding</string>
+    <string name="unreadable_reason_unreadable">Kon niet worden gelezen</string>
+    <string name="unreadable_state_waiting">Wacht op een nieuwe poging</string>
+    <string name="unreadable_state_skipped">Overgeslagen</string>
+    <string name="unreadable_skip">Overslaan</string>
+    <string name="unreadable_try_again">Opnieuw proberen</string>
     <string name="face_excluded_empty">Er is niets verborgen of uitgesloten. Personen die je verbergt en gezichten die je markeert als ‘Niet deze persoon’ of ‘Geen persoon’ verschijnen hier, zodat je ze kunt terughalen.</string>
     <string name="face_excluded_not_person_section">Niet deze persoon: %1$s</string>
     <string name="face_excluded_undo">Ongedaan maken</string>

@@ -825,6 +825,24 @@
     <string name="settings_face_section">Recognized faces</string>
     <string name="settings_face_maintenance">Maintenance</string>
     <string name="settings_face_excluded">Excluded faces</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Looked at %1$s of %2$s photos. %3$s waits for another try.</item>
+        <item quantity="other">Looked at %1$s of %2$s photos. %3$s wait for another try.</item>
+    </plurals>
+    <string name="unreadable_files_title">Files that could not be read</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s file</item>
+        <item quantity="other">%1$s files</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">No picture to read in this video</string>
+    <string name="unreadable_reason_too_large">Too large to read here</string>
+    <string name="unreadable_reason_undecodable">Could not be decoded</string>
+    <string name="unreadable_reason_waits_connection">Waits for the connection</string>
+    <string name="unreadable_reason_unreadable">Could not be read</string>
+    <string name="unreadable_state_waiting">Waits for another try</string>
+    <string name="unreadable_state_skipped">Skipped</string>
+    <string name="unreadable_skip">Skip</string>
+    <string name="unreadable_try_again">Try again</string>
     <string name="face_excluded_empty">Nothing is hidden or excluded. People you hide, and faces you mark as not this person or as not a person, appear here so you can bring them back.</string>
     <string name="face_excluded_not_person_section">Not this person: %1$s</string>
     <string name="face_excluded_undo">Undo</string>

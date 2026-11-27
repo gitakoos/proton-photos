@@ -30,6 +30,7 @@ import eu.akoos.photos.data.db.AppDatabase
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
 import eu.akoos.photos.data.semantic.SEMANTIC_MODEL_VERSION
+import eu.akoos.photos.util.SourceSkipReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,6 +123,13 @@ internal fun shouldImportSearchEmbedding(
     tombstone -> false
     else -> mode == SearchImportMode.Replace
 }
+
+/**
+ * The reason a restored row keeps: a tombstone this device's own backup brings back stays settled as a file
+ * that could not be read, so a pass never reopens it the way it reopens a reasonless one from before reasons
+ * were stored.
+ */
+internal fun restoredSkipReason(tombstone: Boolean): Int? = if (tombstone) SourceSkipReason.UNREADABLE.code else null
 
 /** Whether [header]'s vectors compare with this device's: the same embedding space at the same width. */
 internal fun isCompatibleSearchSnapshot(
@@ -341,6 +349,7 @@ internal class SearchSnapshotImportEngine(
                 embedding = record.embedding,
                 modelVersion = SEMANTIC_MODEL_VERSION,
                 indexedAt = importedAtMillis,
+                skipReason = restoredSkipReason(record.isTombstone),
             )
             embeddedHere += record.photoKey
             imported++

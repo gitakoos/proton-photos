@@ -205,10 +205,71 @@ class MlWalkStateTest {
     }
 
     @Test
+    fun retries_saved_in_the_format_before_this_one_restore_nothing_so_their_photos_head_the_next_pass() {
+        val file = File(File(temp.root, "ml_state"), "walk.bin")
+        file.parentFile!!.mkdirs()
+        java.io.DataOutputStream(file.outputStream()).use { out ->
+            out.writeUTF("PPMLWALK")
+            out.writeInt(3)
+            out.writeInt(273)
+            out.writeUTF("acct")
+            out.writeInt(1)
+            out.writeUTF("video-1")
+            out.writeInt(4)
+            out.writeLong(9_000_000_000_000L)
+            out.writeLong(Long.MIN_VALUE)
+            out.writeLong(Long.MIN_VALUE)
+            out.writeLong(0L)
+            out.writeInt(-1)
+            out.writeBoolean(false)
+            out.writeLong(0L)
+        }
+        assertNull(store().read("acct"))
+
+        val book = SourceRetryBook()
+        val plan = book.planPass(listOf("photo-1", "video-1"), { it }, nowMs = 1_000L, maxRetries = 16)
+        assertEquals(listOf("photo-1", "video-1"), plan.queue)
+        assertEquals(0, plan.waiting)
+    }
+
+    @Test
+    fun a_book_lists_every_photo_holding_a_record() {
+        val book = SourceRetryBook()
+        book.recordFailure("a", 0L)
+        book.recordFailure("b", 0L)
+        book.forget("a")
+        assertEquals(setOf("b"), book.keys())
+    }
+
+    @Test
     fun delete_removes_the_saved_state() {
         val s = store()
         s.write(MlWalkState("acct", baselineUngrouped = 3))
         s.delete()
         assertNull(s.read("acct"))
+    }
+
+    @Test
+    fun the_state_file_keeps_what_each_retry_failed_on() {
+        val s = store()
+        s.write(
+            MlWalkState(
+                account = "acct",
+                retries = listOf(RetryRecord("k1", 2, 123L, RetryCause.CONNECTION), RetryRecord("k2", 1, 456L, RetryCause.UNDECODABLE)),
+            ),
+        )
+
+        val read = s.read("acct")
+
+        assertEquals(listOf(RetryCause.CONNECTION, RetryCause.UNDECODABLE), read?.retries?.map { it.cause })
+    }
+
+    @Test
+    fun a_restored_retry_keeps_what_it_failed_on() {
+        val book = SourceRetryBook()
+
+        book.restore(listOf(RetryRecord("a", 2, dueEpochMs = 0L, cause = RetryCause.CONNECTION)), nowMs = 0L, nowEpochMs = 0L)
+
+        assertEquals(mapOf("a" to RetryCause.CONNECTION), book.causes())
     }
 }

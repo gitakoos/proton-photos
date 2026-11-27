@@ -491,6 +491,8 @@ data class PhotoActiveRevisionDto(
     @SerialName("RevisionID") val revisionId: String? = null,
     @SerialName("ContentKeyPacket") val contentKeyPacket: String? = null,
     @SerialName("Thumbnails") val thumbnails: List<ThumbnailEntryDto>? = null,
+    // The photos endpoint's Link carries no Size: the revision's stored size is the size it gives.
+    @SerialName("EncryptedSize") val encryptedSize: Long? = null,
 )
 
 @Serializable
@@ -505,6 +507,7 @@ data class LinkPhotoDto(
     // Primary CKP location for photos — FileProperties is null for photo links.
     @SerialName("ContentKeyPacket") val contentKeyPacket: String? = null,
     @SerialName("ContentKeyPacketSignature") val contentKeyPacketSignature: String? = null,
+    @SerialName("TotalEncryptedSize") val totalEncryptedSize: Long? = null,
 )
 
 @Serializable

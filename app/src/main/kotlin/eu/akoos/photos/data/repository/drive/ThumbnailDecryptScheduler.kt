@@ -44,10 +44,12 @@ import eu.akoos.photos.crypto.DecryptPriority
 import eu.akoos.photos.crypto.DecryptPriorityContext
 import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.api.dto.ThumbnailEntryDto
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.sdk.SdkListingException
+import eu.akoos.photos.data.sdk.SdkThumbnailMissingException
 import eu.akoos.photos.data.sdk.SdkListingOps
 import eu.akoos.photos.data.sdk.SdkRoute
 import eu.akoos.photos.data.sdk.SdkRouting
@@ -854,8 +856,8 @@ class ThumbnailDecryptScheduler @Inject constructor(
         val detail = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(linkId))[linkId] ?: return null
         val thumbs = detail.link.fileProperties?.activeRevision?.thumbnails
             ?: detail.photo?.activeRevision?.thumbnails
-        val tid = if (preferType == 2) {
-            thumbs?.firstOrNull { it.type == 2 }?.thumbnailId ?: return null
+        val tid = if (preferType == HD_THUMBNAIL_TYPE) {
+            listedThumbnails(detail)?.firstOrNull { it.type == HD_THUMBNAIL_TYPE }?.thumbnailId ?: return null
         } else {
             thumbs?.firstOrNull { it.type == 1 }?.thumbnailId
                 ?: thumbs?.firstOrNull { it.type == 2 }?.thumbnailId
@@ -902,7 +904,8 @@ class ThumbnailDecryptScheduler @Inject constructor(
      * `thumb_<linkId>.jpg` cache. Rides the same [semaphore] permit as the bounded Type 1 variant.
      *
      * Returns the decrypted file path, or null when the revision carries no Type 2 thumbnail (an
-     * older upload) or the fetch/decrypt fails, so the caller can fall back to the Type 1 path.
+     * older upload, or a video Drive holds no thumbnail for) or the fetch/decrypt fails, so the caller can
+     * fall back to the Type 1 path.
      */
     suspend fun decryptHdThumbnailToFileBounded(
         userId: UserId,
@@ -914,15 +917,20 @@ class ThumbnailDecryptScheduler @Inject constructor(
         parentLinkId: String,
     ): String? = semaphore.withPermit {
         // With [SdkRoute.THUMBNAILS] on, a photo on this user's own photos volume takes the SDK's HD (Type 2)
-        // thumbnail into the same file; any SDK failure, including a photo without one, takes the path below.
+        // thumbnail into the same file. A photo whose details list no HD thumbnail is answered as such; any
+        // other SDK failure takes the path below.
         if (volumeId == shareService.volumeId() && sdkRouting.isOn(SdkRoute.THUMBNAILS)) {
             sdkRouting.run(
                 SdkRoute.THUMBNAILS,
-                viaSdk = { thumbnailViaSdk(userId, volumeId, linkId, ThumbnailType.PREVIEW, "thumb_hd_${safeFileId(linkId)}.jpg") },
-            ) { null }?.let { return@withPermit it }
+                viaSdk = {
+                    sdkThumbnailOrNone(HD_THUMBNAIL_TYPE, fetch = {
+                        thumbnailViaSdk(userId, volumeId, linkId, ThumbnailType.PREVIEW, "thumb_hd_${safeFileId(linkId)}.jpg")
+                    }) { listedThumbnails(linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(linkId))[linkId]) }
+                },
+            ) { null }?.let { return@withPermit it.fileUrl }
         }
         val cacheDir = File(context.cacheDir, "thumbnails").also { it.mkdirs() }
-        val hdInfo = runCatching { fetchFreshThumbnailInfo(userId, linkId, volumeId, preferType = 2) }
+        val hdInfo = runCatching { fetchFreshThumbnailInfo(userId, linkId, volumeId, preferType = HD_THUMBNAIL_TYPE) }
             .getOrNull() ?: return@withPermit null
         val parentKey = getParentKeyBytes(userId, parentLinkId, volumeId) ?: run {
             Log.w(TAG, "decryptHdThumbnailToFile $linkId: parent key for $parentLinkId unavailable")
@@ -1107,6 +1115,27 @@ internal fun <T> evictionOrder(
     linkIdOf: (T) -> String,
     mtimeOf: (T) -> Long,
 ): List<T> = entries.filter { linkIdOf(it) !in pinned }.sortedBy(mtimeOf)
+
+/** What the SDK answered for a thumbnail: the file:// url of the file it wrote, or null when Drive holds none. */
+class SdkThumbnailAnswer(val fileUrl: String?)
+
+/**
+ * The SDK's thumbnail of type [type] through [fetch]. When the SDK gives none and the photo's details
+ * ([listed]) list no thumbnail of that type, that is the answer, not a failure; when they list one, or
+ * cannot be read, the SDK's failure stands, so the app's own path answers instead.
+ */
+internal suspend fun sdkThumbnailOrNone(
+    type: Int,
+    fetch: suspend () -> String,
+    listed: suspend () -> List<ThumbnailEntryDto>?,
+): SdkThumbnailAnswer =
+    try {
+        SdkThumbnailAnswer(fetch())
+    } catch (missing: SdkThumbnailMissingException) {
+        val thumbnails = runCatching { listed() }.getOrNull()
+        if (thumbnails == null || thumbnails.any { it.type == type }) throw missing
+        SdkThumbnailAnswer(null)
+    }
 
 /**
  * The file:// url of [fileName] in [cacheDir], fetching its bytes with [fetch] only when the file is missing

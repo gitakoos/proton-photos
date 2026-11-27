@@ -270,7 +270,7 @@ import eu.akoos.photos.data.db.entity.UploadAlbumTargetEntity
         // Telemetry
         TelemetryEventEntity::class,
     ],
-    version = 61,
+    version = 62,
     exportSchema = true,
 )
 abstract class AppDatabase : BaseDatabase(),

@@ -129,6 +129,7 @@ class FaceDataWipeTest {
             mlWalkGate = mockk(relaxed = true),
             appDatabase = db,
             accountManager = Provider { mockk(relaxed = true) },
+            cloudVideoOriginals = mockk(relaxed = true),
         )
     }
 

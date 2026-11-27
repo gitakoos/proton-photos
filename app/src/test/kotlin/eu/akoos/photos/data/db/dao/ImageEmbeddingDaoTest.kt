@@ -28,6 +28,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
+import eu.akoos.photos.util.SkippedMarker
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -189,6 +190,69 @@ class ImageEmbeddingDaoTest {
         assertEquals(setOf(LINK_A, LINK_B), dao.scannedKeysForUser(USER).toSet())
         assertArrayEquals(blob(DEVICE_VECTOR), blobAt(LINK_A))
         assertArrayEquals(blob(CLOUD_VECTOR), blobAt(LINK_B))
+    }
+
+    @Test
+    fun tombstoneMarkers_listOnlyTheSettledRows_withTheirReasonAndRevision() = runTest {
+        dao.upsert(
+            listOf(
+                ImageEmbeddingEntity(USER, "video-1", blob(0), modelVersion = 2, indexedAt = 1L, skipReason = 1, skipRevision = "rev-a"),
+                ImageEmbeddingEntity(USER, "video-2", blob(0), modelVersion = 2, indexedAt = 1L),
+                embedding("photo-1"),
+                ImageEmbeddingEntity("other", "video-3", blob(0), modelVersion = 2, indexedAt = 1L),
+            ),
+        )
+
+        val markers = dao.markersWithEmbedding(USER, blob(0)).sortedBy { it.photoKey }
+
+        assertEquals(listOf(SkippedMarker("video-1", 1, "rev-a"), SkippedMarker("video-2", null, null)), markers)
+    }
+
+    @Test
+    fun deleteByPhotoKeys_removesOnlyTheGivenKeysOfTheAccount() = runTest {
+        dao.upsert(listOf(embedding("a"), embedding("b"), embedding("a", userId = "other")))
+
+        dao.deleteByPhotoKeys(USER, listOf("a"))
+
+        assertEquals(listOf("b"), dao.scannedKeysForUser(USER))
+        assertEquals(listOf("a"), dao.scannedKeysForUser("other"))
+    }
+
+    @Test
+    fun skipMarker_readsOnlyARowSettledWithAReason() = runTest {
+        dao.upsert(
+            listOf(
+                ImageEmbeddingEntity(USER, "video-1", blob(0), modelVersion = 2, indexedAt = 1L, skipReason = 2, skipRevision = "rev-a"),
+                ImageEmbeddingEntity(USER, "video-2", blob(0), modelVersion = 2, indexedAt = 1L),
+                embedding("photo-1"),
+            ),
+        )
+
+        assertEquals(SkippedMarker("video-1", 2, "rev-a"), dao.skipMarker(USER, "video-1"))
+        assertEquals(null, dao.skipMarker(USER, "video-2"))
+        assertEquals(null, dao.skipMarker(USER, "photo-1"))
+        assertEquals(null, dao.skipMarker("other", "video-1"))
+    }
+
+    @Test
+    fun insertIfAbsent_keepsARowAlreadyThere() = runTest {
+        dao.upsert(embedding("a"))
+
+        dao.insertIfAbsent(ImageEmbeddingEntity(USER, "a", blob(0), modelVersion = 2, indexedAt = 5L, skipReason = 4))
+        dao.insertIfAbsent(ImageEmbeddingEntity(USER, "b", blob(0), modelVersion = 2, indexedAt = 5L, skipReason = 4))
+
+        assertArrayEquals(blob(DEVICE_VECTOR), blobAt("a"))
+        assertArrayEquals(blob(0), blobAt("b"))
+    }
+
+    @Test
+    fun deleteWithEmbedding_dropsOnlyAMatchingBlob() = runTest {
+        dao.upsert(listOf(ImageEmbeddingEntity(USER, "t", blob(0), modelVersion = 2, indexedAt = 1L), embedding("v")))
+
+        dao.deleteWithEmbedding(USER, "t", blob(0))
+        dao.deleteWithEmbedding(USER, "v", blob(0))
+
+        assertEquals(listOf("v"), dao.scannedKeysForUser(USER))
     }
 
     private companion object {

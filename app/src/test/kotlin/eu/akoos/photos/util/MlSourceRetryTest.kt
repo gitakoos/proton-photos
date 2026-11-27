@@ -22,13 +22,19 @@
 
 package eu.akoos.photos.util
 
+import eu.akoos.photos.data.repository.drive.CdnBlockHttpException
 import eu.akoos.photos.data.repository.drive.PhotoUnavailableException
 import me.proton.core.network.domain.ApiException
 import me.proton.core.network.domain.ApiResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /**
  * Pins the source-retry policy both background model walks share: never-tried photos go first, due
@@ -284,4 +290,151 @@ class MlSourceRetryTest {
         const val HOUR = 60L * MINUTE
         const val MIN_5 = 5L * MINUTE
     }
+
+    @Test
+    fun `a failed connection waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(SocketException("Connection reset")))
+    }
+
+    @Test
+    fun `a busy or failing server waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(httpError(503)))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(httpError(429)))
+    }
+
+    @Test
+    fun `a refused sign-in waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(httpError(401)))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(httpError(403)))
+    }
+
+    @Test
+    fun `a request timeout waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(httpError(408)))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(ApiException(ApiResult.Error.Timeout(false))))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(null, timedOut = true))
+    }
+
+    @Test
+    fun `a dropped connection waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(ApiException(ApiResult.Error.Connection(false))))
+    }
+
+    @Test
+    fun `no internet waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(ApiException(ApiResult.Error.NoInternet())))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(UnknownHostException("no address")))
+    }
+
+    @Test
+    fun `a broken or slow socket waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(SocketTimeoutException("read timed out")))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(SSLException("handshake")))
+    }
+
+    @Test
+    fun `a local file that could not be written or found is not the connection`() {
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(FileNotFoundException("cache/original.tmp")))
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(IOException("No space left on device")))
+    }
+
+    @Test
+    fun `a busy or failing storage server waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(CdnBlockHttpException(503, "HTTP 503 on CDN block download (attempt 4)")))
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(CdnBlockHttpException(500, "CDN block download failed: HTTP 500")))
+    }
+
+    @Test
+    fun `a block the storage server no longer has is not the connection`() {
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(CdnBlockHttpException(404, "CDN block download failed: HTTP 404")))
+    }
+
+    @Test
+    fun `a Drive miss with no cause filed offline waits for the connection`() {
+        val note = SourceMissNote().apply { giveUp(SourceMiss.TRANSIENT) }
+
+        assertEquals(RetryCause.CONNECTION, retryCauseWhenFiled(note, cloud = true, online = false))
+    }
+
+    @Test
+    fun `a Drive miss with no cause filed online could not be read`() {
+        val note = SourceMissNote().apply { giveUp(SourceMiss.TRANSIENT) }
+
+        assertEquals(RetryCause.OTHER, retryCauseWhenFiled(note, cloud = true, online = true))
+    }
+
+    @Test
+    fun `a device file that would not open offline is not the connection`() {
+        val note = SourceMissNote().apply { giveUp(SourceMiss.TRANSIENT) }
+
+        assertEquals(RetryCause.OTHER, retryCauseWhenFiled(note, cloud = false, online = false))
+    }
+
+    @Test
+    fun `a Drive miss that named its cause keeps it offline`() {
+        val note = SourceMissNote().apply { giveUp(SourceMiss.TRANSIENT, cause = RetryCause.OTHER) }
+
+        assertEquals(RetryCause.OTHER, retryCauseWhenFiled(note, cloud = true, online = false))
+    }
+
+    @Test
+    fun `a Drive miss with a reason found in the file keeps it offline`() {
+        val note = SourceMissNote().apply { giveUp(SourceMiss.TRANSIENT, SourceSkipReason.UNDECODABLE) }
+
+        assertEquals(RetryCause.UNDECODABLE, retryCauseWhenFiled(note, cloud = true, online = false))
+    }
+
+    @Test
+    fun `a connection failure under another error still waits for the connection`() {
+        assertEquals(RetryCause.CONNECTION, retryCauseForFailure(IllegalStateException("load", SocketException("Connection reset"))))
+    }
+
+    @Test
+    fun `a failed decryption could not be decoded`() {
+        assertEquals(RetryCause.UNDECODABLE, retryCauseForFailure(IllegalStateException("Failed to decrypt the block")))
+    }
+
+    @Test
+    fun `a missing file on the server is not the connection`() {
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(httpError(404)))
+    }
+
+    @Test
+    fun `any other failure, or none recorded, could not be read`() {
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(IllegalStateException("boom")))
+        assertEquals(RetryCause.OTHER, retryCauseForFailure(null))
+    }
+
+    @Test
+    fun `a note names the reason found in the file before the failure it gave up on`() {
+        val note = SourceMissNote()
+
+        note.giveUp(SourceMiss.TRANSIENT, SourceSkipReason.TOO_LARGE, cause = RetryCause.CONNECTION)
+
+        assertEquals(RetryCause.TOO_LARGE, note.retryCause)
+    }
+
+    @Test
+    fun `a note with no cause waits on nothing the list can name`() {
+        val note = SourceMissNote()
+
+        note.giveUp(SourceMiss.TRANSIENT)
+
+        assertEquals(RetryCause.OTHER, note.retryCause)
+    }
+
+    @Test
+    fun `a transient miss keeps what it failed on and waiting for our own budget files nothing`() {
+        val book = SourceRetryBook()
+        val tally = SourcePassTally(book)
+
+        tally.stayed("t", SourceMiss.TRANSIENT, nowMs = 0L, cause = RetryCause.CONNECTION)
+        tally.stayed("o", SourceMiss.OVER_BUDGET, nowMs = 0L, cause = RetryCause.CONNECTION)
+        tally.stayed("d", SourceMiss.DEFERRED, nowMs = 0L, cause = RetryCause.CONNECTION)
+
+        assertEquals(mapOf("t" to RetryCause.CONNECTION), book.causes())
+        assertEquals(1, tally.overBudget)
+    }
+
+    private fun httpError(code: Int) = ApiException(ApiResult.Error.Http(code, "http $code"))
 }

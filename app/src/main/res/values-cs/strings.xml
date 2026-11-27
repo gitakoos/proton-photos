@@ -2555,6 +2555,28 @@
     <string name="folder_rename">Přejmenovat složku</string>
     <string name="folder_renamed">Přejmenováno na \"%1$s\"</string>
     <string name="settings_face_excluded">Vyloučené obličeje</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Prohlédnuto %1$s z %2$s fotek. %3$s čeká na další pokus.</item>
+        <item quantity="few">Prohlédnuto %1$s z %2$s fotek. %3$s čekají na další pokus.</item>
+        <item quantity="many">Prohlédnuto %1$s z %2$s fotek. %3$s čeká na další pokus.</item>
+        <item quantity="other">Prohlédnuto %1$s z %2$s fotek. %3$s čeká na další pokus.</item>
+    </plurals>
+    <string name="unreadable_files_title">Soubory, které nešlo přečíst</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s soubor</item>
+        <item quantity="few">%1$s soubory</item>
+        <item quantity="many">%1$s souboru</item>
+        <item quantity="other">%1$s souborů</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">V tomto videu není žádný obraz ke čtení</string>
+    <string name="unreadable_reason_too_large">Příliš velké na přečtení zde</string>
+    <string name="unreadable_reason_undecodable">Nešlo dekódovat</string>
+    <string name="unreadable_reason_waits_connection">Čeká na připojení</string>
+    <string name="unreadable_reason_unreadable">Nešlo přečíst</string>
+    <string name="unreadable_state_waiting">Čeká na další pokus</string>
+    <string name="unreadable_state_skipped">Přeskočeno</string>
+    <string name="unreadable_skip">Přeskočit</string>
+    <string name="unreadable_try_again">Zkusit znovu</string>
     <string name="face_excluded_empty">Nic není skryto ani vyloučeno. Skryté osoby a obličeje označené jako „Není to tato osoba“ nebo „Není osoba“ se zobrazí zde, abyste je mohli vrátit zpět.</string>
     <string name="face_excluded_not_person_section">Není to tato osoba: %1$s</string>
     <string name="face_excluded_undo">Zpět</string>

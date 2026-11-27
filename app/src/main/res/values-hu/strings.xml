@@ -2429,6 +2429,24 @@
     <string name="folder_rename">Mappa átnevezése</string>
     <string name="folder_renamed">Átnevezve erre: \"%1$s\"</string>
     <string name="settings_face_excluded">Kizárt arcok</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s / %2$s fotó megnézve. %3$s újabb próbálkozásra vár.</item>
+        <item quantity="other">%1$s / %2$s fotó megnézve. %3$s újabb próbálkozásra vár.</item>
+    </plurals>
+    <string name="unreadable_files_title">Fájlok, amelyeket nem sikerült beolvasni</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s fájl</item>
+        <item quantity="other">%1$s fájl</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Ebben a videóban nincs beolvasható kép</string>
+    <string name="unreadable_reason_too_large">Túl nagy az itteni beolvasáshoz</string>
+    <string name="unreadable_reason_undecodable">Nem sikerült dekódolni</string>
+    <string name="unreadable_reason_waits_connection">A kapcsolatra vár</string>
+    <string name="unreadable_reason_unreadable">Nem sikerült beolvasni</string>
+    <string name="unreadable_state_waiting">Újabb próbálkozásra vár</string>
+    <string name="unreadable_state_skipped">Kihagyva</string>
+    <string name="unreadable_skip">Kihagyás</string>
+    <string name="unreadable_try_again">Újra</string>
     <string name="face_excluded_empty">Nincs rejtett vagy kizárt elem. Az elrejtett személyek, a levett arcok és a nem emberként jelölt arcok itt jelennek meg, hogy visszahozhasd őket.</string>
     <string name="face_excluded_not_person_section">Nem ő: %1$s</string>
     <string name="face_excluded_undo">Visszavonás</string>

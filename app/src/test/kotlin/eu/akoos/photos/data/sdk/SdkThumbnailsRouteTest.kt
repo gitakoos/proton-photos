@@ -22,7 +22,11 @@
 
 package eu.akoos.photos.data.sdk
 
+import eu.akoos.photos.data.api.dto.ThumbnailEntryDto
+import eu.akoos.photos.data.repository.drive.HD_THUMBNAIL_TYPE
 import eu.akoos.photos.data.repository.drive.cachedThumbnailFile
+import eu.akoos.photos.data.repository.drive.sdkThumbnailOrNone
+import eu.akoos.photos.data.repository.drive.SdkThumbnailAnswer
 import eu.akoos.photos.util.SdkDiagnostics
 import io.mockk.coEvery
 import io.mockk.every
@@ -38,6 +42,7 @@ import me.proton.drive.sdk.entity.ThumbnailType
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -154,5 +159,78 @@ class SdkThumbnailsRouteTest {
         cachedThumbnailFile(cacheDir, "thumb_hd_p1.jpg", "p1") { ops.thumbnail(userId, "v", "p1", ThumbnailType.PREVIEW) }
         assertArrayEquals(ownBytes, File(cacheDir, "thumb_hd_p1.jpg").readBytes())
         verify(exactly = 0) { client.enumerateThumbnails(any(), ThumbnailType.THUMBNAIL) }
+    }
+
+    /** The HD read as the face and search walks make it: the SDK's preview, or Drive's word that there is none,
+     *  else the app's own path ([ownHd]). */
+    private suspend fun hdRoute(listed: List<ThumbnailEntryDto>?, ownHd: () -> String?): String? {
+        val answer = runRouted<SdkThumbnailAnswer?>(
+            label,
+            on = true,
+            viaSdk = {
+                sdkThumbnailOrNone(HD_THUMBNAIL_TYPE, fetch = {
+                    cachedThumbnailFile(cacheDir, "thumb_hd_p1.jpg", "p1") { ops.thumbnail(userId, "v", "p1", ThumbnailType.PREVIEW) }
+                }) { listed }
+            },
+        ) { null }
+        return if (answer != null) answer.fileUrl else ownHd()
+    }
+
+    @Test
+    fun `an empty SDK answer for a video whose details list no thumbnail is a definite none, not a failure`() = runTest {
+        every { client.enumerateThumbnails(any(), ThumbnailType.PREVIEW) } returns flowOf()
+        var ownPathRan = false
+
+        val result = hdRoute(listed = emptyList()) { ownPathRan = true; null }
+
+        assertNull(result)
+        assertFalse(ownPathRan)
+        assertEquals(0, SdkDiagnostics.fallbackCount(label))
+        assertEquals(1, SdkDiagnostics.sdkCount(label))
+        assertFalse(File(cacheDir, "thumb_hd_p1.jpg").exists())
+    }
+
+    @Test
+    fun `a failed SDK entry for a video whose details list only a small thumbnail is a definite none for the HD one`() = runTest {
+        every { client.enumerateThumbnails(any(), ThumbnailType.PREVIEW) } returns
+            flowOf(FileThumbnail(LegacyNodeUid("v", "p1"), Result.failure(IllegalStateException("no preview"))))
+        var ownPathRan = false
+
+        val result = hdRoute(listed = listOf(ThumbnailEntryDto("t1", type = 1))) { ownPathRan = true; null }
+
+        assertNull(result)
+        assertFalse(ownPathRan)
+        assertEquals(0, SdkDiagnostics.fallbackCount(label))
+    }
+
+    @Test
+    fun `an empty SDK answer for a photo whose details list an HD thumbnail falls back to the app's own path`() = runTest {
+        every { client.enumerateThumbnails(any(), ThumbnailType.PREVIEW) } returns flowOf()
+
+        val result = hdRoute(listed = listOf(ThumbnailEntryDto("t2", type = HD_THUMBNAIL_TYPE))) { "file://own" }
+
+        assertEquals("file://own", result)
+        assertEquals(1, SdkDiagnostics.fallbackCount(label))
+    }
+
+    @Test
+    fun `an empty SDK answer whose details cannot be read falls back to the app's own path`() = runTest {
+        every { client.enumerateThumbnails(any(), ThumbnailType.PREVIEW) } returns flowOf()
+
+        val result = hdRoute(listed = null) { "file://own" }
+
+        assertEquals("file://own", result)
+        assertEquals(1, SdkDiagnostics.fallbackCount(label))
+    }
+
+    @Test
+    fun `an HD thumbnail the SDK gives is the answer`() = runTest {
+        every { client.enumerateThumbnails(any(), ThumbnailType.PREVIEW) } returns
+            flowOf(FileThumbnail(LegacyNodeUid("v", "p1"), Result.success(ownBytes.copyOf())))
+
+        val result = hdRoute(listed = null) { "file://own" }
+
+        assertEquals("file://${File(cacheDir, "thumb_hd_p1.jpg").absolutePath}", result)
+        assertArrayEquals(ownBytes, File(cacheDir, "thumb_hd_p1.jpg").readBytes())
     }
 }

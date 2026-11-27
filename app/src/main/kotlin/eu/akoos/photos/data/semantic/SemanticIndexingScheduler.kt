@@ -79,9 +79,30 @@ import eu.akoos.photos.util.retryKickDelayMs
 import eu.akoos.photos.util.RescanGuard
 import eu.akoos.photos.util.settledCloudMiss
 import eu.akoos.photos.util.settledLocalMiss
+import eu.akoos.photos.util.RetryCause
+import eu.akoos.photos.util.retryCauseForFailure
+import eu.akoos.photos.util.retryCauseWhenFiled
 import eu.akoos.photos.util.sourceMissForDownloadFailure
 import eu.akoos.photos.util.sourceMissForUndecodedDownload
 import eu.akoos.photos.util.sourceMissForUndecodedLocal
+import eu.akoos.photos.data.ml.CloudVideoOriginals
+import eu.akoos.photos.data.ml.MlWalkKind
+import eu.akoos.photos.data.ml.grabVideoFrame
+import eu.akoos.photos.util.SkippedMarker
+import eu.akoos.photos.util.SourceSkipReason
+import eu.akoos.photos.util.VIDEO_ORIGINAL_FRAME_AT_US
+import eu.akoos.photos.util.VIDEO_ORIGINAL_FRAME_TIMEOUT_MS
+import eu.akoos.photos.util.VideoFrameGrab
+import eu.akoos.photos.util.VideoOriginalPlan
+import eu.akoos.photos.util.cloudRevisionOf
+import eu.akoos.photos.util.cloudRevisions
+import eu.akoos.photos.util.cloudVideoKeys
+import eu.akoos.photos.util.settledSkipReason
+import eu.akoos.photos.util.skippedPhotosToRetry
+import eu.akoos.photos.util.sourceMissForVideoFrame
+import eu.akoos.photos.util.videoOriginalDownloadTimeoutMs
+import eu.akoos.photos.util.videoOriginalPlan
+import eu.akoos.photos.util.videoOriginalOutcome
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +111,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -142,12 +164,14 @@ enum class SemanticIndexingState { Idle, WaitingModel, Running, Paused, Done }
 /**
  * A snapshot of the indexer's progress. [indexed] out of [total] photos have been embedded in the
  * current pass; both are 0 in the states that do no walk ([SemanticIndexingState.Idle],
- * [SemanticIndexingState.WaitingModel]).
+ * [SemanticIndexingState.WaitingModel]). [waitingRetry] is how many photos an idle walk left waiting out
+ * a retry.
  */
 data class SemanticIndexingProgress(
     val state: SemanticIndexingState,
     val indexed: Int,
     val total: Int,
+    val waitingRetry: Int = 0,
 )
 
 /** How the semantic-search settings card should summarise the walk, kept out of the Compose card so the
@@ -273,6 +297,7 @@ class SemanticIndexingScheduler @Inject constructor(
     // Read only when a walk's tail is about to start another pass, to check the account is still signed in.
     private val accountManager: Provider<AccountManager>,
     private val photoTextDao: PhotoTextDao,
+    private val cloudVideoOriginals: CloudVideoOriginals,
 ) {
     /** Own scope so an unpause kick and the settings watcher outlive the caller that triggered them. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -440,6 +465,7 @@ class SemanticIndexingScheduler @Inject constructor(
 
             val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
             restoreWalkState(account)
+            cloudVideoOriginals.pruneFrames()
             // The model is on the device and a walk is about to run, so this is the choke point to
             // reconcile the stored embeddings' model version: an older-generation row is dropped once
             // here, before anything reads it, and the walk below re-embeds it with the current model.
@@ -457,6 +483,11 @@ class SemanticIndexingScheduler @Inject constructor(
             // embedding the photo a second time.
             rekeyBackedUpPhotos(account, items, alreadyScanned)
             rekeyBackedUpText(account, items)
+            // A tombstone whose Drive revision changed, or a Drive video's with no reason stored, goes, so
+            // the photo is read again.
+            runCatching { reopenTombstones(account, items) }
+                .onSuccess { alreadyScanned.removeAll(it.toSet()) }
+                .onFailure { Log.w(TAG, "tombstone recheck failed: ${it.message}") }
             val readText = textReadingOn(prefs)
             val readKeys = if (!readText) emptySet() else runCatching {
                 photoTextDao.readKeysForUser(account, PHOTO_TEXT_MODEL_VERSION).toHashSet()
@@ -582,7 +613,9 @@ class SemanticIndexingScheduler @Inject constructor(
                 // Idle rather than leave a Running spinner that reads as "scanning forever, stuck at N of M".
                 // The pending items stay pending: the tail re-kicks once the earliest retry is due, and any
                 // other trigger (Wi-Fi returns, app relaunch, new photos) retries.
-                else -> SemanticIndexingProgress(SemanticIndexingState.Idle, indexedNow, libraryTotal)
+                else -> SemanticIndexingProgress(
+                    SemanticIndexingState.Idle, indexedNow, libraryTotal, waitingRetry = retryBook.size(),
+                )
             }
         } finally {
             if (!stopRequested) saveWalkState(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
@@ -664,6 +697,51 @@ class SemanticIndexingScheduler @Inject constructor(
         }
     }
 
+    /** The photos [userId]'s walk has waiting out a retry, taking back the saved ones first when no pass of
+     *  this process has run for the account yet. */
+    fun waitingRetryKeys(userId: UserId?): Set<String> = waitingRetryCauses(userId).keys
+
+    /** [waitingRetryKeys] with what each photo's last failure was on. */
+    fun waitingRetryCauses(userId: UserId?): Map<String, RetryCause> {
+        val account = account(userId)
+        restoreWalkState(account)
+        return if (stateRestoredFor == account) retryBook.causes() else emptyMap()
+    }
+
+    /** The account's photos the walk settled as tombstones, each with why and the revision it read. */
+    fun observeSkippedMarkers(userId: UserId?): Flow<List<SkippedMarker>> =
+        imageEmbeddingDao.observeMarkersWithEmbedding(account(userId), tombstoneBlob)
+
+    /**
+     * Settles [photoKey] for good without reading it, the user's Skip: its retry goes and a tombstone is
+     * written unless the photo already holds a row, kept until the photo's Drive [revision] changes.
+     */
+    suspend fun skipUnreadable(userId: UserId?, photoKey: String, revision: String? = null) {
+        val account = account(userId)
+        restoreWalkState(account)
+        imageEmbeddingDao.insertIfAbsent(
+            ImageEmbeddingEntity(
+                account, photoKey, tombstoneBlob, SEMANTIC_MODEL_VERSION, System.currentTimeMillis(),
+                skipReason = SourceSkipReason.UNREADABLE.code, skipRevision = revision,
+            ),
+        )
+        retryBook.forget(photoKey)
+        if (!running.get()) saveWalkState(account)
+    }
+
+    /**
+     * The user's Try again: the photo's tombstone and waiting retry go, so it counts as never tried and
+     * heads the next pass, which starts now unless indexing is off or paused.
+     */
+    suspend fun retryUnreadable(userId: UserId?, photoKey: String) {
+        val account = account(userId)
+        restoreWalkState(account)
+        imageEmbeddingDao.deleteWithEmbedding(account, photoKey, tombstoneBlob)
+        retryBook.forget(photoKey)
+        if (!running.get()) saveWalkState(account)
+        scope.launch { runCatching { indexAll(userId) } }
+    }
+
     /**
      * Stop any running walk and drop this account's embeddings and the text read off its photos. Called on sign-out just as the other
      * per-account rows are wiped: image embeddings are private derived data, so they leave with the
@@ -676,6 +754,7 @@ class SemanticIndexingScheduler @Inject constructor(
         retryBook.clear()
         rescanGuard.clear()
         runCatching { stateStore.delete() }
+        cloudVideoOriginals.clearFrames()
         stateRestoredFor = null
         restart.reset()
         _progress.value = SemanticIndexingProgress(SemanticIndexingState.Idle, 0, 0)
@@ -735,12 +814,21 @@ class SemanticIndexingScheduler @Inject constructor(
                     if (permanent) SemanticDiagnostics.recordPermanentSkip()
                     tally.movedOn(photoKey, permanent)
                     if (work.embed) {
-                        writeRow(account, photoKey, tombstoneBlob, embeddedThisPass)
+                        writeRow(
+                            account, photoKey, tombstoneBlob, embeddedThisPass,
+                            skipReason = settledSkipReason(missNote.skip, loadTimedOut.get()),
+                            skipRevision = cloudRevisionOf(item),
+                        )
                     } else {
                         writeText(account, photoKey, "", readThisPass)
                     }
                 } else {
-                    tally.stayed(photoKey, miss, SystemClock.elapsedRealtime())
+                    tally.stayed(
+                    photoKey,
+                    miss,
+                    SystemClock.elapsedRealtime(),
+                    retryCauseWhenFiled(missNote, cloud = item !is GalleryItem.LocalOnly && userId != null, online = networkObserver.isOnline.value),
+                )
                 }
                 return@withContext
             }
@@ -887,16 +975,30 @@ class SemanticIndexingScheduler @Inject constructor(
         photoKey: String,
         blob: ByteArray,
         embeddedThisPass: AtomicInteger,
+        skipReason: SourceSkipReason? = null,
+        skipRevision: String? = null,
     ) {
         val ok = runCatching {
             imageEmbeddingDao.upsert(
-                ImageEmbeddingEntity(account, photoKey, blob, SEMANTIC_MODEL_VERSION, System.currentTimeMillis()),
+                ImageEmbeddingEntity(
+                    account, photoKey, blob, SEMANTIC_MODEL_VERSION, System.currentTimeMillis(),
+                    skipReason = skipReason?.code, skipRevision = skipRevision,
+                ),
             )
         }.onFailure { Log.w(TAG, "embedding upsert $photoKey failed: ${it.message}") }.isSuccess
         if (ok) embeddedThisPass.incrementAndGet()
     }
 
     private fun account(userId: UserId?): String = userId?.id ?: PhotoLocationEntity.LOCAL_USER
+
+    /** Drops the tombstones [skippedPhotosToRetry] picks and returns their keys. */
+    private suspend fun reopenTombstones(account: String, items: List<GalleryItem>): List<String> {
+        val markers = imageEmbeddingDao.markersWithEmbedding(account, tombstoneBlob)
+        if (markers.isEmpty()) return emptyList()
+        val reopen = skippedPhotosToRetry(markers, cloudRevisions(items), cloudVideoKeys(items))
+        if (reopen.isNotEmpty()) imageEmbeddingDao.deleteByPhotoKeys(account, reopen)
+        return reopen
+    }
 
     /**
      * Moves each backed-up photo's embedding from the device content URI it was embedded under to the
@@ -952,30 +1054,12 @@ class SemanticIndexingScheduler @Inject constructor(
     }
 
     private fun decodeLocalVideoFrameBlocking(uri: String): Bitmap? = runCatching {
-        val u = Uri.parse(uri)
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, u))
-            val vw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val vh = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && vw > 0 && vh > 0) {
-                val sample = sampleSizeFor(vw, vh)
-                retriever.getScaledFrameAtTime(
-                    0L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    (vw / sample).coerceAtLeast(1),
-                    (vh / sample).coerceAtLeast(1),
-                )
-            } else {
-                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            }
-        } finally {
-            runCatching { retriever.release() }
-        }
+        val readable = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))
+        (grabVideoFrame(context, readable, 0L, ::sampleSizeFor) as? VideoFrameGrab.Frame)?.bitmap
     }.getOrNull()
 
     /** Route a cloud item: an image embeds from its full-resolution bytes, a video from its still-frame
-     *  thumbnail (BitmapFactory cannot decode a video container). */
+     *  thumbnail, or from a frame of its original when Drive holds no thumbnail for it. */
     private suspend fun decodeCloud(
         photo: CloudPhoto,
         userId: UserId,
@@ -983,8 +1067,98 @@ class SemanticIndexingScheduler @Inject constructor(
         timedOut: AtomicBoolean,
         miss: SourceMissNote,
     ): Bitmap? =
-        if (photo.mimeType.startsWith("video/")) decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)
+        if (photo.mimeType.startsWith("video/")) decodeCloudVideo(photo, userId, decryptBudget, timedOut, miss)
         else decodeCloudFullRes(photo, userId, decryptBudget, timedOut, miss)
+
+    /** The face walk's cloud video rule: the thumbnail, else, when Drive holds none, a frame of the
+     *  original when it is small enough ([videoOriginalPlan]), and too large otherwise. */
+    private suspend fun decodeCloudVideo(
+        photo: CloudPhoto,
+        userId: UserId,
+        decryptBudget: AtomicInteger,
+        timedOut: AtomicBoolean,
+        miss: SourceMissNote,
+    ): Bitmap? {
+        decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)?.let { return it }
+        if (timedOut.get() || miss.reason != SourceMiss.TRANSIENT) return null
+        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.SEARCH)?.let { return it }
+        cloudVideoOriginals.lastingSkip(userId.id, photo)?.let { return miss.giveUp(SourceMiss.PERMANENT, it) }
+        val probe = cloudVideoOriginals.probe(userId, photo.volumeId, photo.linkId)
+        val size = probe.sizeBytes ?: photo.sizeBytes.takeIf { it > 0L }
+        val plan = videoOriginalPlan(probe.thumbnail, size)
+        val frame = when (plan) {
+            VideoOriginalPlan.WAIT -> miss.giveUp(SourceMiss.TRANSIENT, cause = probe.waitCause)
+            VideoOriginalPlan.TOO_LARGE -> miss.giveUp(SourceMiss.PERMANENT, SourceSkipReason.TOO_LARGE)
+            VideoOriginalPlan.FETCH -> decodeCloudVideoOriginal(photo, userId, requireNotNull(size), decryptBudget, timedOut, miss)
+        }
+        if (BuildConfig.DEBUG) Log.i(TAG, "video original ${photo.linkId}: ${videoOriginalOutcome(probe.thumbnail, size, plan, frame != null, miss)}")
+        return frame
+    }
+
+    /** A frame of a cloud video's original, downloaded, read and deleted as the face walk does it, one
+     *  video at a time across both walks ([CloudVideoOriginals.originalLock]). */
+    private suspend fun decodeCloudVideoOriginal(
+        photo: CloudPhoto,
+        userId: UserId,
+        sizeBytes: Long,
+        decryptBudget: AtomicInteger,
+        timedOut: AtomicBoolean,
+        miss: SourceMissNote,
+    ): Bitmap? {
+        if (fullresWifiOnly && !networkObserver.currentlyOnWifi()) return miss.giveUp(SourceMiss.DEFERRED)
+        return cloudVideoOriginals.withOriginalTurn {
+            // While another video had its turn the walk may have stopped, the phone left Wi-Fi, or this video
+            // been read.
+            if (!active()) return miss.giveUp(SourceMiss.DEFERRED)
+            if (fullresWifiOnly && !networkObserver.currentlyOnWifi()) return miss.giveUp(SourceMiss.DEFERRED)
+            cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.SEARCH)?.let { return it }
+            if (!cloudVideoOriginals.reserveRoomFor(sizeBytes)) return miss.giveUp(SourceMiss.TRANSIENT, cause = RetryCause.OTHER)
+            if (!takeBudget(decryptBudget)) return miss.giveUp(SourceMiss.OVER_BUDGET)
+            val downloadTimedOut = AtomicBoolean(false)
+            val downloadError = AtomicReference<Throwable?>(null)
+            val file = downloadLock.withPermit {
+                if (!active()) return miss.giveUp(SourceMiss.DEFERRED)
+                boundedRun(videoOriginalDownloadTimeoutMs(sizeBytes, DOWNLOAD_TIMEOUT_MS), Dispatchers.IO, downloadTimedOut) {
+                    val produced = runCatching { photoDownloadService.downloadFullResPhoto(userId, photo) }
+                        .onFailure { downloadError.set(it) }
+                        .getOrNull()
+                    if (downloadTimedOut.get()) {
+                        runCatching { produced?.delete() }
+                        runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+                        null
+                    } else {
+                        produced
+                    }
+                }
+            }
+            if (file == null) {
+                runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+                return miss.giveUp(
+                    sourceMissForDownloadFailure(downloadError.get()),
+                    cause = retryCauseForFailure(downloadError.get(), downloadTimedOut.get()),
+                )
+            }
+            try {
+                val readable = runCatching { file.open(context).use { it.read() >= 0 } }.getOrDefault(false)
+                val grab = if (!readable) {
+                    VideoFrameGrab.Unopenable
+                } else {
+                    boundedRun(VIDEO_ORIGINAL_FRAME_TIMEOUT_MS, Dispatchers.IO, timedOut) {
+                        grabVideoFrame(context, file.readableUri(context), VIDEO_ORIGINAL_FRAME_AT_US, ::sampleSizeFor)
+                    } ?: return miss.giveUp(SourceMiss.TRANSIENT, SourceSkipReason.UNDECODABLE)
+                }
+                if (grab is VideoFrameGrab.Frame) {
+                    cloudVideoOriginals.keepFrame(userId.id, photo, grab.bitmap, MlWalkKind.SEARCH)
+                    return grab.bitmap
+                }
+                val (reason, skip) = sourceMissForVideoFrame(grab, readable)
+                return miss.giveUp(reason, skip)
+            } finally {
+                runCatching { file.delete() }
+                runCatching { photoDownloadService.discardPartialDownload(photo.linkId, photo.mimeType) }
+            }
+        }
+    }
 
     /**
      * Embed a cloud image from its full-resolution bytes. On Wi-Fi and while the per-pass budget allows,
@@ -1026,11 +1200,14 @@ class SemanticIndexingScheduler @Inject constructor(
                     produced
                 }
             }
-        } ?: return miss.giveUp(sourceMissForDownloadFailure(downloadError.get()))
+        } ?: return miss.giveUp(
+            sourceMissForDownloadFailure(downloadError.get()),
+            cause = retryCauseForFailure(downloadError.get(), downloadTimedOut.get()),
+        )
         val unreadable = AtomicBoolean(false)
         return try {
             decodeFileBounded(file.storedFile, timedOut, unreadable)
-                ?: miss.giveUp(sourceMissForUndecodedDownload(unreadable.get()))
+                ?: miss.giveUp(sourceMissForUndecodedDownload(unreadable.get()), SourceSkipReason.UNDECODABLE.takeIf { unreadable.get() })
         } finally {
             runCatching { file.delete() }
         }
@@ -1040,9 +1217,13 @@ class SemanticIndexingScheduler @Inject constructor(
      *  miss says whether the file is unreadable for good or merely could not be read now. */
     private suspend fun loadLocalOnly(uri: String, timedOut: AtomicBoolean, miss: SourceMissNote): Bitmap? {
         val threw = AtomicBoolean(false)
-        return decodeLocalBounded(uri, timedOut, threw)
-            ?: decodeLocalVideoFrame(uri)
-            ?: miss.giveUp(sourceMissForUndecodedLocal(readable = isLocalReadable(uri), decodeThrew = threw.get()))
+        decodeLocalBounded(uri, timedOut, threw)?.let { return it }
+        decodeLocalVideoFrame(uri)?.let { return it }
+        val readable = isLocalReadable(uri)
+        return miss.giveUp(
+            sourceMissForUndecodedLocal(readable = readable, decodeThrew = threw.get()),
+            SourceSkipReason.UNDECODABLE.takeIf { readable },
+        )
     }
 
     private suspend fun isLocalReadable(uri: String): Boolean = withContext(Dispatchers.IO) {
@@ -1142,7 +1323,10 @@ class SemanticIndexingScheduler @Inject constructor(
         miss: SourceMissNote,
     ): Bitmap? {
         val hdCached = cloudHdThumbFile(linkId)
-        if (hdCached.exists() && hdCached.length() > 0L) return decodeFileBounded(hdCached, timedOut)
+        if (hdCached.exists() && hdCached.length() > 0L) {
+            decodeWarmThumbnail(hdCached, timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
 
         // The cipher material comes off the listing row, read before any budget is spent: a row still
         // missing it (a later listing refresh fills it in) has nothing to decrypt, so it costs the pass
@@ -1154,13 +1338,13 @@ class SemanticIndexingScheduler @Inject constructor(
         val parentLinkId = entity?.parentLinkId
         if (entity == null || contentKeyPacket == null || encNodeKey == null || encNodePass == null || parentLinkId == null) {
             val warmT1 = cloudThumbFile(linkId)
-            return if (warmT1.exists() && warmT1.length() > 0L) decodeFileBounded(warmT1, timedOut) else null
+            return if (warmT1.exists() && warmT1.length() > 0L) decodeWarmThumbnail(warmT1, timedOut) else null
         }
 
         if (!takeBudget(decryptBudget)) {
             val warmT1 = cloudThumbFile(linkId)
             return if (warmT1.exists() && warmT1.length() > 0L) {
-                decodeFileBounded(warmT1, timedOut)
+                decodeWarmThumbnail(warmT1, timedOut) ?: miss.giveUp(SourceMiss.OVER_BUDGET)
             } else {
                 miss.giveUp(SourceMiss.OVER_BUDGET)
             }
@@ -1179,10 +1363,16 @@ class SemanticIndexingScheduler @Inject constructor(
                 )
             }.getOrNull()
         }
-        if (!hdProduced.isNullOrBlank()) return decodeFileBounded(cloudHdThumbFile(linkId), timedOut)
+        if (!hdProduced.isNullOrBlank()) {
+            decodeWarmThumbnail(cloudHdThumbFile(linkId), timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
 
         val warmT1 = cloudThumbFile(linkId)
-        if (warmT1.exists() && warmT1.length() > 0L) return decodeFileBounded(warmT1, timedOut)
+        if (warmT1.exists() && warmT1.length() > 0L) {
+            decodeWarmThumbnail(warmT1, timedOut)?.let { return it }
+            if (timedOut.get()) return null
+        }
         val serverUrl = entity.serverThumbnailUrl ?: return null
         val produced = boundedRun(DECRYPT_TIMEOUT_MS, Dispatchers.IO, timedOut) {
             runCatching {
@@ -1199,7 +1389,17 @@ class SemanticIndexingScheduler @Inject constructor(
                 )
             }.getOrNull()
         } ?: return null
-        return if (produced.isNotBlank()) decodeFileBounded(cloudThumbFile(linkId), timedOut) else null
+        return if (produced.isNotBlank()) decodeWarmThumbnail(cloudThumbFile(linkId), timedOut) else null
+    }
+
+    /** Decodes a cached thumbnail, deleting it when the decoder read it and could make no image of it, so
+     *  the next fetch replaces it instead of answering with it again. */
+    private suspend fun decodeWarmThumbnail(file: File, timedOut: AtomicBoolean): Bitmap? {
+        val unreadable = AtomicBoolean(false)
+        return decodeFileBounded(file, timedOut, unreadable) ?: run {
+            if (unreadable.get()) runCatching { file.delete() }
+            null
+        }
     }
 
     private fun cloudThumbFile(linkId: String): File =
