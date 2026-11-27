@@ -858,7 +858,7 @@ class FaceIndexingScheduler @Inject constructor(
             runCatching { rekeyBackedUpFromSyncState(acct.id) }
                 .onFailure { Log.w(TAG, "face rekey of backed-up photos failed: ${it.message}") }
         }
-        if (paused) { _progress.value = FaceIndexingProgress(FaceIndexingState.Paused, 0, 0); return }
+        if (paused) { _progress.value = _progress.value.copy(state = FaceIndexingState.Paused, grouping = false, waitingForWifi = false); return }
         // A walk is already running: instead of dropping this request, ask the active walk to re-kick
         // when it finishes, so a start requested during a winding-down pass is never lost (which is
         // what made a fresh start after import or reset appear to do nothing).

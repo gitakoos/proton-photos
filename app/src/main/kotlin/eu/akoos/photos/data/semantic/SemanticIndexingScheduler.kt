@@ -440,7 +440,7 @@ class SemanticIndexingScheduler @Inject constructor(
         fullresWifiOnly = prefs[SettingsKeys.FULLRES_WIFI_ONLY] ?: true
         // Dark when off: no model prep, no enumeration, no walk.
         if (!aiEnabled) { setIdle(); return }
-        if (paused) { _progress.value = SemanticIndexingProgress(SemanticIndexingState.Paused, 0, 0); return }
+        if (paused) { _progress.value = _progress.value.copy(state = SemanticIndexingState.Paused); return }
         // A walk is already running: ask the active walk to re-kick when it finishes, so a start requested
         // during a winding-down pass is never lost.
         if (!running.compareAndSet(false, true)) { restart.request(); return }
