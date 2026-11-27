@@ -67,6 +67,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
     private val syncStateRepo: SyncStateRepository,
     private val exifRewriter: CloudPhotoExifRewriter,
     private val carryOver: CarryOverToReplacement,
+    private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
 ) {
 
     sealed interface Result {
@@ -276,7 +277,9 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             //    the edited file; the old cloud copy (never trashed until the final step) is then a
             //    recoverable duplicate, never a lost file. queued=EDITOR keeps that recovered row
             //    eligible for the selector. markQueued is a separate write because upsert's domain mapper
-            //    drops the queue columns.
+            //    drops the queue columns. The once-per-process recovery runs before it, so it never
+            //    takes this live claim for a dead process's.
+            staleClaims.recoverOnce()
             syncStateRepo.upsert(
                 existing.copy(
                     cloudFileId = null,

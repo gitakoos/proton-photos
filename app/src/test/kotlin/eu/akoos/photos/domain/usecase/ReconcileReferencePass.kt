@@ -108,9 +108,6 @@ internal class ReconcileReferencePass(
 
         val cloudItems = cloudRepo.observeCloudPhotos(userId).first()
 
-        val total = localItems.size + cloudItems.size
-        var done = 0
-
         val cloudByLinkId = cloudItems.associateBy { it.linkId }
         val cloudByHash = cloudItems.filter { !it.contentHash.isNullOrEmpty() }
             .associateBy { it.contentHash!! }
@@ -131,10 +128,18 @@ internal class ReconcileReferencePass(
             .filter { it.status == SyncStatus.SYNCED }
             .mapNotNull { it.cloudFileId }
             .toSet()
+        val editorRetryUris = existingByUri.values.asSequence()
+            .filter { it.status == SyncStatus.LOCAL_ONLY && it.queued && it.queueSource == eu.akoos.photos.domain.entity.QueueSource.EDITOR }
+            .map { it.localUri }
+            .toSet()
+        val localUrisInScope = localItems.mapTo(HashSet()) { it.uri }
+        val pairedItems = localItems + allLocalItems.filter { it.uri in editorRetryUris && it.uri !in localUrisInScope }
+        val total = pairedItems.size + cloudItems.size
+        var done = 0
         var changeHashes = 0
         var changeHashBytes = 0L
 
-        for (local in localItems) {
+        for (local in pairedItems) {
             val existingSync = existingByUri[local.uri]
             if (existingSync?.status == SyncStatus.HIDDEN) {
                 done++

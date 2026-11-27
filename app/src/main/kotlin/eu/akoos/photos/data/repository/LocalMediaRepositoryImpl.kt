@@ -761,8 +761,14 @@ class LocalMediaRepositoryImpl @Inject constructor(
                 Build.VERSION.SDK_INT,
                 isVideo = collectionUri == MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             )
+            // The capture-date overrides the full scan applies, so a file read on its own (the upload of one
+            // queued photo) is dated as the timeline dates it.
+            val dateOverrides = CaptureDateOverride.parse(
+                runCatching { context.settingsDataStore.data.first() }.getOrNull()
+                    ?.get(SettingsKeys.DOWNLOAD_DATE_OVERRIDES),
+            )
             context.contentResolver.query(parsedUri, projection, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.toLocalMediaItem(baseUri = collectionUri) else null
+                if (cursor.moveToFirst()) cursor.toLocalMediaItem(baseUri = collectionUri, dateOverrides = dateOverrides) else null
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e

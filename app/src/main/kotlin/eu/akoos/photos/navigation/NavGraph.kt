@@ -1428,8 +1428,9 @@ fun NavGraph(
                             localUri         = item.local.uri,
                             localDisplayName = item.local.displayName,
                             localMimeType    = item.local.mimeType,
-                            // Inherit the original capture time so a Copy sorts next to the original.
-                            localCaptureTimeMs = item.local.dateTaken,
+                            // The date the timeline shows (the Drive copy's capture time): the device file of
+                            // an earlier PNG or WebP edit carries no capture date of its own.
+                            localCaptureTimeMs = item.captureTimeMs,
                             // Edit source is the device file — cloudPhoto stays null so the
                             // bytes come from MediaStore, NOT a fresh download. The cloud
                             // counterpart is wired separately so the save also propagates

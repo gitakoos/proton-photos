@@ -477,24 +477,21 @@ internal fun shrinkAveraged(src: Bitmap, width: Int, height: Int): Bitmap {
 }
 
 /**
- * A WebP or PNG copy is not given the date written to MediaStore (the provider leaves DATE_TAKEN unset and
- * dates the file to the day it was added), so a copy of an old photo would jump to today. Where the column
- * did not stick, the date goes into the capture-date overrides, which the media scan reads ahead of the
- * column, the way a download of such a file is dated.
+ * A WebP or PNG copy does not keep the date written to MediaStore: the provider's own scan of the file
+ * empties the column and the copy falls to the day it was added. So a copy's known date goes into the
+ * capture-date overrides, which the media scan reads ahead of the column, while the copy is still pending:
+ * no scan can list it before, and a process killed after the publish cannot leave it (or the backup that
+ * uploads it later) undated. The entry carries no modified time, which the date walk takes over from the
+ * settled file as it stands.
  */
-internal suspend fun recordCaptureDateIfUnset(context: Context, uri: Uri, dateTakenMs: Long) {
+internal suspend fun recordCopyCaptureDate(context: Context, uri: Uri, dateTakenMs: Long) {
+    if (dateTakenMs <= 0L) return
     runCatching {
-        val stored = context.contentResolver.query(
-            uri,
-            arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED),
-            null, null, null,
-        )?.use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null }
-        if (CaptureDateOverride.shouldRecord(dateTakenMs, stored?.first ?: 0L)) {
-            context.settingsDataStore.edit { prefs ->
-                val current = prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] ?: emptySet()
-                prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] =
-                    current + CaptureDateOverride.encode(uri.toString(), dateTakenMs, stored?.second)
-            }
+        val key = uri.toString()
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] ?: emptySet()
+            CaptureDateOverride.upsert(current, mapOf(key to dateTakenMs), mapOf(key to null))
+                ?.let { prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] = it }
         }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
 }
@@ -520,6 +517,7 @@ class PhotoEditorViewModel @Inject constructor(
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     // Tells the user when the upload of a cloud-only edit fails after the editor already closed.
     private val editUploadNotifier: eu.akoos.photos.data.notification.EditUploadFailedNotifier,
+    private val staleUploadClaims: eu.akoos.photos.domain.usecase.StaleUploadClaims,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EditorUiState())
@@ -723,33 +721,8 @@ class PhotoEditorViewModel @Inject constructor(
     /** Scale the full-res crop rect, redact strokes and face covers down to the small preview source, so a
      *  smooth small-source render still crops, redacts and covers in the right place. [sc] is the small
      *  source's scale factor (smallWidth / originalWidth). */
-    private fun scaleForSmall(adj: EditorAdjustments, sc: Float): EditorAdjustments {
-        if (sc >= 1f) return adj
-        return adj.copy(
-            cropRect = adj.cropRect?.let { crop ->
-                Rect(
-                    (crop.left * sc).roundToInt(),
-                    (crop.top * sc).roundToInt(),
-                    (crop.right * sc).roundToInt(),
-                    (crop.bottom * sc).roundToInt(),
-                )
-            },
-            redactStrokes = adj.redactStrokes.map { stroke ->
-                stroke.copy(
-                    points = stroke.points.map { android.graphics.PointF(it.x * sc, it.y * sc) },
-                    brushSize = stroke.brushSize * sc,
-                )
-            },
-            faceCovers = adj.faceCovers.map { oval ->
-                oval.copy(
-                    centerX = oval.centerX * sc,
-                    centerY = oval.centerY * sc,
-                    radiusX = oval.radiusX * sc,
-                    radiusY = oval.radiusY * sc,
-                )
-            },
-        )
-    }
+    private fun scaleForSmall(adj: EditorAdjustments, sc: Float): EditorAdjustments =
+        if (sc >= 1f) adj else scaleEditorAdjustments(adj, sc)
 
     /** On slider release: full-res re-render so the saved output matches the preview, and the whole
      *  drag is folded into one undo entry (snapshot taken at drag start, dropped if it was a no-op).
@@ -1713,8 +1686,9 @@ class PhotoEditorViewModel @Inject constructor(
      * BANDED (a slab of rows at a time) so a full-resolution save never allocates a whole-image pixel
      * array; the preview runs on the 720px source where it is trivially cheap. Returns [source] when all
      * three are zero. Sharpen is guarded: a low-memory failure degrades to no sharpening, not a crash.
+     * [strict] rethrows that failure instead, for a render that has a smaller one to fall back on.
      */
-    private fun applyPixelEffects(source: Bitmap, adj: EditorAdjustments): Bitmap {
+    private fun applyPixelEffects(source: Bitmap, adj: EditorAdjustments, strict: Boolean = false): Bitmap {
         val hasCurve = !isIdentityCurve(adj.curveRgb) || !isIdentityCurve(adj.curveR) ||
             !isIdentityCurve(adj.curveG) || !isIdentityCurve(adj.curveB)
         val hasHsl = adj.hslBands.any { it.hue != 0 || it.sat != 0 || it.light != 0 }
@@ -1722,12 +1696,14 @@ class PhotoEditorViewModel @Inject constructor(
         val target = try {
             source.copy(Bitmap.Config.ARGB_8888, true)
         } catch (e: OutOfMemoryError) {
+            if (strict) throw e
             return source
         } ?: return source
         if (adj.sharpen != 0) {
             try {
                 sharpenInto(source, target, adj.sharpen)
             } catch (e: OutOfMemoryError) {
+                if (strict) throw e
                 // Keep the copied pixels (the rest can still run); just skip sharpening.
             }
         }
@@ -1985,12 +1961,17 @@ class PhotoEditorViewModel @Inject constructor(
      * Renders all adjustments onto a fresh bitmap. Heavy — call from a background dispatcher.
      * [recycleIntermediates] frees each transient stage as soon as the next one is made. Only [source] and
      * the result can be on screen, and neither is ever freed here, so the save path and the live preview
-     * path set it; the other preview paths leave the stages to GC.
+     * path set it; the other preview paths leave the stages to GC. [strict] runs out of memory rather than
+     * leave an effect out ([applyPixelEffects]). [pixelScale] is how many times larger [source] is than the
+     * copy the edit was seen on: the redaction mosaic and the face blur, sized in pixels, grow with it, so a
+     * larger save obscures as much as the editor showed.
      */
     private fun applyAdjustments(
         source: Bitmap,
         adj: EditorAdjustments,
         recycleIntermediates: Boolean = false,
+        strict: Boolean = false,
+        pixelScale: Float = 1f,
     ): Bitmap {
         fun recycle(bmp: Bitmap, result: Bitmap) {
             // Never recycle the shared source or a bitmap that survives as the result.
@@ -2042,7 +2023,7 @@ class PhotoEditorViewModel @Inject constructor(
         recycle(cropped, colored)
 
         // 3b. per-pixel colour effects (vibrance, sharpen, grain), between the colour matrix and vignette.
-        val toned = applyPixelEffects(colored, adj)
+        val toned = applyPixelEffects(colored, adj, strict)
         recycle(colored, toned)
 
         // 3c. vignette: radial edge shading on the cropped photo, inside any frame, before redaction so
@@ -2078,7 +2059,7 @@ class PhotoEditorViewModel @Inject constructor(
         // 3d. redaction strokes, on the photo before any frame, so the framed canvas and a blurred fill
         //     around the photo carry them. Their points are pixels of this photo ([RedactionStroke]).
         val redacted = if (adj.redactStrokes.isEmpty()) vignetted
-            else applyRedactStrokes(vignetted, adj.redactStrokes, recycleIntermediates)
+            else applyRedactStrokes(vignetted, adj.redactStrokes, recycleIntermediates, pixelScale)
         recycle(vignetted, redacted)
 
         // 3e. frame: the picture so far shrinks onto a canvas of the frame's ratio, a colour or a blur of
@@ -2113,6 +2094,7 @@ class PhotoEditorViewModel @Inject constructor(
             framed, adj.faceCovers, coversToRender(framePlacement), adj.faceCoverStyle, adj.faceCoverStrength,
             recycleIntermediates,
             clip = frameLayout?.photo?.let { RectF(it.left, it.top, it.right, it.bottom) },
+            pixelScale = pixelScale,
         )
         recycle(framed, faceCovered)
 
@@ -2139,6 +2121,7 @@ class PhotoEditorViewModel @Inject constructor(
         src: Bitmap,
         strokes: List<RedactionStroke>,
         recycleIntermediates: Boolean = false,
+        pixelScale: Float = 1f,
     ): Bitmap {
         val w = src.width
         val h = src.height
@@ -2147,7 +2130,7 @@ class PhotoEditorViewModel @Inject constructor(
 
         // Group strokes by mode so we can prepare the pixelated bitmap once.
         val pixelated by lazy {
-            val downscale = 24 // larger = chunkier mosaic
+            val downscale = (24 * pixelScale).roundToInt().coerceAtLeast(1) // larger = chunkier mosaic
             val small = Bitmap.createScaledBitmap(src, (w / downscale).coerceAtLeast(1), (h / downscale).coerceAtLeast(1), false)
             val up = Bitmap.createScaledBitmap(small, w, h, false)
             // Off the save path leave `small` to GC — see finalizeAdjustments.
@@ -2231,6 +2214,7 @@ class PhotoEditorViewModel @Inject constructor(
         strength: Float,
         recycleIntermediates: Boolean = false,
         clip: RectF? = null,
+        pixelScale: Float = 1f,
     ): Bitmap {
         if (covers.isEmpty()) return src
         val w = src.width
@@ -2301,7 +2285,7 @@ class PhotoEditorViewModel @Inject constructor(
             }
             FaceCoverStyle.Blur -> {
                 // One soft downscale of the whole render, shown only through the combined ovals.
-                val downscale = (10f + s * 30f).roundToInt().coerceAtLeast(1)
+                val downscale = ((10f + s * 30f) * pixelScale).roundToInt().coerceAtLeast(1)
                 val small = Bitmap.createScaledBitmap(
                     src, (w / downscale).coerceAtLeast(1), (h / downscale).coerceAtLeast(1), true)
                 val coverLayer = Bitmap.createScaledBitmap(small, w, h, true)
@@ -2463,14 +2447,14 @@ class PhotoEditorViewModel @Inject constructor(
             // Pick the coerce message: an unwritable format, versus a writable but Motion Photo source.
             val coerceMessageRes = if (overwritable) R.string.editor_overwrite_motion_coerced_to_copy
                 else R.string.editor_overwrite_coerced_to_copy
-            // Re-render full-res from the original, not the 720px slider preview (which would degrade the
-            // save). Off-screen, so intermediates are safe to recycle. Then apply the export size choice.
+            // Re-render from the original at its own resolution where memory allows ([renderForSave]), not
+            // from the 720px slider preview or the editor's capped copy. Then apply the export size choice.
             // adjustments is the committed edit, never the preview's: a face cover or stroke whose
             // preview render is still in flight is already in it, so the save carries it.
             // A frame renders a canvas larger than the photo, so this can run out of memory where the photo
             // alone would not; the save then fails on the low-memory message instead of crashing the app.
             val bitmap = try {
-                val rendered = applyAdjustments(orig, adjustments, recycleIntermediates = true)
+                val rendered = renderForSave(source, orig, adjustments, maxDim)
                 if (maxDim != null) downscaleToMax(rendered, maxDim) else rendered
             } catch (oom: OutOfMemoryError) {
                 // Free the image cache FIRST so the error path itself has headroom to run.
@@ -2553,8 +2537,19 @@ class PhotoEditorViewModel @Inject constructor(
                     _state.update { it.copy(isSaving = false, saveResult = optimistic) }
                     return@launch
                 }
+                // A backed-up photo's edit is uploaded by the editor itself, so its copy is claimed the moment the
+                // media index names it, before any sync pass can list it (see [EditUploadClaim]).
+                val counterpart = cloudCounterpart
+                val editUserId = if (source is EditorSource.Local && counterpart != null) {
+                    accountManager.getPrimaryUserId().first()
+                } else {
+                    null
+                }
+                val editClaim = editUserId?.let {
+                    EditUploadClaim(syncStateRepo, staleUploadClaims, it, queueForRetry = true)
+                }
                 val uri = when (source) {
-                    is EditorSource.Local -> saveLocal(bitmap, source, effectiveMode, quality, editTimestampMs, originalCaptureMs, format)
+                    is EditorSource.Local -> saveLocal(bitmap, source, effectiveMode, quality, editTimestampMs, originalCaptureMs, format, editClaim)
                     is EditorSource.Cloud -> null // handled above
                     is EditorSource.External -> {
                         // Always a fresh MediaStore copy (foreign URI, no overwrite; device-only, no upload).
@@ -2589,43 +2584,20 @@ class PhotoEditorViewModel @Inject constructor(
                     invalidateImageCache(uri)
                 }
                 // Synced photo: also push the edit to the cloud counterpart, but do NOT await the network
-                // upload here (that is the 10-15s freeze). Seed the UPLOADING placeholder inline (the
-                // MediaStore insert already fired the sync observer, so this row claims it and Reconcile/
-                // SyncWorker skip UPLOADING, else SyncWorker would race and upload a duplicate), then run
-                // the upload in appScope so the editor returns immediately. On success the row goes SYNCED;
-                // on ANY failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so the normal
-                // SyncWorker retries it, no lost edit.
-                val counterpart = cloudCounterpart
-                if (source is EditorSource.Local && counterpart != null && uri != null) {
-                    val userId = accountManager.getPrimaryUserId().first()
-                    if (userId != null) {
+                // upload here (that is the 10-15s freeze). The copy's UPLOADING row ([EditUploadClaim]) was
+                // written while the media index still held the copy pending, and is written here for a copy
+                // saved outside the index (a vault copy). Reconcile and SyncWorker skip UPLOADING, so the
+                // backup never uploads the copy a second time. The upload runs in appScope so the editor
+                // returns immediately. On success the row goes SYNCED; on ANY failure it drops to LOCAL_ONLY
+                // (never left stuck at UPLOADING) so the normal SyncWorker retries it, no lost edit.
+                if (source is EditorSource.Local && counterpart != null && uri != null && editClaim != null) {
+                    editUserId?.let { userId ->
                         val savedUriStr = uri.toString()
                         // The device original, whose EXIF (GPS/camera/capture time) seeds the cloud copy's
                         // xAttr. Captured before the appScope handoff below.
                         val originalDeviceUri = source.uri
-                        val placeholderState = eu.akoos.photos.domain.entity.SyncState(
-                            localUri = savedUriStr,
-                            cloudFileId = null,
-                            localHash = "",
-                            cloudHash = null,
-                            status = eu.akoos.photos.domain.entity.SyncStatus.UPLOADING,
-                            lastSyncAttemptMs = System.currentTimeMillis(),
-                            lastSyncSuccessMs = null,
-                            backedUpAtMs = null,
-                            sizeBytes = 0L,
-                        )
-                        runCatching { syncStateRepo.upsert(placeholderState, userId) }
-                        // Mark the seeded row queued=EDITOR so a failed edit upload that demotes to
-                        // LOCAL_ONLY stays eligible under the future queue selector. The upsert above
-                        // round-trips a domain SyncState, whose mapper carries no queue columns, so this
-                        // separate DAO write is what sets queued/queueSource; it runs after the upsert so
-                        // it lands on the just-seeded row.
-                        runCatching {
-                            syncStateRepo.markQueued(
-                                savedUriStr, eu.akoos.photos.domain.entity.QueueSource.EDITOR,
-                                System.currentTimeMillis(),
-                            )
-                        }
+                        val placeholderState = editClaim.placeholder?.takeIf { it.localUri == savedUriStr }
+                            ?: editClaim.claim(savedUriStr)
                         appScope.launch {
                             // Track the replacement upload on the Activity monitor + avatar ring for its
                             // duration; the saved local copy's URI is the row thumbnail. finish() runs in
@@ -2890,6 +2862,89 @@ class PhotoEditorViewModel @Inject constructor(
         else -> "webp"
     }
 
+    /**
+     * The edit rendered for a save, on the original decoded again at the finest size memory allows
+     * ([decodeForSave]), so a photo larger than the editor's capped copy keeps its resolution. Renders [orig]
+     * instead when there is no finer decode, or when the larger one runs out of memory.
+     */
+    private fun renderForSave(source: EditorSource, orig: Bitmap, adj: EditorAdjustments, maxDim: Int?): Bitmap {
+        // A frame holds its canvas to FRAME_MAX_LONG_SIDE, which the editor's copy already fills.
+        val full = if (adj.frame != null) null else try {
+            decodeForSave(source, orig, maxDim)
+        } catch (oom: OutOfMemoryError) {
+            eu.akoos.photos.util.PerfDiagnostics.recordOom("editor-save-decode")
+            null
+        }
+        if (full != null) {
+            val scale = full.width.toFloat() / orig.width
+            try {
+                val rendered = applyAdjustments(
+                    full, scaleEditorAdjustments(adj, scale), recycleIntermediates = true, strict = true, pixelScale = scale,
+                )
+                if (rendered !== full) full.recycle()
+                return rendered
+            } catch (oom: OutOfMemoryError) {
+                full.recycle()
+                context.imageLoader.memoryCache?.clear()
+                eu.akoos.photos.util.PerfDiagnostics.recordOom("editor-save-full")
+            }
+        }
+        return applyAdjustments(orig, adj, recycleIntermediates = true)
+    }
+
+    /**
+     * The photo the editor opened, decoded again at [fullResSaveSampleSize] and oriented like [orig]. Null when
+     * that is no finer than [orig], when the original can no longer be read, or when it no longer has [orig]'s
+     * shape (replaced since the editor opened it).
+     */
+    private fun decodeForSave(source: EditorSource, orig: Bitmap, maxDim: Int?): Bitmap? {
+        val decode: (BitmapFactory.Options) -> Bitmap?
+        val orientation: Int
+        when (source) {
+            is EditorSource.Cloud -> {
+                val file = cloudOriginalFilePath?.let(::File) ?: return null
+                decode = { LocalFiles.decodeBitmap(context, file, it) }
+                orientation = ExifHelper.readOrientation(file)
+            }
+            is EditorSource.Local, is EditorSource.External -> {
+                val uri = if (source is EditorSource.Local) source.uri else (source as EditorSource.External).uri
+                val readable = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))
+                decode = { opts -> context.contentResolver.openInputStream(readable)?.use { BitmapFactory.decodeStream(it, null, opts) } }
+                orientation = ExifHelper.readOrientation(context, uri)
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { decode(bounds) }
+        val sample = fullResSaveSampleSize(
+            width = bounds.outWidth,
+            height = bounds.outHeight,
+            editorSample = editorSampleSize(bounds.outWidth, bounds.outHeight),
+            budgetPixels = saveDecodeBudgetPixels(availableMemoryBytes()),
+            maxDim = maxDim,
+        ) ?: return null
+        val raw = runCatching { decode(BitmapFactory.Options().apply { inSampleSize = sample }) }
+            .onFailure { if (it is OutOfMemoryError) throw it }
+            .getOrNull() ?: return null
+        val oriented = try {
+            ExifHelper.applyOrientation(raw, orientation)
+        } catch (oom: OutOfMemoryError) {
+            raw.recycle()
+            throw oom
+        }
+        if (oriented !== raw) raw.recycle()
+        val shapeError = abs(oriented.width.toLong() * orig.height - oriented.height.toLong() * orig.width)
+        if (shapeError > 2L * (oriented.width + oriented.height)) {
+            oriented.recycle()
+            return null
+        }
+        return oriented
+    }
+
+    private fun availableMemoryBytes(): Long {
+        val activityManager = context.getSystemService(android.app.ActivityManager::class.java) ?: return 0L
+        return android.app.ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }.availMem
+    }
+
     /** Downscale [bitmap] so its longest edge is at most [maxDim] (export size choice); returns the same
      *  bitmap when it already fits, so "Original" and small photos pay nothing. */
     private fun downscaleToMax(bitmap: Bitmap, maxDim: Int): Bitmap {
@@ -2898,7 +2953,7 @@ class PhotoEditorViewModel @Inject constructor(
         return Bitmap.createScaledBitmap(bitmap, w, h, true)
     }
 
-    private suspend fun saveLocal(bitmap: Bitmap, source: EditorSource.Local, mode: SaveMode, quality: Int, editTimestampMs: Long, dateTakenMs: Long, format: Bitmap.CompressFormat): Uri? {
+    private suspend fun saveLocal(bitmap: Bitmap, source: EditorSource.Local, mode: SaveMode, quality: Int, editTimestampMs: Long, dateTakenMs: Long, format: Bitmap.CompressFormat, editClaim: EditUploadClaim?): Uri? {
         return when (mode) {
             SaveMode.Overwrite -> overwriteLocal(bitmap, source, quality)
             // A copy of a vaulted photo stays in the vault. The MediaStore insert below would put the
@@ -2908,7 +2963,7 @@ class PhotoEditorViewModel @Inject constructor(
                 if (hiddenStorage.isHiddenUri(source.uri))
                     insertVaultCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs)
                 else
-                    insertLocalCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs, format = format)
+                    insertLocalCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs, format = format, editClaim = editClaim)
         }
     }
 
@@ -3074,6 +3129,8 @@ class PhotoEditorViewModel @Inject constructor(
         /** Output container for the copy (the export format choice). Only the copy path exposes it; the
          *  Overwrite-fallback keeps JPEG. A synced photo's copy is uploaded in the format it is saved in. */
         format: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG,
+        /** Claims the copy for the editor's own upload while the media index still holds it pending. */
+        editClaim: EditUploadClaim? = null,
     ): Uri? {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val newName = if (useOriginalName) source.displayName
@@ -3092,6 +3149,8 @@ class PhotoEditorViewModel @Inject constructor(
         val uri = context.contentResolver.insert(collection, values)
             ?: error("MediaStore insert failed")
         try {
+            editClaim?.claim(uri.toString())
+            recordCopyCaptureDate(context, uri, dateTakenMs)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 requireEncoded(bitmap.compress(format, quality, out))
             } ?: error("openOutputStream returned null")
@@ -3116,9 +3175,9 @@ class PhotoEditorViewModel @Inject constructor(
             }
         } catch (e: Exception) {
             runCatching { context.contentResolver.delete(uri, null, null) }
+            editClaim?.release()
             throw e
         }
-        recordCaptureDateIfUnset(context, uri, dateTakenMs)
         return uri
     }
 

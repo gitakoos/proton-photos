@@ -161,6 +161,7 @@ class UploadPendingUseCase @Inject constructor(
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
     private val shortCopyReplacer: eu.akoos.photos.data.upload.ShortCopyReplacer? = null,
+    private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
 ) {
     private val mutex = Mutex()
 
@@ -171,16 +172,6 @@ class UploadPendingUseCase @Inject constructor(
     private val albumJoiner = QueuedAlbumJoiner(
         cloudRepo, syncStateRepo, uploadAlbumTargetDao, albumListEvents, appScope, context,
     )
-
-    /**
-     * Guards the one-time stale-claim recovery. A row left UPLOADING by a killed process is
-     * invisible to both the LOCAL_ONLY selector and reconcile, so it would never retry. On the
-     * first upload pass of this process (inside [mutex] and before any row is selected or claimed),
-     * every UPLOADING row with no cloud copy is reset to LOCAL_ONLY, since nothing is genuinely
-     * in flight in a fresh process. Running once and before the first claim means a live claim made
-     * later in the same process is never clobbered.
-     */
-    private val staleClaimsRecovered = AtomicBoolean(false)
 
     /**
      * Cooperative "stop" flag for the current in-flight batch. Set by [requestStop] when the user
@@ -420,16 +411,9 @@ class UploadPendingUseCase @Inject constructor(
         // Single cancels belong to the batch they were made in: a photo kept queued is eligible again.
         itemCancels.clear()
         _cancelledItems.value = emptySet()
-        // Recover claims stranded by a process death before selecting anything. Runs once per
-        // process, inside the lock and ahead of every row claim below, so it resets only rows a
-        // prior (now-dead) process left UPLOADING with no cloud copy, never a live claim this
-        // process makes later. Fresh process = nothing is genuinely uploading, so such a row is
-        // safe to return to LOCAL_ONLY for a retry. An editor upload sets UPLOADING via a separate
-        // path and only after the user actively saves, which cannot precede this first pass.
-        if (staleClaimsRecovered.compareAndSet(false, true)) {
-            runCatching { syncStateRepo.resetStaleUploadingClaims() }
-                .onFailure { e -> Log.w(UPLOAD_TAG, "Stale-claim recovery failed: ${e.message}") }
-        }
+        // Ahead of every row claim below, and shared with the editors, so a claim an editor seeded
+        // before this pass is never taken for one a dead process left.
+        staleClaims.recoverOnce()
 
         // Retry any uncommitted-node cleanup deletes stranded by an earlier upload failure whose
         // own delete also failed. Runs before the Wi-Fi / listing / folder early-returns below so a
@@ -516,11 +500,18 @@ class UploadPendingUseCase @Inject constructor(
             .map { it.localUri }
             .toSet()
         val hasExplicitBypass = explicitBypassUris.isNotEmpty()
+        // A saved edit of a backed-up photo whose own upload did not finish: it goes to Drive with backup
+        // off or its folder unselected too, but keeps the Wi-Fi and listing guards below.
+        val hasEditorRetry = allStates.any {
+            it.status == SyncStatus.LOCAL_ONLY && it.queued && it.queueSource == QueueSource.EDITOR
+        }
 
         // Nothing selected for backup (onboarding's "Nothing for now") and nothing queued by hand: end
         // here, before the Wi-Fi and listing deferrals, which would otherwise report "Waiting for
         // Wi-Fi" or "Preparing backup" for a backup that isn't set up.
-        if (!backupEverything && (selectedFolders == null || selectedFolders.isEmpty()) && !hasExplicitBypass) {
+        if (!backupEverything && (selectedFolders == null || selectedFolders.isEmpty()) &&
+            !hasExplicitBypass && !hasEditorRetry
+        ) {
             Log.d(UPLOAD_TAG, "No backup folders configured, skipping upload")
             _progress.tryEmit(UploadProgress("", "", UploadStatus.Idle, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
@@ -677,7 +668,11 @@ class UploadPendingUseCase @Inject constructor(
                 // uploads regardless of the folder selection: it must back up to satisfy that action /
                 // join its album. An AUTO_FOLDER row is still folder-filtered. albumTargetUris covers a
                 // stranded album row whose snapshot queueSource may not read ALBUM_ADD yet.
-                if (isExplicitAction(state.queueSource) || state.localUri in albumTargetUris) return@filter true
+                if (isExplicitAction(state.queueSource) || state.queueSource == QueueSource.EDITOR ||
+                    state.localUri in albumTargetUris
+                ) {
+                    return@filter true
+                }
                 val bucket = bucketByUri[state.localUri]
                 if (backupEverything) {
                     // Everything except the buckets the user carved out.
@@ -995,7 +990,9 @@ class UploadPendingUseCase @Inject constructor(
                 val liveSelected = livePrefs[SettingsKeys.SYNC_FOLDER_NAMES]
                 val liveExcluded = livePrefs[SettingsKeys.EXCLUDED_FOLDER_NAMES] ?: emptySet()
                 val bucket = rawLocalItem.bucketName
-                val stillEligible = if (liveBackupEverything) {
+                val stillEligible = if (state.queueSource == QueueSource.EDITOR) {
+                    true
+                } else if (liveBackupEverything) {
                     bucket == null || bucket !in liveExcluded
                 } else {
                     !liveSelected.isNullOrEmpty() && (bucket == null || bucket in liveSelected)

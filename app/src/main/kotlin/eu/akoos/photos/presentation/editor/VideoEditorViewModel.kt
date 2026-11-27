@@ -591,6 +591,7 @@ class VideoEditorViewModel @Inject constructor(
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     // Tells the user when the upload of a cloud-only edit fails after the editor already closed.
     private val editUploadNotifier: eu.akoos.photos.data.notification.EditUploadFailedNotifier,
+    private val staleUploadClaims: eu.akoos.photos.domain.usecase.StaleUploadClaims,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VideoEditorUiState())
@@ -1914,8 +1915,25 @@ class VideoEditorViewModel @Inject constructor(
                 // Reconcile later maps this bare sha1 to the cloud HMAC to re-pair the two as
                 // Synced; a blank localHash here would strand the edit as a split device/cloud pair.
                 val syncedLocalHash: String? = syncedTempFile?.let { sha1(it) }
+                // The edited copy is claimed for the upload below the moment the media index names it,
+                // before any sync pass can list it (see [EditUploadClaim]).
+                val editUserId = if (syncedTempFile != null && counterpart != null) {
+                    accountManager.getPrimaryUserId().first()
+                } else {
+                    null
+                }
+                val editClaim = editUserId?.let {
+                    EditUploadClaim(syncStateRepo, staleUploadClaims, it, queueForRetry = true)
+                }
                 val result = if (syncedTempFile != null) {
-                    saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile)
+                    try {
+                        saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile) { uri ->
+                            editClaim?.claim(uri.toString(), syncedLocalHash.orEmpty(), syncedTempFile.length())
+                        }
+                    } catch (e: Exception) {
+                        editClaim?.release()
+                        throw e
+                    }
                 } else {
                     // Device-only: no cloud sibling carries this video's date, so the source itself is
                     // the only place the ORIGINAL capture instant lives, and the paths below stamp it
@@ -1934,29 +1952,18 @@ class VideoEditorViewModel @Inject constructor(
                 }
                 // Synced video path: push the SAME bytes that just landed locally up to
                 // the cloud counterpart, but do NOT await the network upload here (that is the
-                // freeze). Seed the UPLOADING placeholder inline (the MediaStore insert above
-                // fired the OS-level content observer BackgroundSyncService listens on; without
-                // this row SyncWorker would race the fanout and upload the same edited bytes a
-                // second time), then run the upload in appScope so the editor returns immediately.
-                // On success the row goes SYNCED; on ANY failure it drops to LOCAL_ONLY (never
-                // left stuck at UPLOADING) so the normal SyncWorker retries it, no lost edit.
+                // freeze). The copy's UPLOADING row ([EditUploadClaim]) was written while the media
+                // index still held the copy pending; reconcile and SyncWorker skip UPLOADING, so the
+                // backup never uploads the same edited bytes a second time. The upload runs in
+                // appScope so the editor returns immediately. On success the row goes SYNCED; on ANY
+                // failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so the normal
+                // SyncWorker retries it, no lost edit.
                 if (syncedTempFile != null && counterpart != null && savedUri != null &&
-                    result !is VideoSaveResult.Failed) {
-                    val userId = accountManager.getPrimaryUserId().first()
-                    if (userId != null) {
+                    result !is VideoSaveResult.Failed && editClaim != null) {
+                    editUserId?.let { userId ->
                         val savedUriStr = savedUri.toString()
-                        val placeholderState = SyncState(
-                            localUri = savedUriStr,
-                            cloudFileId = null,
-                            localHash = syncedLocalHash.orEmpty(),
-                            cloudHash = null,
-                            status = SyncStatus.UPLOADING,
-                            lastSyncAttemptMs = System.currentTimeMillis(),
-                            lastSyncSuccessMs = null,
-                            backedUpAtMs = null,
-                            sizeBytes = syncedTempFile.length(),
-                        )
-                        runCatching { syncStateRepo.upsert(placeholderState, userId) }
+                        val placeholderState = editClaim.placeholder?.takeIf { it.localUri == savedUriStr }
+                            ?: editClaim.claim(savedUriStr, syncedLocalHash.orEmpty(), syncedTempFile.length())
                         // appScope owns the temp file from here; clear the viewModelScope finally's
                         // claim so the background upload can still read it after save() returns.
                         syncedTempHandedOff = true
@@ -1986,6 +1993,7 @@ class VideoEditorViewModel @Inject constructor(
                                         ),
                                         userId,
                                     )
+                                    syncStateRepo.clearQueuedForSynced(savedUriStr)
                                 }
                             } catch (t: Throwable) {
                                 // Demote to LOCAL_ONLY so the background SyncWorker retries instead
@@ -1996,6 +2004,12 @@ class VideoEditorViewModel @Inject constructor(
                                     syncStateRepo.upsert(
                                         placeholderState.copy(status = SyncStatus.LOCAL_ONLY),
                                         userId,
+                                    )
+                                    // Queued as the editor's, so the next pass retries it with backup off too.
+                                    syncStateRepo.markQueued(
+                                        savedUriStr,
+                                        eu.akoos.photos.domain.entity.QueueSource.EDITOR,
+                                        System.currentTimeMillis(),
                                     )
                                 }
                             } finally {
@@ -2164,8 +2178,9 @@ class VideoEditorViewModel @Inject constructor(
         s: VideoEditorUiState,
         editTimestampMs: Long,
         tempFile: File,
+        whilePending: suspend (Uri) -> Unit,
     ): VideoSaveResult = withContext(Dispatchers.IO) {
-        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs)
+        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs, whilePending)
         VideoSaveResult.Success(uri)
     }
 
@@ -2489,11 +2504,13 @@ class VideoEditorViewModel @Inject constructor(
         }
     }
 
-    private fun insertReencodedCopy(
+    private suspend fun insertReencodedCopy(
         muxFile: File,
         displayName: String,
         mimeType: String,
         editTimestampMs: Long = System.currentTimeMillis(),
+        /** Runs once the copy has its uri and before it is published, so no sync pass lists it first. */
+        whilePending: suspend (Uri) -> Unit = {},
     ): Uri? {
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val outName = stampedEditName(displayName, editTimestampMs)
@@ -2514,6 +2531,7 @@ class VideoEditorViewModel @Inject constructor(
         }
         val uri = context.contentResolver.insert(collection, values)
             ?: error("MediaStore insert failed")
+        whilePending(uri)
         context.contentResolver.openOutputStream(uri)?.use { out ->
             muxFile.inputStream().use { it.copyTo(out) }
         } ?: error("openOutputStream returned null for $uri")
