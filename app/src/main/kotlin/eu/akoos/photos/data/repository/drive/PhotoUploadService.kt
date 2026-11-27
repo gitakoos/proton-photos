@@ -154,14 +154,28 @@ private const val ORPHAN_DELETE_ON_CANCEL_TIMEOUT_MS = 10_000L
  */
 private const val THUMBNAIL_TYPE_DEFAULT = 1
 private const val THUMBNAIL_TYPE_PHOTO = 2
-private const val THUMBNAIL_DEFAULT_MAX_PX = 512
+internal const val THUMBNAIL_DEFAULT_MAX_PX = 512
 private const val THUMBNAIL_PHOTO_MAX_PX = 1920
 private const val THUMBNAIL_DEFAULT_INDEX = -5
 private const val THUMBNAIL_PHOTO_INDEX = -4
 // Thumbnail size budget, matching the official client: the DEFAULT (grid) thumbnail caps at 64 KiB,
 // the PHOTO (viewer) thumbnail at 1 MiB. We step JPEG quality down until the encoded bytes fit.
-private const val THUMBNAIL_DEFAULT_MAX_BYTES = 64 * 1024
+internal const val THUMBNAIL_DEFAULT_MAX_BYTES = 64 * 1024
 private const val THUMBNAIL_PHOTO_MAX_BYTES = 1024 * 1024
+
+/** Compresses [bitmap] to JPEG, stepping quality down a ladder until the result fits [maxBytes]
+ *  (or the floor quality is hit). Mirrors the official client's thumbnail size budget instead of
+ *  a fixed quality, so grid thumbnails don't bloat the encrypted block and its later download. */
+internal fun compressJpegToBudget(bitmap: Bitmap, maxBytes: Int): ByteArray {
+    var bytes = ByteArray(0)
+    for (q in intArrayOf(90, 80, 70, 60, 50, 40, 30, 20, 10)) {
+        bytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, out); out.toByteArray()
+        }
+        if (bytes.size <= maxBytes) break
+    }
+    return bytes
+}
 
 /**
  * Per-call retry for upload-side metadata endpoints. 5 attempts × 1500 ms base / 15 s cap
@@ -1553,20 +1567,6 @@ class PhotoUploadService @Inject constructor(
             mimeType.startsWith("image/") -> generateImageThumbnailBytes(uri, mimeType, maxPx, maxBytes)
             else -> null
         }
-    }
-
-    /** Compresses [bitmap] to JPEG, stepping quality down a ladder until the result fits [maxBytes]
-     *  (or the floor quality is hit). Mirrors the official client's thumbnail size budget instead of
-     *  a fixed quality, so grid thumbnails don't bloat the encrypted block and its later download. */
-    private fun compressJpegToBudget(bitmap: Bitmap, maxBytes: Int): ByteArray {
-        var bytes = ByteArray(0)
-        for (q in intArrayOf(90, 80, 70, 60, 50, 40, 30, 20, 10)) {
-            bytes = ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, q, out); out.toByteArray()
-            }
-            if (bytes.size <= maxBytes) break
-        }
-        return bytes
     }
 
     private fun generateVideoThumbnailBytes(uri: String, maxPx: Int, maxBytes: Int): ByteArray? = runCatching {

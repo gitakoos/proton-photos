@@ -41,7 +41,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class OriginalTurnTest {
 
-    private val originals = CloudVideoOriginals(mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    private val originals = CloudVideoOriginals(
+        mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+        mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+    )
 
     private val videos = (1..12).map { "video-$it" }
 

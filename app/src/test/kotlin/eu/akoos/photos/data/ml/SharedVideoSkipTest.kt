@@ -67,7 +67,10 @@ class SharedVideoSkipTest {
     fun setUp() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
-        originals = CloudVideoOriginals(app, mockk(relaxed = true), db.faceScanDao(), db.imageEmbeddingDao())
+        originals = CloudVideoOriginals(
+            app, mockk(relaxed = true), db.faceScanDao(), db.imageEmbeddingDao(),
+            db.photoListingDao(), mockk(relaxed = true), mockk(relaxed = true),
+        )
     }
 
     @After

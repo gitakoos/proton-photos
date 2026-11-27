@@ -46,6 +46,8 @@ import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.api.dto.ThumbnailEntryDto
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.localcrypto.CacheFiles
+import eu.akoos.photos.data.ml.VideoPreviewStore
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.sdk.SdkListingException
@@ -124,6 +126,7 @@ class ThumbnailDecryptScheduler @Inject constructor(
     private val deviceHealth: DeviceHealthPolicy,
     private val sdkRouting: SdkRouting,
     private val sdkListingOps: SdkListingOps,
+    private val videoPreviews: VideoPreviewStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -413,7 +416,10 @@ class ThumbnailDecryptScheduler @Inject constructor(
         // here. The authoritative short-circuit for a warm-but-unpersisted row is cachedThumbnailUrl()
         // below, so this stays correct even if a future caller ever passed a projection without it.
         if (photo.thumbnailUrl != null) return
-        if (photo.serverThumbnailUrl == null) return
+        if (photo.serverThumbnailUrl == null) {
+            showKeptVideoPreview(userId, photo)
+            return
+        }
         if (photo.contentKeyPacket == null) return
         if (photo.encNodeKey == null) return
         if (photo.encNodePassphrase == null) return
@@ -450,6 +456,38 @@ class ThumbnailDecryptScheduler @Inject constructor(
             available.trySend(Unit)
         }
     }
+
+    /** Shows the preview this device keeps of [photo], a video Drive holds no thumbnail of, when it has one. */
+    private fun showKeptVideoPreview(userId: UserId, photo: PhotoListingEntity) {
+        if (!photo.mimeType.startsWith("video/")) return
+        val linkId = photo.linkId
+        if (!enqueued.add(linkId)) return
+        scope.launch {
+            try {
+                videoPreviewThumbnailUrl(thumbnailDir(), videoPreviews, userId.id, photo)?.let { url ->
+                    thumbnailUrlStore.persist(linkId, url)
+                    if (eu.akoos.photos.BuildConfig.DEBUG) Log.i(TAG, "video preview kept on this device shown for $linkId")
+                }
+            } finally {
+                enqueued.remove(linkId)
+            }
+        }
+    }
+
+    /** Writes [jpeg], the preview just made of video [linkId], as its `thumb_<linkId>.jpg` and shows it at once. */
+    fun showVideoPreview(linkId: String, jpeg: ByteArray) {
+        scope.launch {
+            val target = File(thumbnailDir(), "thumb_${safeFileId(linkId)}.jpg")
+            runCatching { CacheFiles.write(target, jpeg, tempPrefix = "thumb_dec_${safeFileId(linkId)}_") }
+                .onSuccess {
+                    thumbnailUrlStore.persist(linkId, "file://${target.absolutePath}")
+                    if (eu.akoos.photos.BuildConfig.DEBUG) Log.i(TAG, "video preview shown for $linkId")
+                }
+                .onFailure { Log.w(TAG, "video preview $linkId not written: ${it.message}") }
+        }
+    }
+
+    private fun thumbnailDir() = File(context.cacheDir, "thumbnails")
 
     /** Upgrade an already-queued [linkId] from PREFETCH to VISIBLE and re-stamp its
      *  generation so it sorts with the active burst. No-op if it is already running or
@@ -1115,6 +1153,27 @@ internal fun <T> evictionOrder(
     linkIdOf: (T) -> String,
     mtimeOf: (T) -> Long,
 ): List<T> = entries.filter { linkIdOf(it) !in pinned }.sortedBy(mtimeOf)
+
+/** The `thumb_<linkId>.jpg` url of a no-thumbnail video's kept preview, rewritten from [previews] if the cache lost it. */
+internal fun videoPreviewThumbnailUrl(
+    cacheDir: File,
+    previews: VideoPreviewStore,
+    account: String,
+    photo: PhotoListingEntity,
+    write: (File, ByteArray) -> Unit = { file, bytes ->
+        CacheFiles.write(file, bytes, tempPrefix = "thumb_dec_${safeFileId(photo.linkId)}_")
+    },
+): String? {
+    if (photo.serverThumbnailUrl != null || !photo.mimeType.startsWith("video/") || photo.revisionId.isBlank()) return null
+    if (!previews.has(account, photo.linkId, photo.revisionId)) return null
+    val target = File(cacheDir, "thumb_${safeFileId(photo.linkId)}.jpg")
+    if (!(target.isFile && target.length() > 0L)) {
+        val bytes = previews.read(account, photo.linkId, photo.revisionId) ?: return null
+        runCatching { write(target, bytes) }
+        if (!(target.isFile && target.length() > 0L)) return null
+    }
+    return "file://${target.absolutePath}"
+}
 
 /** What the SDK answered for a thumbnail: the file:// url of the file it wrote, or null when Drive holds none. */
 class SdkThumbnailAnswer(val fileUrl: String?)

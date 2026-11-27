@@ -30,6 +30,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import eu.akoos.photos.data.db.entity.CloudPlaceCounts
 import eu.akoos.photos.data.db.entity.LinkIdName
+import eu.akoos.photos.data.db.entity.LinkRevision
 import kotlinx.coroutines.flow.Flow
 import eu.akoos.photos.data.db.entity.PhotoListingDisplayRow
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
@@ -404,6 +405,10 @@ interface PhotoListingDao {
      *  projection, so it never materialises the crypto blobs. */
     @Query("SELECT linkId, thumbnailUrl FROM photo_listing WHERE userId = :userId AND thumbnailUrl IS NOT NULL")
     suspend fun getThumbnailUrlSeed(userId: String): List<ThumbnailUrlSeed>
+
+    /** Every Drive video of the user's library with the revision it is listed at. */
+    @Query("SELECT linkId, revisionId FROM photo_listing WHERE userId = :userId AND mimeType LIKE 'video/%' AND revisionId != ''")
+    suspend fun videoRevisions(userId: String): List<LinkRevision>
 
     /** Nulls every cached `file://` path after the on-disk thumbnails are deleted, re-enabling the
      *  lazy decrypt path (the scheduler skips rows whose thumbnailUrl is still non-null). */

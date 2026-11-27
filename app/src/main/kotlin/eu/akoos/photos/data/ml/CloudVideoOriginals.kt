@@ -34,7 +34,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.data.api.dto.BatchLinkDto
 import eu.akoos.photos.data.db.dao.FaceScanDao
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.repository.drive.LinkDetailHelpers
+import eu.akoos.photos.data.repository.drive.ThumbnailDecryptScheduler
 import eu.akoos.photos.data.repository.drive.listedSizeBytes
 import eu.akoos.photos.data.repository.drive.listedThumbnails
 import eu.akoos.photos.domain.entity.CloudPhoto
@@ -66,8 +68,9 @@ class VideoProbe(val thumbnail: VideoThumbnailProbe, val sizeBytes: Long?, val f
 /**
  * What the face and search walks share to read a Drive video that has no thumbnail: the question to Drive
  * whether the video has one at all, the frame grab, one lock so at most one video original sits in the
- * cache at a time, the frame one walk took kept for the other ([VideoFrameStore]), and the lasting skip
- * one walk settled the video with, so the other never downloads the same original again.
+ * cache at a time, the frame one walk took kept for the other ([VideoFrameStore]), the lasting skip
+ * one walk settled the video with, so the other never downloads the same original again, and the video's
+ * preview made of that frame ([VideoPreviewStore]).
  */
 @Singleton
 class CloudVideoOriginals @Inject constructor(
@@ -75,6 +78,9 @@ class CloudVideoOriginals @Inject constructor(
     private val linkDetailHelpers: LinkDetailHelpers,
     private val faceScanDao: FaceScanDao,
     private val imageEmbeddingDao: ImageEmbeddingDao,
+    private val photoListingDao: PhotoListingDao,
+    private val previews: VideoPreviewStore,
+    private val thumbnails: ThumbnailDecryptScheduler,
 ) {
     /** Held for a video original's whole download, frame grab and delete. */
     val originalLock = Mutex()
@@ -103,10 +109,12 @@ class CloudVideoOriginals @Inject constructor(
     fun takeFrame(account: String, photo: CloudPhoto, by: MlWalkKind): Bitmap? {
         val key = frameKeyOf(account, photo) ?: return null
         val bytes = frames.take(key, by) ?: return null
-        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        val frame = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return null
+        keepPreview(account, photo, frame)
+        return frame
     }
 
-    /** Keeps [frame] of [photo]'s current revision for the other walk, as used by [by]. */
+    /** Keeps [frame] of [photo]'s current revision for the other walk, as used by [by], and as the video's preview. */
     fun keepFrame(account: String, photo: CloudPhoto, frame: Bitmap, by: MlWalkKind) {
         val key = frameKeyOf(account, photo) ?: return
         val jpeg = runCatching {
@@ -114,11 +122,26 @@ class CloudVideoOriginals @Inject constructor(
                 frame.compress(Bitmap.CompressFormat.JPEG, FRAME_JPEG_QUALITY, out)
                 out.toByteArray()
             }
-        }.getOrNull() ?: return
-        frames.put(key, jpeg, by)
+        }.getOrNull()
+        if (jpeg != null) frames.put(key, jpeg, by)
+        keepPreview(account, photo, frame)
+    }
+
+    /** Keeps a grid-sized preview of [frame] as [photo]'s thumbnail on this device, unless its revision has one. */
+    private fun keepPreview(account: String, photo: CloudPhoto, frame: Bitmap) {
+        val revision = photo.revisionId.takeIf { it.isNotBlank() } ?: return
+        if (previews.has(account, photo.linkId, revision)) return
+        val jpeg = videoPreviewJpeg(frame) ?: return
+        previews.put(account, photo.linkId, revision, jpeg)
+        thumbnails.showVideoPreview(photo.linkId, jpeg)
     }
 
     fun pruneFrames() = runCatching { frames.prune() }
+
+    /** Drops [account]'s video previews of videos the library no longer lists at that revision. */
+    suspend fun prunePreviews(account: String) = runCatching {
+        previews.keepOnly(account, photoListingDao.videoRevisions(account).associate { it.linkId to it.revisionId })
+    }
 
     /** Drops every kept frame, on a sign-out or a wipe. */
     fun clearFrames() = runCatching { frames.clear() }

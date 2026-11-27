@@ -908,6 +908,7 @@ class FaceIndexingScheduler @Inject constructor(
             val account = accountOf(userId)
             restoreWalkState(account)
             cloudVideoOriginals.pruneFrames()
+            cloudVideoOriginals.prunePreviews(account)
             // A name holding photos added to it by hand has a person: one an older build's regroup dropped, or
             // that came from another device under a name no face here carries, gets it back here.
             runCatching {
@@ -2533,9 +2534,10 @@ class FaceIndexingScheduler @Inject constructor(
         metrics: LoadMetrics,
         miss: SourceMissNote,
     ): Bitmap? {
+        // The full frame kept of the original outranks the grid-sized preview made of it.
+        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.FACES)?.let { return it }
         decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)?.let { return it }
         if (timedOut.get() || miss.reason != SourceMiss.TRANSIENT) return null
-        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.FACES)?.let { return it }
         cloudVideoOriginals.lastingSkip(userId.id, photo)?.let { return miss.giveUp(SourceMiss.PERMANENT, it) }
         val probe = cloudVideoOriginals.probe(userId, photo.volumeId, photo.linkId)
         val size = probe.sizeBytes ?: photo.sizeBytes.takeIf { it > 0L }

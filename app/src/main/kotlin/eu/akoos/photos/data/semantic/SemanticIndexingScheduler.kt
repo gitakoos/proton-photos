@@ -466,6 +466,7 @@ class SemanticIndexingScheduler @Inject constructor(
             val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
             restoreWalkState(account)
             cloudVideoOriginals.pruneFrames()
+            cloudVideoOriginals.prunePreviews(account)
             // The model is on the device and a walk is about to run, so this is the choke point to
             // reconcile the stored embeddings' model version: an older-generation row is dropped once
             // here, before anything reads it, and the walk below re-embeds it with the current model.
@@ -1079,9 +1080,10 @@ class SemanticIndexingScheduler @Inject constructor(
         timedOut: AtomicBoolean,
         miss: SourceMissNote,
     ): Bitmap? {
+        // The full frame kept of the original outranks the grid-sized preview made of it.
+        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.SEARCH)?.let { return it }
         decodeCloudBounded(photo.linkId, userId, decryptBudget, timedOut, miss)?.let { return it }
         if (timedOut.get() || miss.reason != SourceMiss.TRANSIENT) return null
-        cloudVideoOriginals.takeFrame(userId.id, photo, MlWalkKind.SEARCH)?.let { return it }
         cloudVideoOriginals.lastingSkip(userId.id, photo)?.let { return miss.giveUp(SourceMiss.PERMANENT, it) }
         val probe = cloudVideoOriginals.probe(userId, photo.volumeId, photo.linkId)
         val size = probe.sizeBytes ?: photo.sizeBytes.takeIf { it > 0L }

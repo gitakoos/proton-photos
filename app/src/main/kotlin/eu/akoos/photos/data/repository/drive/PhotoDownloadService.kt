@@ -140,6 +140,8 @@ class PhotoDownloadService @Inject constructor(
         listOf("fullres", "fullres-session", "thumbnails", "import_thumbs", "coil_cache").forEach {
             runCatching { java.io.File(context.cacheDir, it).deleteRecursively() }
         }
+        // The previews made of videos Drive holds no thumbnail of are kept outside the cache, and go too.
+        runCatching { eu.akoos.photos.data.ml.VideoPreviewStore.dirOf(context).deleteRecursively() }
         runCatching {
             context.cacheDir.listFiles()
                 ?.filter { it.isDirectory && it.name.startsWith("upload_") }

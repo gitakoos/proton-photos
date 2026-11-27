@@ -148,6 +148,13 @@ data class ThumbnailUrlSeed(
     val thumbnailUrl: String?,
 )
 
+/** Two-column projection for [eu.akoos.photos.data.db.dao.PhotoListingDao.videoRevisions]: a Drive video and
+ *  the revision the library lists it at. */
+data class LinkRevision(
+    val linkId: String,
+    val revisionId: String,
+)
+
 /**
  * Two-column projection for [eu.akoos.photos.data.db.dao.PhotoListingDao.observeOwnStreamPickerRows]:
  * one cell of the home-screen widget's photo picker, which keys on the link id and binds the already
