@@ -956,4 +956,83 @@ class SearchFilterTest {
     fun `a quoted phrase keeps one space between its words when compared to stored text`() {
         assertEquals("smoked tofu", SearchFilter.textPhrase("  smoked 	  tofu "))
     }
+
+    // ── name: terms ─────────────────────────────────────────────────────────────────────────────
+
+    private fun named(
+        items: List<GalleryItem>,
+        q: String,
+        labels: Map<String, List<String>> = emptyMap(),
+        places: Map<String, String> = emptyMap(),
+        matches: Map<String, Set<String>> = emptyMap(),
+    ): List<GalleryItem> = SearchFilter.apply(
+        items = items, q = q, filter = ContentFilter(), category = GalleryFilter.All,
+        foldedMonths = englishMonths, foldedCategoryNames = categoryNames,
+        foldedLabels = SearchFilter.foldLabels(labels), foldedPlaces = places, photoTextMatches = matches,
+    )
+
+    @Test
+    fun `a name term finds the photo whose file name holds it, case and accents folded`() {
+        val invoice = local("Számla_2024.jpg")
+        val beach = local("beach.jpg")
+
+        assertEquals(listOf(invoice), named(listOf(invoice, beach), "NAME:szamla"))
+    }
+
+    @Test
+    fun `a name term ignores a label holding it`() {
+        val photo = local("IMG_1.jpg")
+
+        assertTrue(named(listOf(photo), "name:trip", labels = mapOf(photo.stableId to listOf("Trip"))).isEmpty())
+    }
+
+    @Test
+    fun `a name term ignores a place holding it`() {
+        val photo = local("IMG_1.jpg")
+
+        assertTrue(named(listOf(photo), "name:budapest", places = mapOf(photo.stableId to "budapest")).isEmpty())
+    }
+
+    @Test
+    fun `a name term ignores the year and month a photo was taken`() {
+        val photo = local("IMG_1.jpg", at = juneDay)
+
+        assertTrue(named(listOf(photo), "name:2024").isEmpty())
+        assertTrue(named(listOf(photo), "name:june").isEmpty())
+    }
+
+    @Test
+    fun `a name term ignores the type and category names`() {
+        val shot = local("IMG_1", mime = "image/png", tags = setOf(1))
+
+        assertTrue(named(listOf(shot), "name:screenshots").isEmpty())
+        assertTrue(named(listOf(shot), "name:png").isEmpty())
+    }
+
+    @Test
+    fun `a quoted name term ignores the text on the photo`() {
+        val menu = local("IMG_1.jpg")
+
+        assertTrue(named(listOf(menu), "name:\"tofu\"", matches = mapOf("tofu" to setOf(menu.stableId))).isEmpty())
+    }
+
+    @Test
+    fun `a name term narrows the plain words beside it`() {
+        val beachInvoice = local("invoice.jpg", at = juneDay)
+        val julyInvoice = local("invoice_2.jpg", at = julyDay)
+        val juneOther = local("other.jpg", at = juneDay)
+
+        assertEquals(listOf(beachInvoice), named(listOf(beachInvoice, julyInvoice, juneOther), "june name:invoice"))
+    }
+
+    @Test
+    fun `a name term in one alternative leaves the other alternative free`() {
+        val invoice = local("invoice.jpg")
+        val trip = local("IMG_1.jpg")
+
+        assertEquals(
+            listOf(invoice, trip),
+            named(listOf(invoice, trip), "name:invoice, trip", labels = mapOf(trip.stableId to listOf("trip"))),
+        )
+    }
 }

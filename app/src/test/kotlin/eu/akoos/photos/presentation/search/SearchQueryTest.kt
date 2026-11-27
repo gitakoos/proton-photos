@@ -85,4 +85,101 @@ class SearchQueryTest {
         assertEquals(setOf("cafe", "smoked tofu"), SearchQuery.quotedTerms("\"Café\" beach, «Smoked Tofu»"))
         assertTrue(SearchQuery.quotedTerms("beach june").isEmpty())
     }
+
+    @Test
+    fun `name prefix in any case makes the rest of the word a file name term`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("img_2024", quoted = false, nameOnly = true))),
+            SearchQuery.terms("NAME:IMG_2024"),
+        )
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("pfptest", quoted = false, nameOnly = true))),
+            SearchQuery.terms("Name:pfptest"),
+        )
+    }
+
+    @Test
+    fun `name prefix before a quoted phrase makes the phrase one file name term`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("two words", quoted = true, nameOnly = true))),
+            SearchQuery.terms("name:\"Two Words\""),
+        )
+    }
+
+    @Test
+    fun `name prefix inside quotes is plain quoted text`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("name:x", quoted = true, nameOnly = false))),
+            SearchQuery.terms("\"name:x\""),
+        )
+    }
+
+    @Test
+    fun `name prefix inside a word is plain text`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("rename:x", quoted = false, nameOnly = false))),
+            SearchQuery.terms("rename:x"),
+        )
+    }
+
+    @Test
+    fun `a bare name prefix is no term`() {
+        assertTrue(SearchQuery.terms("name:").isEmpty())
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("beach", quoted = false, nameOnly = false))),
+            SearchQuery.terms("beach name:"),
+        )
+    }
+
+    @Test
+    fun `a name term joins the plain words beside it`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("beach", quoted = false), SearchQuery.Term("img", quoted = false, nameOnly = true))),
+            SearchQuery.terms("beach name:IMG"),
+        )
+    }
+
+    @Test
+    fun `a comma separates a name term into its own alternative`() {
+        assertEquals(
+            listOf(listOf(SearchQuery.Term("beach", quoted = false)), listOf(SearchQuery.Term("img", quoted = false, nameOnly = true))),
+            SearchQuery.terms("beach,name:IMG"),
+        )
+    }
+
+    @Test
+    fun `a quoted name term is not looked for in the text on a photo`() {
+        assertEquals(setOf("cafe"), SearchQuery.quotedTerms("\"Café\" name:\"Smoked Tofu\""))
+    }
+
+    @Test
+    fun `a name term or a quote asks for exact text, plain words do not`() {
+        assertTrue(SearchQuery.isExact("beach name:IMG"))
+        assertTrue(SearchQuery.isExact("beach name:"))
+        assertTrue(SearchQuery.isExact("\"beach\""))
+        assertFalse(SearchQuery.isExact("beach rename:x"))
+        assertFalse(SearchQuery.isExact("beach june"))
+    }
+
+    @Test
+    fun `pills read nothing when the last word is a name term`() {
+        assertEquals("", SearchQuery.pillText("name:2024"))
+        assertEquals("", SearchQuery.pillText("beach name:screenshot"))
+        assertEquals("", SearchQuery.pillText("beach name:\"june 2024\""))
+        assertEquals("", SearchQuery.pillText("beach name:"))
+    }
+
+    @Test
+    fun `pills read the words after a name term`() {
+        assertEquals(" 2024", SearchQuery.pillText("name:foo 2024"))
+        assertEquals(" june", SearchQuery.pillText("NAME:\"a b\" june"))
+    }
+
+    @Test
+    fun `the name rows read the query without its name terms`() {
+        assertEquals("anna", SearchQuery.withoutNameTerms("name:IMG anna"))
+        assertEquals("beach anna", SearchQuery.withoutNameTerms("beach name:\"two words\" anna"))
+        assertEquals("", SearchQuery.withoutNameTerms("name:IMG"))
+        assertEquals("\"name:x\" anna", SearchQuery.withoutNameTerms("\"name:x\" anna"))
+    }
 }

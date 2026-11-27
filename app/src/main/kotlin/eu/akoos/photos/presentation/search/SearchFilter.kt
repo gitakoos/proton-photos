@@ -118,7 +118,8 @@ internal object SearchFilter {
      * labels, pre-folded by [foldLabels], so a typed word finds a photo by its label too, and
      * [foldedPlaces] its city and country by the key of its stored location ([placesOf]).
      * [photoTextMatches] holds, for each quoted term, the keys of the photos whose stored text holds it:
-     * a quoted term also matches a photo that shows those words, an unquoted one never does.
+     * a quoted term also matches a photo that shows those words, an unquoted one never does. A `name:`
+     * term matches the file name and nothing else.
      */
     fun apply(
         items: List<GalleryItem>,
@@ -164,15 +165,17 @@ internal object SearchFilter {
                 var haystack: String? = null
                 var described: String? = null
                 var best = NO_MATCH
-                val shows = { term: SearchQuery.Term -> term.quoted && photoShows(item, term.text, photoTextMatches) }
+                val shows = { term: SearchQuery.Term -> term.quoted && !term.nameOnly && photoShows(item, term.text, photoTextMatches) }
                 for (words in alternatives) {
                     val tier = if (words.all { foldedName.contains(it.text) }) {
                         TIER_NAME
+                    } else if (words.any { it.nameOnly && !foldedName.contains(it.text) }) {
+                        NO_MATCH
                     } else {
                         val full = haystack
                             ?: searchHaystack(item, cal, foldedMonths, foldedCategoryNames, foldedLabels, foldedPlaces)
                                 .also { haystack = it }
-                        if (!words.all { foldedName.contains(it.text) || full.contains(it.text) || shows(it) }) {
+                        if (!words.all { foldedName.contains(it.text) || (!it.nameOnly && (full.contains(it.text) || shows(it))) }) {
                             NO_MATCH
                         } else {
                             // What the user attached, the photo's place or the words on it say, as opposed to a

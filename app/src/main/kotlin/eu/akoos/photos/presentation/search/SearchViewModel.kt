@@ -417,8 +417,9 @@ class SearchViewModel @Inject constructor(
     private val labelSearch: Flow<Boolean> = combine(_query, _contentFilter, labelKeywords, LabelQuery::isLabelSearch)
         .distinctUntilChanged()
 
-    /** The settled text the name rows match, blank during a label search. */
-    private val nameQuery: Flow<String> = combine(debouncedQuery, labelSearch) { q, labels -> if (labels) "" else q }
+    /** The settled text the name rows match, without its `name:` terms, blank during a label search. */
+    private val nameQuery: Flow<String> =
+        combine(debouncedQuery, labelSearch) { q, labels -> if (labels) "" else SearchQuery.withoutNameTerms(q) }
 
     private fun typingLabel(q: String): Boolean = LabelQuery.parse(q, labelKeywords.value) != null
 
@@ -521,8 +522,8 @@ class SearchViewModel @Inject constructor(
         .flatMapLatest { (on, userId) ->
             if (!on) flowOf(RankStep(false, emptyList()))
             else combine(_query, labelSearch) { q, labels -> if (labels) "" else q.trim() }.distinctUntilChanged().flatMapLatest { q ->
-                // A quoted term asks for that exact text only, so neither content nor theme search runs.
-                if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.hasQuote(q)) flowOf(RankStep(false, emptyList()))
+                // A quoted or `name:` term asks for that exact text only, so neither content nor theme search runs.
+                if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.isExact(q)) flowOf(RankStep(false, emptyList()))
                 else flow {
                     emit(RankStep(true, null))
                     delay(QUERY_SETTLE_MS)

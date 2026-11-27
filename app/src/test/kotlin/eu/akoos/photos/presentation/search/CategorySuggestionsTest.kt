@@ -147,4 +147,11 @@ class CategorySuggestionsTest {
         assertNull(match("«live photos»"))
         assertEquals(hit(GalleryFilter.Videos), match("\"beach\" videos"))
     }
+
+    @Test
+    fun `a category name in a name term is never a category`() {
+        assertNull(match("name:screenshots"))
+        assertNull(match("beach name:videos"))
+        assertNull(match("name:\"live photos\""))
+    }
 }
