@@ -851,18 +851,20 @@ fun PhotoViewerScreen(
 
     var scale  by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    // How far the settled page may zoom: further for a photo the deep zoom reads at its own detail.
+    var maxZoom by remember { mutableFloatStateOf(DEFAULT_MAX_SCALE) }
     var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // The zoom and pan the page was sitting at when text mode took it over. Text mode moves the
     // photo for its own reasons, so leaving it hands back what the user had rather than the
     // fit the mode chose. Null whenever there is nothing owed back.
     var textZoomBefore by remember { mutableStateOf<ViewerZoom?>(null) }
-    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero }
+    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero; maxZoom = DEFAULT_MAX_SCALE }
 
     val onZoomPan by rememberUpdatedState<(Float, Offset, Offset) -> Unit>({ zoomChange, panChange, centroid ->
         // The user's own fingers on the photo outrank anything text mode set up: from here the page
         // is theirs and there is no earlier zoom left to restore.
         textZoomBefore = null
-        val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+        val newScale = (scale * zoomChange).coerceIn(1f, maxZoom)
         if (newScale > 1f) {
             // Zoom toward the pinch point (the centroid between the fingers), not the view centre, then
             // add the finger pan. Both surfaces scale around the view centre (graphicsLayer for a still,
@@ -1884,6 +1886,7 @@ fun PhotoViewerScreen(
                                     // broken-image glyph instead. Re-armed per item so each photo
                                     // starts clean.
                                     var fullResFailed by remember(currentItemKey) { mutableStateOf(false) }
+                                    var fullResHasGainMap by remember(currentItemKey) { mutableStateOf<Boolean?>(null) }
                                     AsyncImage(
                                         model = fullResRequest,
                                         contentDescription = null,
@@ -1892,6 +1895,7 @@ fun PhotoViewerScreen(
                                             when (st) {
                                                 is AsyncImagePainter.State.Success -> {
                                                     fullResFailed = false
+                                                    fullResHasGainMap = st.result.drawable.hasGainMap()
                                                     // Latch the session into HDR colour mode the first
                                                     // time a settled photo carries a gain map, and never
                                                     // back, so the window mode is not toggled per page.
@@ -1915,6 +1919,20 @@ fun PhotoViewerScreen(
                                                 translationX = offset.x, translationY = offset.y,
                                             ),
                                     )
+                                    // The photo's own pixels while zoomed in, from the original on the device or the
+                                    // downloaded one, never the thumbnail. A photo with a gain map keeps the decode
+                                    // above, the one that carries its HDR.
+                                    val deepZoomSource = (s.model as? Uri)?.takeIf { s.isFullRes || it.scheme == "content" }
+                                    if (isSettled && deepZoomSource != null && fullResHasGainMap == false) {
+                                        DeepZoomLayer(
+                                            source = deepZoomSource,
+                                            container = containerSize,
+                                            scale = scale,
+                                            offset = offset,
+                                            onImageSize = { size -> maxZoom = deepZoomMaxScale(size, containerSize) },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                     if (fullResFailed) {
                                         // Centered over the viewer background, a touch larger than
                                         // the grid tile's placeholder but the same muted treatment.
