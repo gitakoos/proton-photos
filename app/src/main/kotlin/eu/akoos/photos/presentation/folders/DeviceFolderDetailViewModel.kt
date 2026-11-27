@@ -61,7 +61,6 @@ import eu.akoos.photos.data.hidden.HiddenFolderRecords
 import eu.akoos.photos.data.hidden.HiddenVaultDecisions
 import eu.akoos.photos.data.hidden.HiddenVaultDiagnostics
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.hidden.HiddenVaultRestorer
 import eu.akoos.photos.presentation.util.formatBytes
 import eu.akoos.photos.util.FolderCoverMap
@@ -135,6 +134,7 @@ class DeviceFolderDetailViewModel @Inject constructor(
     private val folderDelete: DeviceFolderDeleteController,
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
     private val albumOrder: AlbumOrderRepository,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _items = MutableStateFlow<List<GalleryItem>>(emptyList())
@@ -665,15 +665,17 @@ class DeviceFolderDetailViewModel @Inject constructor(
             // The current bucket name rides the records so the filter below follows it: a rename
             // relocates the photos and repoints [bucketName], and this combine re-emits with the new
             // name so the same photos stay listed rather than the screen emptying under the old one.
-            val vaultFlow = combine(context.settingsDataStore.data, bucketName) { prefs, name ->
+            val vaultFlow = combine(
+                context.settingsDataStore.data,
+                bucketName,
+                vaultDriveCopies.observeConfirmedUris(),
+            ) { prefs, name, confirmedUris ->
                     VaultRecords(
                         bucketName = name,
                         vaultedUris = prefs[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet(),
                         sourceFolders = prefs[SettingsKeys.HIDDEN_URI_SOURCE_FOLDER_MAP] ?: emptySet(),
                         originalNames = prefs[SettingsKeys.HIDDEN_URI_ORIGINAL_NAME_MAP] ?: emptySet(),
-                        pairedUris = HiddenVaultRecords.pairedUris(
-                            prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet(),
-                        ),
+                        pairedUris = confirmedUris,
                         isFolderHidden = name in (prefs[SettingsKeys.HIDDEN_FOLDER_NAMES] ?: emptySet()),
                     )
                 }

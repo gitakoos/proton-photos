@@ -90,7 +90,6 @@ import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.hidden.HiddenVaultDiagnostics
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.hidden.HiddenVaultRestorer
 import eu.akoos.photos.data.label.LabelKeyReconciler
 import eu.akoos.photos.data.label.PhotoLabelRepository
@@ -325,6 +324,7 @@ class PhotoViewerViewModel @Inject constructor(
     private val syncStateRepo: eu.akoos.photos.domain.repository.SyncStateRepository,
     private val uploadAlbumTargetDao: eu.akoos.photos.data.db.dao.UploadAlbumTargetDao,
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private companion object {
@@ -728,14 +728,13 @@ class PhotoViewerViewModel @Inject constructor(
      *
      * A vaulted photo reaches every screen as a device-only item — vaulting removes the MediaStore row
      * that made it a [GalleryItem.Synced] — so nothing about the item itself can say a Drive copy is
-     * there, and the vault's own cloud-id records are the only thing that still can. Keyed by vault
-     * uri, so membership already means the photo is one the vault holds and nothing further has to be
-     * asked. A rename re-keys the record in the same edit that moves the file, so the badge follows the
-     * photo instead of being left on a path nothing is at.
+     * there, and the vault's own cloud-id records, checked against the cloud listing
+     * ([eu.akoos.photos.data.hidden.HiddenVaultDriveCopies]), are the only thing that still can. Keyed by
+     * vault uri, so membership already means the photo is one the vault holds and nothing further has to
+     * be asked. A rename re-keys the record in the same edit that moves the file, so the badge follows
+     * the photo instead of being left on a path nothing is at.
      */
-    val pairedVaultUris: StateFlow<Set<String>> = context.settingsDataStore.data
-        .map { HiddenVaultRecords.pairedUris(it[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet()) }
-        .distinctUntilChanged()
+    val pairedVaultUris: StateFlow<Set<String>> = vaultDriveCopies.observeConfirmedUris()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /** Master AI-features gate (Settings, AI and machine learning). Off suppresses the Copy-text long

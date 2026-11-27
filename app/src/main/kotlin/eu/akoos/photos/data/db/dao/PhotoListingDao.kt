@@ -273,6 +273,10 @@ interface PhotoListingDao {
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
     suspend fun listedLinkIds(userId: String, linkIds: List<String>): List<String>
 
+    /** [listedLinkIds], re-read whenever the listing changes. Bind at most one SQL chunk of [linkIds]. */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
+    fun observeListedLinkIds(userId: String, linkIds: List<String>): Flow<List<String>>
+
     /** Returns all linkIds currently stored for a user. Used by the smart-merge refresh strategy. */
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId")
     suspend fun getAllLinkIds(userId: String): List<String>

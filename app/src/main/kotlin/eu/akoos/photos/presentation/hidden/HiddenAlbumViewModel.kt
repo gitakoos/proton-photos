@@ -57,7 +57,6 @@ import eu.akoos.photos.data.db.dao.SyncStateLite
 import eu.akoos.photos.data.hidden.HiddenFolderProgress
 import eu.akoos.photos.data.hidden.HiddenFolderRecords
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.hidden.HiddenVaultRestorer
 import eu.akoos.photos.data.hidden.VaultPasswordStore
 import eu.akoos.photos.data.preferences.SettingsKeys
@@ -171,6 +170,7 @@ class HiddenAlbumViewModel @Inject constructor(
     private val getGalleryItems: GetGalleryItemsUseCase,
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     vaultPasswordStore: VaultPasswordStore,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HiddenAlbumUiState())
@@ -290,11 +290,7 @@ class HiddenAlbumViewModel @Inject constructor(
                     )
                 }
                 .distinctUntilChanged()
-            val backedUpFlow = context.settingsDataStore.data
-                .map { prefs ->
-                    HiddenVaultRecords.pairedUris(prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet())
-                }
-                .distinctUntilChanged()
+            val backedUpFlow = vaultDriveCopies.observeConfirmedUris()
             combine(urisFlow, backedUpFlow) { uris, backedUp -> uris to backedUp }
                 .catch { e ->
                     val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)

@@ -105,7 +105,6 @@ import eu.akoos.photos.util.ModelDownloadPhase
 import eu.akoos.photos.util.ModelDownloadState
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
 import eu.akoos.photos.data.hidden.HiddenVaultLeftovers
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.offline.OfflineStorageManager
 import eu.akoos.photos.data.preferences.AccountScopedPreferences
 import eu.akoos.photos.data.preferences.CompressionPreferences
@@ -247,6 +246,7 @@ class SettingsViewModel @Inject constructor(
     private val faceDataDelete: FaceDataDelete,
     private val firstScanGate: eu.akoos.photos.data.sharedbackup.FirstScanDriveGate,
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -569,12 +569,11 @@ class SettingsViewModel @Inject constructor(
     private fun observeVaultedCount() {
         viewModelScope.launch {
             hiddenVaultJournal.reconcile()
-            context.settingsDataStore.data
-                .map { prefs ->
+            combine(context.settingsDataStore.data, vaultDriveCopies.observeConfirmedUris()) { prefs, confirmed ->
                     // A file changed since its hide is not recoverable from Drive as it is now.
                     (prefs[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()) to
                         eu.akoos.photos.data.hidden.HiddenVaultDecisions.driveBackedUris(
-                            HiddenVaultRecords.pairedUris(prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet()),
+                            confirmed,
                             edited = prefs[SettingsKeys.HIDDEN_URI_EDITED] ?: emptySet(),
                         )
                 }

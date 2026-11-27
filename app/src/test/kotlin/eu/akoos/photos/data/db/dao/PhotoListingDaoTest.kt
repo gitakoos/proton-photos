@@ -631,6 +631,16 @@ class PhotoListingDaoTest {
         )
     }
 
+    @Test
+    fun `the observed listed link ids are the user's asked ids the listing still holds`() = runTest {
+        dao.insertAll(listOf(entity("L1"), entity("L2"), entity("L3", userId = "user2")))
+        dao.deleteByLinkIds("user1", listOf("L1"))
+
+        val listed = dao.observeListedLinkIds("user1", listOf("L1", "L2", "L3", "gone")).first()
+
+        assertEquals(setOf("L2"), listed.toSet())
+    }
+
     private companion object {
         const val OWN_VOLUME = "vol1"
         const val OTHER_VOLUME = "vol-owner"

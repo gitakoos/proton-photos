@@ -156,6 +156,17 @@ object HiddenVaultDecisions {
     fun driveBackedUris(paired: Set<String>, edited: Set<String>): Set<String> =
         if (edited.isEmpty()) paired else paired - edited
 
+    /**
+     * The vault uris whose recorded Drive copy ([cloudIdByUri]) is in [listedLinkIds], the account's cloud
+     * listing as it is now. That is what makes a device photo show as backed up: its pairing names a photo
+     * the listing holds. A recorded copy since trashed or deleted, or one that never reached the listing,
+     * leaves the photo as a device-only one. The record itself stays, since a reveal re-pairs by it.
+     */
+    fun confirmedDriveCopies(cloudIdByUri: Map<String, String>, listedLinkIds: Set<String>): Set<String> =
+        cloudIdByUri.entries.mapNotNullTo(HashSet()) { (uri, linkId) ->
+            uri.takeIf { it.isNotBlank() && linkId in listedLinkIds }
+        }
+
     /** The Drive link id each vault uri was recorded with, from the stored `vaultUri|linkId` pairs. */
     fun cloudIdsByUri(entries: Set<String>): Map<String, String> =
         entries.mapNotNull { entry ->
