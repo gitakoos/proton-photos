@@ -477,6 +477,9 @@ fun NavGraph(
     // anywhere else hands over another list, so the pair no longer matches and the viewer offers no
     // person actions, without every other opener having to clear it.
     var viewerPersonFor by remember { mutableStateOf<Pair<ViewerPerson, List<GalleryItem>>?>(null) }
+    // The photos last opened from a row beside a grid (a timeline memory, a search idle row), matched the
+    // same way.
+    var viewerRowItems by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var selectedViewerIndex by remember { mutableIntStateOf(0) }
     // The return leg of the line above: the photo the viewer closed on, for the grid underneath to
     // land on. Held as the State itself rather than a delegate because it is handed down through
@@ -861,14 +864,19 @@ fun NavGraph(
                     navController.navigate(Screen.WhatsNew.route)
                 }
             }
+            val openTimelineViewer = { items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String> ->
+                selectedViewerItems = items
+                selectedViewerIndex = index
+                selectedViewerHiddenLinkIds = hiddenCloudLinkIds
+                viewerFromAlbum = false
+                viewerTrashMode = false
+                navController.navigate(Screen.Viewer.route)
+            }
             GalleryScreen(
-                onPhotoClick = { items, index, hiddenCloudLinkIds ->
-                    selectedViewerItems = items
-                    selectedViewerIndex = index
-                    selectedViewerHiddenLinkIds = hiddenCloudLinkIds
-                    viewerFromAlbum = false
-                    viewerTrashMode = false
-                    navController.navigate(Screen.Viewer.route)
+                onPhotoClick = openTimelineViewer,
+                onMemoryClick = { items, index, hiddenCloudLinkIds ->
+                    viewerRowItems = items
+                    openTimelineViewer(items, index, hiddenCloudLinkIds)
                 },
                 onAlbumClick = { album ->
                     selectedAlbum = album
@@ -1173,6 +1181,7 @@ fun NavGraph(
                         secure = viewerSecure,
                         autoplay = viewerAutoplay,
                         person = viewerPersonFor?.takeIf { it.second === selectedViewerItems }?.first,
+                        fromRow = viewerRowItems === selectedViewerItems,
                     ),
                 )
             }
@@ -1210,9 +1219,7 @@ fun NavGraph(
                     viewerTrashMode = false
                     // The same resets on this entry's own copy, which is what the leaving viewer reads.
                     inputsHolder.close()
-                    viewerReturnKey.value = settledKey?.let {
-                        ViewerReturnTarget(it, navController.previousBackStackEntry?.id)
-                    }
+                    viewerReturnKey.value = inputs.returnTarget(settledKey, navController.previousBackStackEntry?.id)
                     leaveOverlayScreen()
                 },
                 sourceAlbumLinkId = sourceAlbumLinkId,
@@ -2173,15 +2180,20 @@ fun NavGraph(
             popEnterTransition = { fadeIn(animationSpec = tween(200)) },
             popExitTransition = { slideOutHorizontally(animationSpec = tween(260)) { it } },
         ) {
+            val openSearchViewer = { items: List<GalleryItem>, index: Int ->
+                selectedViewerItems = items
+                selectedViewerIndex = index
+                selectedViewerHiddenLinkIds = emptySet()
+                viewerFromAlbum = false
+                viewerTrashMode = false
+                navController.navigate(Screen.Viewer.route)
+            }
             SearchScreen(
                 onBack = { navController.popBackStack() },
-                onPhotoClick = { items, index ->
-                    selectedViewerItems = items
-                    selectedViewerIndex = index
-                    selectedViewerHiddenLinkIds = emptySet()
-                    viewerFromAlbum = false
-                    viewerTrashMode = false
-                    navController.navigate(Screen.Viewer.route)
+                onPhotoClick = openSearchViewer,
+                onRowPhotoClick = { items, index ->
+                    viewerRowItems = items
+                    openSearchViewer(items, index)
                 },
                 onEditMetadata = { selection ->
                     // Search runs over the user's own library, never an album someone shared with

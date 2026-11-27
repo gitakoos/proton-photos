@@ -43,7 +43,9 @@ data class ViewerReturnTarget(val photoKey: String, val openerEntryId: String?)
  * the grid where it already restored itself, and moving it would drag that row to the top for
  * nothing. Only the page that opened the viewer acts on it, and clears it once it has, so a later
  * visit does not reposition someone who has since scrolled away. A page that lists the photo but
- * did not open the viewer, the timeline under a memory or a person, stays where it was.
+ * did not open the viewer, the timeline under a memory or a person, stays where it was. A viewer
+ * opened from a row beside a grid (the timeline's On this day row, the search page's Recent and On
+ * this day rows) publishes nothing, so no grid of that page moves either.
  */
 val LocalViewerReturnKey = compositionLocalOf { mutableStateOf<ViewerReturnTarget?>(null) }
 

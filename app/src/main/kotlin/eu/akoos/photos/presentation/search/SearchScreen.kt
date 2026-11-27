@@ -248,6 +248,8 @@ class SearchPick(
 fun SearchScreen(
     onBack: () -> Unit,
     onPhotoClick: (List<GalleryItem>, Int) -> Unit,
+    /** A photo tapped in one of the idle page's rows, Recent or On this day, rather than in the results. */
+    onRowPhotoClick: (List<GalleryItem>, Int) -> Unit = onPhotoClick,
     /** Opens the date + place editor for the current selection, matching the timeline's entry. */
     onEditMetadata: (items: List<GalleryItem>) -> Unit = {},
     /** Opens a matched person's page from the name suggestion row. */
@@ -598,7 +600,7 @@ fun SearchScreen(
                 idleListState = idleListState,
                 headerPad = headerPad,
                 glass = glass,
-                onPhotoClick = onPhotoClick,
+                onPhotoClick = onRowPhotoClick,
                 openAlbum = openAlbum,
                 onMonthClick = { year, month ->
                     vm.setContentFilter(filter.copy(year = year, month = month, day = null, dayEnd = null, dateFrom = null, dateTo = null))

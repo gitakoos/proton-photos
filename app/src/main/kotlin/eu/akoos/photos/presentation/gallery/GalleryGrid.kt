@@ -132,6 +132,8 @@ internal fun PhotoGrid(
     permissionState: PermissionState,
     onPermissionGrant: () -> Unit,
     onPhotoClick: (items: List<GalleryItem>, index: Int) -> Unit,
+    /** An On this day memory tapped in the row above the grid. */
+    onMemoryClick: (items: List<GalleryItem>, index: Int) -> Unit = onPhotoClick,
     selectedItems: Set<GalleryItem> = emptySet(),
     isSelectionMode: Boolean = false,
     dragSelectEnabled: Boolean = true,
@@ -502,6 +504,7 @@ internal fun PhotoGrid(
             permissionState = permissionState,
             onPermissionGrant = onPermissionGrant,
             onPhotoClick = onPhotoClick,
+            onMemoryClick = onMemoryClick,
             selectedItems = selectedItems,
             isSelectionMode = isSelectionMode,
             onToggleSelect = onToggleSelect,
@@ -574,7 +577,7 @@ internal fun PhotoGrid(
                 Box(modifier = Modifier.padding(horizontal = if (seamless) 20.dp else 0.dp)) {
                     OnThisDayCarousel(
                         yearGroups = onThisDayByYear,
-                        onPhotoClick = onPhotoClick,
+                        onPhotoClick = onMemoryClick,
                     )
                 }
             }
@@ -739,6 +742,7 @@ private fun MosaicPhotoGrid(
     permissionState: PermissionState,
     onPermissionGrant: () -> Unit,
     onPhotoClick: (items: List<GalleryItem>, index: Int) -> Unit,
+    onMemoryClick: (items: List<GalleryItem>, index: Int) -> Unit,
     selectedItems: Set<GalleryItem>,
     isSelectionMode: Boolean,
     onToggleSelect: (GalleryItem) -> Unit,
@@ -804,7 +808,7 @@ private fun MosaicPhotoGrid(
                     Box(modifier = Modifier.padding(horizontal = if (seamless) 20.dp else 0.dp)) {
                         OnThisDayCarousel(
                             yearGroups = onThisDayByYear,
-                            onPhotoClick = onPhotoClick,
+                            onPhotoClick = onMemoryClick,
                         )
                     }
                 }

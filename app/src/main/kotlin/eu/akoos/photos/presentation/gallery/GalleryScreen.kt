@@ -341,6 +341,8 @@ internal fun galleryBackTarget(
 @Composable
 fun GalleryScreen(
     onPhotoClick: (items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String>) -> Unit,
+    /** An On this day memory tapped in the row above the timeline. */
+    onMemoryClick: (items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String>) -> Unit = onPhotoClick,
     onAlbumClick: (Album) -> Unit = {},
     /** Opens an owned album with its share drawer already up, from the Albums-tab long-press sheet. */
     onAlbumShareClick: (Album) -> Unit = {},
@@ -1268,6 +1270,7 @@ fun GalleryScreen(
                                 permissionState    = state.permissionState,
                                 onPermissionGrant  = { permissionLauncher.launch(mediaPermissions) },
                                 onPhotoClick       = { items, idx -> onPhotoClick(items, idx, state.hiddenCloudLinkIds) },
+                                onMemoryClick      = { items, idx -> onMemoryClick(items, idx, state.hiddenCloudLinkIds) },
                                 selectedItems      = state.selectedItems,
                                 isSelectionMode    = state.isSelectionMode,
                                 // Freeze drag-to-select while a bulk delete is running so a new sweep
