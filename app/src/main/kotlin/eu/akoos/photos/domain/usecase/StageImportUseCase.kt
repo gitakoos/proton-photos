@@ -42,7 +42,7 @@ import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.importer.ImportCaptureDate
 import eu.akoos.photos.domain.importer.ImportFailure
-import eu.akoos.photos.domain.importer.SidecarMeta
+import eu.akoos.photos.domain.importer.SidecarIndex
 import eu.akoos.photos.domain.importer.TakeoutSidecar
 import eu.akoos.photos.presentation.metadata.FilenameDate
 import eu.akoos.photos.util.ExifHelper
@@ -212,7 +212,7 @@ class StageImportUseCase @Inject constructor(
                 scanCache.save(zipId, zipBytes, fresh)
                 fresh
             }
-            val index = scan.sidecars
+            val index = SidecarIndex(scan.sidecars)
             val total = scan.mediaCount
 
             phase = "stage"
@@ -256,7 +256,7 @@ class StageImportUseCase @Inject constructor(
                         try {
                             temp.outputStream().use { input.copyTo(it) }
 
-                            val meta = TakeoutSidecar.lookup(index, name)
+                            val meta = index.lookup(name)
                             val mimeType = ImportTakeoutUseCase.mimeTypeFor(name)
                             val nowMs = System.currentTimeMillis()
                             val dateMs = ImportCaptureDate.resolve(
@@ -562,12 +562,12 @@ class StageImportUseCase @Inject constructor(
          */
         internal fun pairingEntries(
             rows: List<ImportStagedEntity>,
-            index: Map<String, SidecarMeta>,
+            index: SidecarIndex,
             nowMs: Long,
         ): List<LivePhotoPairing.Entry> = rows.map { row ->
             LivePhotoPairing.Entry(
                 row.entryName,
-                ImportTakeoutUseCase.resolveDateMs(TakeoutSidecar.lookup(index, row.entryName), row.entryName, nowMs),
+                ImportTakeoutUseCase.resolveDateMs(index.lookup(row.entryName), row.entryName, nowMs),
             )
         }
 

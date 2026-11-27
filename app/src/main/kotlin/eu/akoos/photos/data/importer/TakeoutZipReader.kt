@@ -119,8 +119,8 @@ class TakeoutZipReader(
 
     /**
      * Pass 1: the sidecar metadata index plus the media count, both from the same walk. The index is
-     * keyed by [TakeoutSidecar.sidecarKey] so a media file resolves to its entry via
-     * [TakeoutSidecar.candidateMediaKeys]. Only `.json` entries small enough to be a real sidecar are
+     * keyed by [TakeoutSidecar.indexKey] so a media file resolves to its entry through a
+     * [eu.akoos.photos.domain.importer.SidecarIndex]. Only `.json` entries small enough to be a real sidecar are
      * read, and only those [TakeoutSidecar.parse] turns into a [SidecarMeta] carrying a date, GPS or
      * description are kept (see [SidecarIndexBuilder]). The media count is every entry pass 2 will hand
      * back (the same extension allow-list [forEachMedia] uses), so it is the progress denominator.

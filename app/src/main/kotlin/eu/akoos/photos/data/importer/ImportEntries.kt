@@ -91,7 +91,7 @@ internal object ImportEntries {
 }
 
 /**
- * Pass 1's result as either reader builds it: the sidecar index keyed by [TakeoutSidecar.sidecarKey] and
+ * Pass 1's result as either reader builds it: the sidecar index keyed by [TakeoutSidecar.indexKey] and
  * the number of media entries pass 2 will hand back. An album folder's `metadata.json` holds just a title,
  * so it parses to an empty record and falls out of the index on its own.
  */
@@ -104,7 +104,7 @@ internal class SidecarIndexBuilder {
         val bytes = ImportEntries.readBounded(input) ?: return
         val meta = TakeoutSidecar.parse(String(bytes, Charsets.UTF_8)) ?: return
         with(ImportEntries) {
-            if (meta.isUsable()) index[TakeoutSidecar.sidecarKey(baseName(name))] = meta
+            if (meta.isUsable()) index[TakeoutSidecar.indexKey(name)] = meta
         }
     }
 

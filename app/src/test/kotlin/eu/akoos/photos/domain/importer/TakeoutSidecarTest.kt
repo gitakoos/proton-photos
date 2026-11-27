@@ -223,12 +223,81 @@ class TakeoutSidecarTest {
         assertEquals("Vacation", TakeoutSidecar.albumFolderOf("Takeout/Google Photos/ Vacation /IMG_8.jpg"))
     }
 
-    @Test fun `lookup finds a folder-prefixed entry's sidecar by its base name`() {
-        val meta = SidecarMeta(1_609_459_200_000L, null, null, "beach", null)
-        val index = mapOf(TakeoutSidecar.sidecarKey("IMG_9.jpg.supplemental-metadata.json") to meta)
+    // ---- SidecarIndex ------------------------------------------------------------------------------
 
-        assertEquals(meta, TakeoutSidecar.lookup(index, "Takeout/Google Photos/Trip/IMG_9.jpg"))
-        assertEquals(meta, TakeoutSidecar.lookup(index, "IMG_9.jpg"))
-        assertNull(TakeoutSidecar.lookup(index, "Trip/IMG_10.jpg"))
+    private fun at(ms: Long) = SidecarMeta(ms, null, null, null, null)
+
+    private fun index(vararg sidecars: Pair<String, SidecarMeta>) =
+        SidecarIndex(sidecars.associate { (path, meta) -> TakeoutSidecar.indexKey(path) to meta })
+
+    @Test fun `finds the sidecar beside the media in the same folder`() {
+        val index = index("Takeout/Google Photos/Trip/IMG_9.jpg.supplemental-metadata.json" to at(9_000L))
+
+        assertEquals(at(9_000L), index.lookup("Takeout/Google Photos/Trip/IMG_9.jpg"))
+    }
+
+    @Test fun `keeps two folders' photos of the same name apart`() {
+        val index = index(
+            "Takeout/Google Photos/Photos from 2019/IMG_0001.jpg.json" to at(1_000L),
+            "Takeout/Google Photos/Photos from 2023/IMG_0001.jpg.supplemental-metadata.json" to at(2_000L),
+        )
+
+        assertEquals(at(1_000L), index.lookup("Takeout/Google Photos/Photos from 2019/IMG_0001.jpg"))
+        assertEquals(at(2_000L), index.lookup("Takeout/Google Photos/Photos from 2023/IMG_0001.jpg"))
+    }
+
+    @Test fun `finds an Ente sidecar in the album's metadata folder`() {
+        val index = index("Trip/metadata/beach.jpg.json" to at(3_000L))
+
+        assertEquals(at(3_000L), index.lookup("Trip/beach.jpg"))
+    }
+
+    @Test fun `a Google album named metadata keeps its own sidecar apart from its parent's`() {
+        val index = index(
+            "Takeout/Google Photos/IMG_5.jpg.json" to at(5_000L),
+            "Takeout/Google Photos/metadata/IMG_5.jpg.json" to at(6_000L),
+        )
+
+        assertEquals(at(5_000L), index.lookup("Takeout/Google Photos/IMG_5.jpg"))
+        assertEquals(at(6_000L), index.lookup("Takeout/Google Photos/metadata/IMG_5.jpg"))
+    }
+
+    @Test fun `falls back to a sidecar in another folder when only one record carries the name`() {
+        val index = index("Takeout/Google Photos/Photos from 2020/IMG_7.jpg.json" to at(7_000L))
+
+        assertEquals(at(7_000L), index.lookup("Takeout/Google Photos/Vacation/IMG_7.jpg"))
+    }
+
+    @Test fun `falls back when every copy of the name carries the same record`() {
+        val index = index(
+            "Takeout/Google Photos/Photos from 2020/IMG_7.jpg.json" to at(7_000L),
+            "Takeout/Google Photos/Album/IMG_7.jpg.json" to at(7_000L),
+        )
+
+        assertEquals(at(7_000L), index.lookup("Takeout/Google Photos/Other/IMG_7.jpg"))
+    }
+
+    @Test fun `gives no sidecar from another folder when two different records share the name`() {
+        val index = index(
+            "Takeout/Google Photos/Photos from 2019/IMG_0001.jpg.json" to at(1_000L),
+            "Takeout/Google Photos/Photos from 2023/IMG_0001.jpg.json" to at(2_000L),
+        )
+
+        assertNull(index.lookup("Takeout/Google Photos/Vacation/IMG_0001.jpg"))
+    }
+
+    @Test fun `prefers a loose match in the media's own folder over an exact one elsewhere`() {
+        val index = index(
+            "Trip/IMG_8.json" to at(8_000L),
+            "Other/IMG_8.jpg.json" to at(9_000L),
+        )
+
+        assertEquals(at(8_000L), index.lookup("Trip/IMG_8.jpg"))
+    }
+
+    @Test fun `finds nothing for a media file no sidecar names`() {
+        val index = index("Trip/IMG_9.jpg.json" to at(9_000L))
+
+        assertNull(index.lookup("Trip/IMG_10.jpg"))
     }
 }

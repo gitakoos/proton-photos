@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.data.importer
 
+import eu.akoos.photos.domain.importer.SidecarIndex
 import eu.akoos.photos.domain.importer.SidecarMeta
 import eu.akoos.photos.domain.importer.TakeoutSidecar
 import org.junit.Assert.assertArrayEquals
@@ -43,12 +44,9 @@ import java.util.zip.ZipOutputStream
  */
 class TakeoutZipReaderTest {
 
-    /** Mirrors how the caller resolves a media entry to its sidecar: base name, then candidate keys. */
-    private fun resolve(index: Map<String, SidecarMeta>, mediaEntryName: String): SidecarMeta? {
-        val base = TakeoutZipReader.baseName(mediaEntryName)
-        for (key in TakeoutSidecar.candidateMediaKeys(base)) index[key]?.let { return it }
-        return null
-    }
+    /** Resolves a media entry to its sidecar the way the import does. */
+    private fun resolve(index: Map<String, SidecarMeta>, mediaEntryName: String): SidecarMeta? =
+        SidecarIndex(index).lookup(mediaEntryName)
 
     private fun payload(seed: Int, size: Int): ByteArray =
         ByteArray(size) { ((it * 31 + seed) and 0xFF).toByte() }
@@ -173,8 +171,8 @@ class TakeoutZipReaderTest {
         val beach = payload(5, 256)
         // Ente lays out each album as the media in the album folder with its sidecar under that album's
         // own metadata/ subfolder, using the same Takeout-format JSON (photoTakenTime, geoData,
-        // description). base name strips the metadata/ prefix, so a media file and its sidecar collapse
-        // to the same key and pair with no reader change.
+        // description). A media file's lookup also searches its folder's metadata/ subfolder, so the two
+        // pair with no reader change.
         val bytes = buildZip(
             listOf(
                 "MyAlbum/" to null,
@@ -198,7 +196,7 @@ class TakeoutZipReaderTest {
         val index = r.indexSidecars()
         assertEquals("both sidecars from the metadata/ subfolders are indexed", 2, index.size)
 
-        // Each album's media resolves through base name + candidate keys to its subfolder sidecar.
+        // Each album's media resolves to the sidecar in its own album's metadata/ subfolder.
         val flowerMeta = resolve(index, "MyAlbum/flower.png")
         assertNotNull("flower.png pairs with MyAlbum/metadata/flower.png.json", flowerMeta)
         assertEquals(1609459200000L, flowerMeta!!.takenMs)
@@ -235,6 +233,25 @@ class TakeoutZipReaderTest {
         assertEquals(setOf("A.jpg", "B.jpg"), read.keys)
         assertArrayEquals(a, read["A.jpg"])
         assertArrayEquals("the second entry is intact after the first callback closed its stream", b, read["B.jpg"])
+    }
+
+    @Test fun `two folders' same-named sidecars are both indexed and each pairs with its own media`() {
+        val bytes = buildZip(
+            listOf(
+                "Takeout/Google Photos/Photos from 2019/IMG_0001.jpg" to payload(1, 64),
+                "Takeout/Google Photos/Photos from 2019/IMG_0001.jpg.json" to
+                    """{"photoTakenTime":{"timestamp":"1546300800"},"description":"old"}""".toByteArray(),
+                "Takeout/Google Photos/Photos from 2023/IMG_0001.jpg" to payload(2, 64),
+                "Takeout/Google Photos/Photos from 2023/IMG_0001.jpg.supplemental-metadata.json" to
+                    """{"photoTakenTime":{"timestamp":"1672531200"},"description":"new"}""".toByteArray(),
+            ),
+        )
+
+        val index = reader(bytes).indexSidecars()
+
+        assertEquals(2, index.size)
+        assertEquals("old", resolve(index, "Takeout/Google Photos/Photos from 2019/IMG_0001.jpg")?.description)
+        assertEquals("new", resolve(index, "Takeout/Google Photos/Photos from 2023/IMG_0001.jpg")?.description)
     }
 
     @Test fun `an oversized json entry is skipped rather than buffered as a sidecar`() {

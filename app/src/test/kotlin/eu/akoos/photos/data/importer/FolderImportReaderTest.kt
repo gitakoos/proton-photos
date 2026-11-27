@@ -24,6 +24,7 @@ package eu.akoos.photos.data.importer
 
 import eu.akoos.photos.domain.importer.ImportFailure
 import eu.akoos.photos.domain.importer.ImportFailureKind
+import eu.akoos.photos.domain.importer.SidecarIndex
 import eu.akoos.photos.domain.importer.TakeoutSidecar
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -110,7 +111,7 @@ class FolderImportReaderTest {
         assertEquals(setOf("Trip", "Family", "Export", null), folderNames.map(TakeoutSidecar::albumFolderOf).toSet())
         assertEquals(
             "Beach",
-            TakeoutSidecar.lookup(folderScan.sidecars, "Export/Takeout/Google Photos/Trip/IMG_1.jpg")?.description,
+            SidecarIndex(folderScan.sidecars).lookup("Export/Takeout/Google Photos/Trip/IMG_1.jpg")?.description,
         )
         val folderPairs = LivePhotoPairing.stillByVideo(folderNames.map { LivePhotoPairing.Entry(it, null) })
         assertEquals(LivePhotoPairing.stillByVideo(zipNames.map { LivePhotoPairing.Entry(it, null) }), folderPairs)

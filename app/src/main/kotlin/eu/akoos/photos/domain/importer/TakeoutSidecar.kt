@@ -58,8 +58,8 @@ data class SidecarMeta(
  *    read as absent. A date that is not a real, plausible timestamp becomes null rather than a garbage
  *    value, and any malformed, empty or oversized input returns null instead of throwing.
  *
- * 2. [sidecarKey] and [candidateMediaKeys] let the caller build a `Map<String, SidecarMeta>` keyed by
- *    [sidecarKey] and resolve a media file by walking [candidateMediaKeys] until one hits. The keys are
+ * 2. [indexKey] (folder plus [sidecarKey]) and [candidateMediaKeys] let the caller build a [SidecarIndex]
+ *    and resolve a media file by walking [candidateMediaKeys] until one hits. The keys are
  *    normalized so a media name and its sidecar collapse to the same string across every naming quirk
  *    Takeout produces:
  *      1. old form `IMG_1234.jpg.json`.
@@ -184,9 +184,24 @@ object TakeoutSidecar {
         return out.toList()
     }
 
-    /** The sidecar of the media entry at [entryPath] in an index keyed by [sidecarKey], or null. */
-    fun lookup(index: Map<String, SidecarMeta>, entryPath: String): SidecarMeta? =
-        candidateMediaKeys(entryPath.substringAfterLast('/')).firstNotNullOfOrNull { index[it] }
+    /**
+     * The key a sidecar entry at [jsonEntryPath] is indexed under: the folder it sits in and its
+     * [sidecarKey], so two folders' sidecars of the same name never overwrite each other. Feed every
+     * sidecar entry through this to build the map a [SidecarIndex] reads.
+     */
+    fun indexKey(jsonEntryPath: String): String {
+        val (folder, name) = splitPath(jsonEntryPath)
+        return scoped(folder, sidecarKey(name))
+    }
+
+    internal fun scoped(folder: String, key: String): String = "$folder|$key"
+
+    /** The lowercased folder of [entryPath] with `/` separators, and its file name. */
+    internal fun splitPath(entryPath: String): Pair<String, String> {
+        val path = entryPath.replace('\\', '/')
+        val slash = path.lastIndexOf('/')
+        return if (slash < 0) "" to path else path.substring(0, slash).lowercase() to path.substring(slash + 1)
+    }
 
     /**
      * The export album a media entry at [entryPath] belongs to, or null when it belongs to none. The
@@ -315,4 +330,36 @@ object TakeoutSidecar {
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+}
+
+/**
+ * Every sidecar of an export, looked up by the media entry it belongs to. [entries] is keyed by
+ * [TakeoutSidecar.indexKey]. A media file's own folder is searched first, then that folder's `metadata/`
+ * subfolder, where Ente keeps its sidecars. Only after that is the whole export searched by name, and
+ * only for a name whose sidecars all say the same thing: a copy of one photo in a year folder and in an
+ * album carries the same record, while two different photos that share a name must not lend each other
+ * a date, a place or a caption.
+ */
+class SidecarIndex(private val entries: Map<String, SidecarMeta>) {
+
+    private val anywhere: Map<String, SidecarMeta> =
+        entries.entries
+            .groupBy({ it.key.substringAfterLast('|') }, { it.value })
+            .mapNotNull { (key, metas) -> metas.distinct().singleOrNull()?.let { key to it } }
+            .toMap()
+
+    /** The sidecar of the media entry at [entryPath], or null. */
+    fun lookup(entryPath: String): SidecarMeta? {
+        val (folder, name) = TakeoutSidecar.splitPath(entryPath)
+        val keys = TakeoutSidecar.candidateMediaKeys(name)
+        val metadataFolder = if (folder.isEmpty()) ENTE_METADATA_DIR else "$folder/$ENTE_METADATA_DIR"
+        for (scope in listOf(folder, metadataFolder)) {
+            keys.firstNotNullOfOrNull { entries[TakeoutSidecar.scoped(scope, it)] }?.let { return it }
+        }
+        return keys.firstNotNullOfOrNull { anywhere[it] }
+    }
+
+    private companion object {
+        const val ENTE_METADATA_DIR = "metadata"
+    }
 }
