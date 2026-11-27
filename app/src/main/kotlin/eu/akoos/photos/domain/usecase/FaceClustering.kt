@@ -448,6 +448,41 @@ fun attractToNamedClusters(
 }
 
 /**
+ * Keeps every face a named person held before the rebuild with that person when the rebuild would leave it
+ * in an unnamed cluster or in no cluster at all, so a regroup never takes a name off a face on its own. A face
+ * the rebuild put under another named person stays there, and a face marked as not being its person leaves.
+ * Each such face joins the cluster named after its old person; a name no cluster carries gets one fresh
+ * cluster holding all its kept faces, the fresh ids starting past every id in use and handed out in order of
+ * each name's first face. [oldNamePerFace], [assignment] and [blockedNames] are parallel: the name of the
+ * person the face was under (null when unnamed or none), its cluster after [attractToNamedClusters], and the
+ * names it was marked as not being. [clusterName] maps a cluster to its name. Deterministic. Returns the
+ * updated assignment and the cluster names extended with the fresh clusters.
+ */
+fun keepNamedOwners(
+    oldNamePerFace: List<String?>,
+    assignment: IntArray,
+    clusterName: Map<Int, String>,
+    blockedNames: List<Set<String>> = emptyList(),
+): Pair<IntArray, Map<Int, String>> {
+    val result = assignment.copyOf()
+    val names = HashMap(clusterName)
+    val clusterByName = HashMap<String, Int>()
+    for (cid in clusterName.keys.sorted()) clusterByName.putIfAbsent(clusterName.getValue(cid), cid)
+    var next = maxOf(assignment.maxOrNull() ?: -1, clusterName.keys.maxOrNull() ?: -1) + 1
+    for (i in result.indices) {
+        val owner = oldNamePerFace[i] ?: continue
+        if (result[i] >= 0 && names[result[i]] != null) continue
+        if (owner in (blockedNames.getOrNull(i) ?: emptySet())) continue
+        result[i] = clusterByName.getOrPut(owner) {
+            val fresh = next++
+            names[fresh] = owner
+            fresh
+        }
+    }
+    return result to names
+}
+
+/**
  * Suggests "Is this <named person>?" matches: each unnamed cluster is offered to the single named
  * person its mean direction is closest to, when that cosine clears [threshold]. Best matches first.
  * The caller resolves the ids to faces to show and filters out pairs the user already rejected. Pure

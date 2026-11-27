@@ -788,6 +788,37 @@ class FaceSnapshotRoundTripTest {
     }
 
     @Test
+    fun `a names-only copy names the face it overlaps, not the face with the same index`() = runTest {
+        source.personDao().upsert(PersonEntity(id = 1, userId = ACCOUNT, displayName = "Alice", faceCount = 1))
+        source.personDao().upsert(PersonEntity(id = 2, userId = ACCOUNT, displayName = "Bea", faceCount = 1))
+        source.faceDao().upsert(
+            listOf(
+                face("linkS#0", "linkS", 0.10f, 0.10f, 0.30f, 0.40f, seed = 1, personId = 1, manualName = "Alice"),
+                face("linkS#1", "linkS", 0.13f, 0.10f, 0.33f, 0.40f, seed = 2, personId = 2, manualName = "Bea"),
+            ),
+        )
+        source.faceScanDao().upsert(listOf(FaceScanEntity(ACCOUNT, "linkS")))
+        context.settingsDataStore.edit { it[SettingsKeys.FACE_MODEL_VERSION_KEY] = FACE_MODEL_VERSION - 1 }
+        val sealed = export()
+        clearSettings()
+        // The same two faces found here in the other order: each same-index pair still overlaps by about 0.74,
+        // while each face sits exactly on the other index's box.
+        target.faceDao().upsert(
+            listOf(
+                face("linkS#0", "linkS", 0.13f, 0.10f, 0.33f, 0.40f, seed = 3),
+                face("linkS#1", "linkS", 0.10f, 0.10f, 0.30f, 0.40f, seed = 4),
+            ),
+        )
+        target.faceScanDao().upsert(listOf(FaceScanEntity(ACCOUNT, "linkS")))
+
+        import(sealed, FaceSnapshotMode.Merge)
+
+        val merged = faces()
+        assertEquals("Alice", merged.getValue("linkS#1").manualName)
+        assertEquals("Bea", merged.getValue("linkS#0").manualName)
+    }
+
+    @Test
     fun `a key made since this device cached the account's keys opens on the refreshed retry`() = runTest {
         seedSource()
         val sealed = export()

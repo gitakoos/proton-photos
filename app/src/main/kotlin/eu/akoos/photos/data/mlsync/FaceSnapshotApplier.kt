@@ -648,18 +648,18 @@ internal class FaceSnapshotApplier(
      * Brings the held snapshot faces together with this device's faces on the same photos, a batch at a
      * time. With the other device's vectors ([full]) a photo whose set this device takes in place of its own
      * ([incomingSetWins], see FaceSetConvergence.kt) is taken in by [adoptSet]; every other photo pairs its
-     * faces and takes in the faces found there and not here ([pairWithLocal]).
+     * faces ([pairWithLocal]).
      */
     private suspend fun matchWaitingFaces() {
         if (waiting.isEmpty()) return
         val photoKeys = ArrayList(waiting.keys)
         val held = waiting.values.flatten()
         waiting.clear()
+        val rows = faceDao.allFacesOnPhotos(account, photoKeys).groupBy { it.photoKey }
         if (!full) {
-            pairWithLocal(held, emptyMap())
+            pairWithLocal(held, rows)
             return
         }
-        val rows = faceDao.allFacesOnPhotos(account, photoKeys).groupBy { it.photoKey }
         val pairing = ArrayList<WaitingFace>()
         for ((photoKey, faces) in held.groupBy { it.box.photoKey }) {
             val here = rows[photoKey].orEmpty()
@@ -675,33 +675,20 @@ internal class FaceSnapshotApplier(
     }
 
     /**
-     * Pairs [held] with this device's faces on the same photos and applies each pair's [mergeFaceCuration]
-     * change; a face removed here takes none. With the other device's vectors ([rows] holds every face here on
-     * those photos) the pairing is [pairSameFaces] over every face, removed ones too, and every face there left
-     * unpaired is written here as found there ([planIncomingAdds]).
+     * Pairs [held] with this device's faces on the same photos ([rows] holds every face here on those photos,
+     * removed ones too) by [pairSameFaces] and applies each pair's [mergeFaceCuration] change; a face removed
+     * here takes none. Only with the other device's vectors ([full]) do the vectors take part in the pairing,
+     * and is every face there left unpaired written here as found there ([planIncomingAdds]).
      */
     private suspend fun pairWithLocal(held: List<WaitingFace>, rows: Map<String, List<FaceEntity>>) {
         if (held.isEmpty()) return
         val byPhoto = held.groupBy { it.box.photoKey }
-        val localById: Map<String, LocalFace>
-        val pairs: Map<String, String>
-        if (full) {
-            val kept = byPhoto.keys.flatMap { key -> rows[key].orEmpty().filter { !it.rejected } }
-            localById = kept.associate { it.id to LocalFace(it.personId, it.manualName?.takeIf(String::isNotBlank)) }
-            val paired = HashMap<String, String>()
-            for ((photoKey, faces) in byPhoto) {
-                val local = rows[photoKey].orEmpty().map { it.setFace() }
-                paired.putAll(pairSameFaces(photoKey, faces.map { it.setFace() }, local))
-            }
-            pairs = paired
-        } else {
-            val local = faceDao.facesOnPhotos(account, byPhoto.keys)
-            val confirmedHere = faceDao.manualNamesForIds(local.map { it.id }).associate { it.id to it.manualName }
-            localById = local.associate { it.id to LocalFace(it.personId, confirmedHere[it.id]) }
-            pairs = matchSnapshotFaces(
-                snapshot = held.map { it.box },
-                local = local.map { ReattachFace(it.id, it.photoKey, it.boxLeft, it.boxTop, it.boxRight, it.boxBottom) },
-            )
+        val kept = byPhoto.keys.flatMap { key -> rows[key].orEmpty().filter { !it.rejected } }
+        val localById = kept.associate { it.id to LocalFace(it.personId, it.manualName?.takeIf(String::isNotBlank)) }
+        val pairs = HashMap<String, String>()
+        for ((photoKey, faces) in byPhoto) {
+            val local = rows[photoKey].orEmpty().map { it.setFace() }
+            pairs.putAll(pairSameFaces(photoKey, faces.map { it.setFace() }, local, loose = full))
         }
         val confirm = HashMap<String, MutableList<String>>()
         val group = HashMap<Long, MutableList<String>>()
