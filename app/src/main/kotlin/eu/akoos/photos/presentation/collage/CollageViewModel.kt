@@ -31,12 +31,18 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.withSave
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.common.drawBlurredCover
+import eu.akoos.photos.presentation.viewer.readDeepZoomInfo
+import eu.akoos.photos.presentation.viewer.readDeepZoomPart
 import eu.akoos.photos.util.ProtonPhotosStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +58,7 @@ import me.proton.core.domain.entity.UserId
 import java.util.Collections
 import javax.inject.Inject
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -64,6 +71,66 @@ internal fun GalleryItem.isVideo(): Boolean {
         is GalleryItem.LocalOnly -> local.mimeType
     }
     return mime.startsWith("video/", ignoreCase = true)
+}
+
+/** Preview long side for [count] photos, at most the export's, in the decode's power-of-two steps. */
+internal fun collagePreviewMaxPx(count: Int): Int = when {
+    count <= 2 -> CollageViewModel.EXPORT_MAX_PX
+    count <= 4 -> 2048
+    count <= COLLAGE_MAX_PHOTOS -> 1536
+    else -> CollageViewModel.PREVIEW_MIN_PX
+}
+
+/** [cur] with a pinch folded in, the pan held within what the scaled photo spills over the cell (centred where it does not). */
+internal fun nudgedCellTransform(
+    cur: CollageCellTransform,
+    zoom: Float,
+    panFractionX: Float,
+    panFractionY: Float,
+    imageAspect: Float,
+    cellAspect: Float,
+): CollageCellTransform {
+    val newScale = (cur.scale * zoom).coerceIn(CollageViewModel.MIN_CELL_SCALE, CollageViewModel.MAX_CELL_SCALE)
+    val safeImg = if (imageAspect > 0f) imageAspect else 1f
+    val safeCell = if (cellAspect > 0f) cellAspect else 1f
+    val maxX = (maxOf(1f, safeImg / safeCell) * newScale - 1f).coerceAtLeast(0f) / 2f
+    val maxY = (maxOf(1f, safeCell / safeImg) * newScale - 1f).coerceAtLeast(0f) / 2f
+    return CollageCellTransform(
+        newScale,
+        (cur.offsetX + panFractionX).coerceIn(-maxX, maxX),
+        (cur.offsetY + panFractionY).coerceIn(-maxY, maxY),
+    )
+}
+
+/** What a collage cell shows of a photo: [region] of its upright pixels, read at [sample], drawn at [dst] in the cell. */
+internal data class CollageCellPart(val region: IntRect, val sample: Int, val dst: Rect)
+
+/**
+ * The part of a photo of [image] size a cell of [cellW] x [cellH] pixels shows at [transform], placed as the
+ * editor places it. It is read at the coarsest power-of-two subsample that still gives a pixel per saved pixel,
+ * coarser while the part would hold more than [maxPixels]. Null when none of the photo is in the cell.
+ */
+internal fun collageCellPart(
+    image: IntSize,
+    cellW: Float,
+    cellH: Float,
+    transform: CollageCellTransform,
+    maxPixels: Long,
+): CollageCellPart? {
+    if (image.width <= 0 || image.height <= 0 || cellW <= 0f || cellH <= 0f || transform.scale <= 0f) return null
+    val total = maxOf(cellW / image.width, cellH / image.height) * transform.scale
+    val drawLeft = cellW / 2f + transform.offsetX * cellW - image.width * total / 2f
+    val drawTop = cellH / 2f + transform.offsetY * cellH - image.height * total / 2f
+    val l = floor((maxOf(0f, drawLeft) - drawLeft) / total).toInt().coerceIn(0, image.width)
+    val t = floor((maxOf(0f, drawTop) - drawTop) / total).toInt().coerceIn(0, image.height)
+    val r = ceil((minOf(cellW, drawLeft + image.width * total) - drawLeft) / total).toInt().coerceIn(0, image.width)
+    val b = ceil((minOf(cellH, drawTop + image.height * total) - drawTop) / total).toInt().coerceIn(0, image.height)
+    if (r <= l || b <= t) return null
+    var sample = 1
+    while (sample * 2 * total <= 1f) sample *= 2
+    while (((r - l) / sample).toLong() * ((b - t) / sample) > maxPixels) sample *= 2
+    val dst = Rect(drawLeft + l * total, drawTop + t * total, drawLeft + r * total, drawTop + b * total)
+    return CollageCellPart(IntRect(l, t, r, b), sample, dst)
 }
 
 /** A stable key per selected photo, so its preview bitmap survives a template or aspect change. */
@@ -104,7 +171,7 @@ data class FreeformTransform(
 enum class CollageExportEvent { SUCCESS, FAILURE }
 
 /** What fills the gaps and the area a zoomed-out photo doesn't cover: a flat colour, or a blurred
- *  copy of each cell's own photo (the "frosted" look). */
+ *  copy of the first photo (the "frosted" look). */
 enum class CollageBackground { COLOR, BLUR }
 
 /**
@@ -241,7 +308,7 @@ class CollageViewModel @Inject constructor(
     /** The colour of the gaps between cells and the outer border (an ARGB int). */
     fun setGroutColor(color: Int) = _state.update { it.copy(groutColor = color) }
 
-    /** Switch the background between a flat colour and a blurred copy of each photo. */
+    /** Switch the background between a flat colour and a blurred copy of the first photo. */
     fun setBackground(background: CollageBackground) = _state.update { it.copy(background = background) }
 
     /** Swap the photos in two cells (the drop of a long-press drag). */
@@ -297,11 +364,7 @@ class CollageViewModel @Inject constructor(
     /** Disarm a pending replace so a following photo pick adds rather than replaces (the top + button). */
     fun clearReplaceTarget() = _state.update { it.copy(replaceTargetKey = null) }
 
-    /**
-     * Accumulate a pinch onto the focused cell's transform. [zoom] is multiplicative; [panFractionX]/
-     * [panFractionY] are the drag as a fraction of the cell size. The pan is clamped so the scaled
-     * photo always covers the cell (no empty corner shows), which also snaps pan back to zero at 1x.
-     */
+    /** Accumulate a pinch onto the cell's transform; the pan fractions are of the cell size. */
     fun nudgeCellTransform(
         key: String,
         zoom: Float,
@@ -311,15 +374,8 @@ class CollageViewModel @Inject constructor(
         cellAspect: Float,
     ) = _state.update { s ->
         val cur = s.transforms[key] ?: CollageCellTransform()
-        val newScale = (cur.scale * zoom).coerceIn(MIN_CELL_SCALE, MAX_CELL_SCALE)
-        // The photo covers the cell, so even at 1x it overflows on one axis and can pan there; zoom
-        // widens the range on both. Clamp so the cell is never left with an uncovered (grout) edge.
-        val safeImg = if (imageAspect > 0f) imageAspect else 1f
-        val maxX = (maxOf(1f, safeImg / cellAspect) * newScale - 1f).coerceAtLeast(0f) / 2f
-        val maxY = (maxOf(1f, cellAspect / safeImg) * newScale - 1f).coerceAtLeast(0f) / 2f
-        val nx = (cur.offsetX + panFractionX).coerceIn(-maxX, maxX)
-        val ny = (cur.offsetY + panFractionY).coerceIn(-maxY, maxY)
-        s.copy(transforms = s.transforms + (key to CollageCellTransform(newScale, nx, ny)))
+        val next = nudgedCellTransform(cur, zoom, panFractionX, panFractionY, imageAspect, cellAspect)
+        s.copy(transforms = s.transforms + (key to next))
     }
 
     /** Move / resize / rotate a freeform photo. [panFractionX]/[panFractionY] shift its centre as a
@@ -496,9 +552,12 @@ class CollageViewModel @Inject constructor(
     /** Decode previews for [items] one at a time. When [firstIsCover] the first item also seeds the
      *  "Original" aspect ratio from its own dimensions. */
     private fun loadPreviews(items: List<GalleryItem>, firstIsCover: Boolean) {
+        val maxPx = collagePreviewMaxPx(_state.value.items.size)
         viewModelScope.launch {
             items.forEachIndexed { index, item ->
-                val bmp = bitmapSource.preview(item, PREVIEW_MAX_PX) ?: return@forEachIndexed
+                val bmp = bitmapSource.preview(item, maxPx)
+                    ?: (if (maxPx > PREVIEW_MIN_PX) bitmapSource.preview(item, PREVIEW_MIN_PX) else null)
+                    ?: return@forEachIndexed
                 _state.update { s ->
                     val ratio = if (firstIsCover && index == 0 && bmp.height > 0) {
                         bmp.width.toFloat() / bmp.height.toFloat()
@@ -568,6 +627,10 @@ class CollageViewModel @Inject constructor(
                 val cellH = cell.height * outH - gap
                 if (cellW < 1f || cellH < 1f) return@forEachIndexed
                 val transform = transforms[item.collageKey()] ?: CollageCellTransform()
+                if (drawCellFromOriginal(canvas, paint, item, userId, left, top, cellW, cellH, transform)) {
+                    _state.update { it.copy(exportProgress = (index + 1f) / template.cellCount) }
+                    return@forEachIndexed
+                }
                 val need = (maxOf(cellW, cellH) * transform.scale).roundToInt().coerceIn(256, EXPORT_MAX_PX)
                 val bmp = bitmapSource.fullRes(item, userId, need)
                 if (bmp == null) {
@@ -609,6 +672,34 @@ class CollageViewModel @Inject constructor(
         canvas.rotate(t.rotation, cx, cy)
         canvas.drawBitmap(bmp, null, dst, paint)
         canvas.restore()
+    }
+
+    /**
+     * Draws only the part of [item]'s original that the cell shows, read at the detail the saved collage needs, so
+     * a zoomed-in or very wide photo stays sharp. False when the original cannot be read in parts.
+     */
+    private suspend fun drawCellFromOriginal(
+        canvas: android.graphics.Canvas,
+        paint: Paint,
+        item: GalleryItem,
+        userId: UserId?,
+        left: Float,
+        top: Float,
+        cellW: Float,
+        cellH: Float,
+        transform: CollageCellTransform,
+    ): Boolean {
+        val uri = bitmapSource.originalUri(item, userId) ?: return false
+        val info = readDeepZoomInfo(context, uri) ?: return false
+        val part = collageCellPart(info.upright, cellW, cellH, transform, EXPORT_SOURCE_MAX_PIXELS) ?: return true
+        val bmp = readDeepZoomPart(context, info, part.region, part.sample) ?: return false
+        val dst = android.graphics.RectF(left + part.dst.left, top + part.dst.top, left + part.dst.right, top + part.dst.bottom)
+        canvas.withSave {
+            clipRect(left, top, left + cellW, top + cellH)
+            drawBitmap(bmp, null, dst, paint)
+        }
+        bmp.recycle()
+        return true
     }
 
     /** Center-crop [bmp] to cover the cell, then apply the cell's pan/zoom, matching the on-screen
@@ -683,17 +774,19 @@ class CollageViewModel @Inject constructor(
     }
 
     companion object {
-        /** Long-side cap for a preview bitmap: big enough to look sharp on screen, small enough that
-         *  several fit the heap at once (~3 MB each at ARGB_8888). */
-        const val PREVIEW_MAX_PX = 1024
+        /** The smallest preview long side, and the retry size when a larger decode fails. */
+        const val PREVIEW_MIN_PX = 1024
 
         /** Long-side cap for the exported collage: bounds the single output bitmap and each decoded
          *  source so the render stays within the app's tight heap. */
         const val EXPORT_MAX_PX = 2560
         const val EXPORT_QUALITY = 92
 
+        /** The most pixels of one photo the export reads for a cell, about 32 MB. */
+        const val EXPORT_SOURCE_MAX_PIXELS = 8_000_000L
+
         const val MIN_CELL_SCALE = 0.3f
-        const val MAX_CELL_SCALE = 4f
+        const val MAX_CELL_SCALE = 5f
 
         /** A freeform photo's long side as a fraction of the canvas width: from a small stamp to just
          *  past full width. */

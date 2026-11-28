@@ -121,6 +121,39 @@ class ViewerDeepZoomTest {
     }
 
     @Test
+    fun `a tile's bytes count its borrowed border`() {
+        assertEquals(514L * 514 * 4, tileBytes(TileKey(2, 1, 2), IntSize(4000, 3500)))
+    }
+
+    @Test
+    fun `the tiles on screen are read at full detail when they fit the budget`() {
+        val tiles = tilesWithin(photo, screen, 4f, Offset.Zero, 0.25f, budgetBytes = 64L * 1024 * 1024)!!
+
+        assertEquals(1, tiles.map { it.sample }.distinct().single())
+    }
+
+    @Test
+    fun `the tiles on screen are read coarser when full detail would pass the budget`() {
+        val tiles = tilesWithin(photo, screen, 4f, Offset.Zero, 0.25f, budgetBytes = 8L * 1024 * 1024)!!
+
+        assertEquals(2, tiles.map { it.sample }.distinct().single())
+    }
+
+    @Test
+    fun `the tiles on screen never hold more than the budget`() {
+        val budget = 4L * 1024 * 1024
+
+        val tiles = tilesWithin(photo, screen, 4f, Offset.Zero, 0.25f, budget)!!
+
+        assertTrue(tiles.sumOf { tileBytes(it, photo) } <= budget)
+    }
+
+    @Test
+    fun `a view off the photo wants no tiles`() {
+        assertNull(tilesWithin(photo, screen, 4f, Offset(20_000f, 0f), 0.25f, 64L * 1024 * 1024))
+    }
+
+    @Test
     fun `the tiles a part touches are listed from its centre outwards`() {
         val tiles = tilesCovering(IntRect(400, 400, 1200, 700), 1, IntSize(4000, 3000))
 
@@ -207,6 +240,18 @@ class ViewerDeepZoomTest {
     }
 
     @Test
+    fun `a still WebP with an extended header is read by region`() {
+        val header = "RIFF\u0000\u0000\u0000\u0000WEBPVP8X".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0, 0, 0x10)
+        assertTrue(isRegionReadable(header))
+    }
+
+    @Test
+    fun `an animated WebP is not read by region`() {
+        val header = "RIFF\u0000\u0000\u0000\u0000WEBPVP8X".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 0, 0, 0, 0x12)
+        assertFalse(isRegionReadable(header))
+    }
+
+    @Test
     fun `a HEIF is not read by region`() {
         assertFalse(isRegionReadable("\u0000\u0000\u0000\u0018ftypheic".toByteArray(Charsets.US_ASCII)))
     }
@@ -214,5 +259,84 @@ class ViewerDeepZoomTest {
     @Test
     fun `an empty file is not read by region`() {
         assertFalse(isRegionReadable(ByteArray(0)))
+    }
+
+    @Test
+    fun `the tiles are let go at the zoom threshold`() {
+        assertNull(wantedTiles(photo, screen, 1.2f, Offset.Zero, 0.25f, 100_000_000L))
+    }
+
+    @Test
+    fun `a zoomed view off the photo keeps its tiles and reads none`() {
+        assertEquals(emptyList<TileKey>(), wantedTiles(photo, screen, 4f, Offset(20_000f, 0f), 0.25f, 100_000_000L))
+    }
+
+    @Test
+    fun `the panorama strip is the photo at the screen's height`() {
+        assertEquals(IntSize(8000, 2000), panoramaStripSize(IntSize(12000, 3000), screen))
+    }
+
+    @Test
+    fun `the panorama scale fills the screen's height`() {
+        assertEquals(8f, panoramaScale(IntSize(12000, 3000), screen), 0.0001f)
+    }
+
+    @Test
+    fun `the unscrolled panorama shows the left end of the photo at full height`() {
+        val pano = IntSize(8000, 2000)
+        val region = visibleImageRegion(pano, screen, panoramaScale(pano, screen), panoramaOffset(pano, screen, 0))
+        assertEquals(IntRect(0, 0, 1000, 2000), region)
+    }
+
+    @Test
+    fun `the panorama scrolled to its end shows the right end of the photo`() {
+        val pano = IntSize(8000, 2000)
+        val region = visibleImageRegion(pano, screen, panoramaScale(pano, screen), panoramaOffset(pano, screen, 7000))
+        assertEquals(IntRect(7000, 0, 8000, 2000), region)
+    }
+
+    @Test
+    fun `a panorama narrower than the screen sits unscrolled in its middle`() {
+        assertEquals(Offset.Zero, panoramaOffset(IntSize(1000, 4000), screen, 0))
+    }
+
+    @Test
+    fun `the panorama base holds two screens of pixels`() {
+        assertEquals(IntSize(4000, 1000), panoramaBaseSize(IntSize(12000, 3000), screen))
+    }
+
+    @Test
+    fun `the panorama base is never larger than the photo`() {
+        assertEquals(IntSize(3000, 500), panoramaBaseSize(IntSize(3000, 500), screen))
+    }
+
+    @Test
+    fun `the panorama base is the whole strip when it fits in two screens`() {
+        assertEquals(IntSize(4000, 1000), panoramaBaseSize(IntSize(8000, 2000), IntSize(2000, 1000)))
+    }
+
+    @Test
+    fun `a panorama whose base is coarser than the screen needs tiles`() {
+        assertTrue(panoramaNeedsTiles(IntSize(12000, 3000), screen))
+    }
+
+    @Test
+    fun `a panorama whose base holds the whole photo needs no tiles`() {
+        assertFalse(panoramaNeedsTiles(IntSize(3000, 500), screen))
+    }
+
+    @Test
+    fun `a panorama whose base is the whole strip needs no tiles`() {
+        assertFalse(panoramaNeedsTiles(IntSize(8000, 2000), IntSize(2000, 1000)))
+    }
+
+    @Test
+    fun `a panorama the tiles cannot read keeps the screen height up to what a canvas draws`() {
+        assertEquals(IntSize(13107, 2000), panoramaSingleDecodeSize(screen))
+    }
+
+    @Test
+    fun `a panorama decode on a very tall screen stays within what a canvas draws`() {
+        assertEquals(IntSize(3276, 8000), panoramaSingleDecodeSize(IntSize(4000, 8000)))
     }
 }

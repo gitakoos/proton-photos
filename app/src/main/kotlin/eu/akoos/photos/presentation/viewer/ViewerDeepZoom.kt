@@ -32,11 +32,9 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -45,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -53,19 +52,26 @@ import androidx.compose.ui.unit.IntSize
 import androidx.exifinterface.media.ExifInterface
 import eu.akoos.photos.data.localcrypto.LocalFiles
 import eu.akoos.photos.util.ExifHelper
+import eu.akoos.photos.util.UltraHdrUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Zoom past which a photo's own pixels are drawn over the screen-sized decode. */
 internal const val DEEP_ZOOM_THRESHOLD = 1.2f
@@ -220,21 +226,28 @@ private class TileCache(private val budgetBytes: Long) {
 
     fun touch(keys: List<TileKey>) = keys.forEach { tiles[it] }
 
-    fun put(key: TileKey, bitmap: Bitmap, keep: Set<TileKey>) {
-        tiles.put(key, bitmap.asImageBitmap())?.let { bytes -= it.byteCount() }
+    /** Adds [bitmap] and returns the tiles evicted to stay within the budget, never one in [keep]. */
+    fun put(key: TileKey, bitmap: Bitmap, keep: Set<TileKey>): List<ImageBitmap> {
+        val evicted = ArrayList<ImageBitmap>()
+        tiles.put(key, bitmap.asImageBitmap())?.let { bytes -= it.byteCount(); evicted += it }
         bytes += bitmap.width.toLong() * bitmap.height * 4
         val eldest = tiles.entries.iterator()
         while (bytes > budgetBytes && eldest.hasNext()) {
             val entry = eldest.next()
             if (entry.key in keep) continue
             bytes -= entry.value.byteCount()
+            evicted += entry.value
             eldest.remove()
         }
+        return evicted
     }
 
-    fun clear() {
+    /** Empties the cache and returns every tile it held. */
+    fun clear(): List<ImageBitmap> {
+        val all = tiles.values.toList()
         tiles.clear()
         bytes = 0L
+        return all
     }
 
     /** The tiles to draw, coarse under fine, so a finer read covers the coarser one it replaces. */
@@ -245,19 +258,55 @@ private class TileCache(private val budgetBytes: Long) {
 }
 
 /**
- * Reads parts of one photo at full detail. Only JPEG, PNG and WebP open, the formats whose stored pixels and
- * EXIF orientation the region decode reads alike; anything else, or a file that fails, gives no reader and the
- * viewer keeps its screen-sized decode.
+ * What the deep zoom needs to know about a photo before reading any of it: its upright size and EXIF
+ * orientation, read from the file's header. Only JPEG, PNG and still WebP qualify, the formats whose stored
+ * pixels and orientation the region decode reads alike.
  */
+internal class DeepZoomInfo(
+    val source: Uri,
+    val plainPath: String?,
+    val upright: IntSize,
+    val orientation: Int,
+)
+
+/** The [DeepZoomInfo] of the photo at [source], or null when the deep zoom cannot read it. */
+internal suspend fun readDeepZoomInfo(context: Context, source: Uri): DeepZoomInfo? = withContext(Dispatchers.IO) {
+    try {
+        val file = LocalFiles.fileOf(context, source)
+        val plainPath = file?.takeUnless(LocalFiles::isEncrypted)?.path
+            ?: source.path?.takeIf { source.scheme == "file" && file == null }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val readable = openStream(context, source, plainPath)?.buffered()?.use {
+            it.mark(HEADER_BYTES)
+            val header = readHeader(it)
+            it.reset()
+            isRegionReadable(header).also { ok -> if (ok) BitmapFactory.decodeStream(it, null, bounds) }
+        } == true
+        if (!readable || bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        val orientation = if (plainPath != null) ExifHelper.readOrientation(File(plainPath))
+            else ExifHelper.readOrientation(context, source.toString())
+        DeepZoomInfo(source, plainPath, uprightSize(IntSize(bounds.outWidth, bounds.outHeight), orientation), orientation)
+    } catch (t: Throwable) {
+        if (t is kotlinx.coroutines.CancellationException) throw t
+        null
+    }
+}
+
+private fun openStream(context: Context, source: Uri, plainPath: String?): java.io.InputStream? =
+    if (plainPath != null) File(plainPath).inputStream()
+    // A content uri, or an encrypted file read through the provider that decrypts it.
+    else context.contentResolver.openInputStream(LocalFiles.readableUri(context, source))
+
+/** Reads parts of one photo at full detail. It holds the compressed file in memory, so it lives only while zoomed. */
 private class DeepZoomReader private constructor(
     private val decoder: BitmapRegionDecoder,
     private val orientation: Int,
 ) {
     private val lock = Mutex()
     private val stored = IntSize(decoder.width, decoder.height)
-    val upright: IntSize = uprightSize(stored, orientation)
 
-    suspend fun read(region: IntRect, sample: Int): Bitmap? = lock.withLock {
+    /** [region] in upright pixels at [sample]; held in graphics memory alone unless [forSoftwareCanvas]. */
+    suspend fun read(region: IntRect, sample: Int, forSoftwareCanvas: Boolean = false): Bitmap? = lock.withLock {
         if (decoder.isRecycled) return@withLock null
         val raw = storedRegion(region, orientation, stored)
         val options = BitmapFactory.Options().apply {
@@ -265,38 +314,37 @@ private class DeepZoomReader private constructor(
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bitmap = decoder.decodeRegion(Rect(raw.left, raw.top, raw.right, raw.bottom), options) ?: return@withLock null
-        ExifHelper.applyOrientation(bitmap, orientation).also { it.prepareToDraw() }
+        val upright = ExifHelper.applyOrientation(bitmap, orientation)
+        if (upright !== bitmap) bitmap.recycle()
+        if (forSoftwareCanvas) upright else toGpuOnly(upright)
+    }
+
+    /** The tile held in graphics memory alone, so it is not kept twice once drawn; the decoded copy if that fails. */
+    private fun toGpuOnly(bitmap: Bitmap): Bitmap {
+        val gpu = try {
+            bitmap.copy(Bitmap.Config.HARDWARE, false)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (gpu == null) return bitmap.also { it.prepareToDraw() }
+        bitmap.recycle()
+        return gpu
     }
 
     suspend fun close() = lock.withLock { decoder.recycle() }
 
     companion object {
-        fun open(context: Context, source: Uri): DeepZoomReader? = try {
-            val file = LocalFiles.fileOf(context, source)
-            val plainPath = file?.takeUnless(LocalFiles::isEncrypted)?.path
-                ?: source.path?.takeIf { source.scheme == "file" && file == null }
-            val decoder = if (plainPath != null) {
-                val readable = File(plainPath).inputStream().use { isRegionReadable(readHeader(it)) }
+        fun open(context: Context, info: DeepZoomInfo): DeepZoomReader? = try {
+            val decoder = if (info.plainPath != null) {
                 @Suppress("DEPRECATION")
-                if (readable) BitmapRegionDecoder.newInstance(plainPath, false) else null
+                BitmapRegionDecoder.newInstance(info.plainPath, false)
             } else {
-                // A content uri, or an encrypted file read through the provider that decrypts it.
-                context.contentResolver.openInputStream(LocalFiles.readableUri(context, source))?.buffered()?.use {
-                    it.mark(HEADER_BYTES)
-                    val readable = isRegionReadable(readHeader(it))
-                    it.reset()
-                    when {
-                        !readable -> null
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> BitmapRegionDecoder.newInstance(it)
-                        else -> @Suppress("DEPRECATION") BitmapRegionDecoder.newInstance(it, false)
-                    }
+                openStream(context, info.source, null)?.buffered()?.use {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BitmapRegionDecoder.newInstance(it)
+                    else @Suppress("DEPRECATION") BitmapRegionDecoder.newInstance(it, false)
                 }
             }
-            decoder?.let {
-                val orientation = if (plainPath != null) ExifHelper.readOrientation(File(plainPath))
-                    else ExifHelper.readOrientation(context, source.toString())
-                DeepZoomReader(it, orientation)
-            }
+            decoder?.let { DeepZoomReader(it, info.orientation) }
         } catch (_: OutOfMemoryError) {
             null
         } catch (t: Throwable) {
@@ -307,10 +355,36 @@ private class DeepZoomReader private constructor(
 }
 
 /**
+ * The part [region] (in upright pixels) of the photo [info] describes, read at [sample], as a bitmap a software
+ * canvas can draw. Null when the file cannot be read or the part does not fit in memory.
+ */
+internal suspend fun readDeepZoomPart(context: Context, info: DeepZoomInfo, region: IntRect, sample: Int): Bitmap? =
+    withContext(Dispatchers.IO) {
+        val reader = DeepZoomReader.open(context.applicationContext, info) ?: return@withContext null
+        try {
+            reader.read(region, sample, forSoftwareCanvas = true)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            null
+        } finally {
+            reader.close()
+        }
+    }
+
+/** Bumped when the system asks the app to give memory back; every deep zoom layer then drops its tiles. */
+private val trimGeneration = MutableStateFlow(0)
+
+/** Drops the tiles of every deep zoom layer. */
+internal fun trimDeepZoomMemory() {
+    trimGeneration.value++
+}
+
+/**
  * Draws the photo at [source] at its own detail, tile by tile, while the viewer is zoomed past
  * [DEEP_ZOOM_THRESHOLD], over the screen-sized decode underneath. It follows the same [scale] and [offset] as
- * that decode and reads the missing tiles once a pinch or pan has rested, nearest the centre first, keeping
- * read tiles within a few screens of pixels. [onImageSize] receives the photo's upright size once the file opens.
+ * that decode and reads the missing tiles once a pinch or pan has rested, nearest the centre first, within a
+ * fixed memory budget. The file is opened for reading only while zoomed in. [onImageSize] receives the photo's
+ * upright size once its header is read.
  */
 @Composable
 internal fun DeepZoomLayer(
@@ -322,70 +396,121 @@ internal fun DeepZoomLayer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val reader by produceState<DeepZoomReader?>(null, source) {
-        value = withContext(Dispatchers.IO) { DeepZoomReader.open(context.applicationContext, source) }
-    }
-    val opened = reader
-    DisposableEffect(opened) {
-        onDispose { if (opened != null) closeScope.launch { opened.close() } }
-    }
+    var info by remember(source) { mutableStateOf<DeepZoomInfo?>(null) }
+    LaunchedEffect(source) { info = readDeepZoomInfo(context.applicationContext, source) }
+    val known = info ?: return
     val reportSize by rememberUpdatedState(onImageSize)
-    LaunchedEffect(opened) { opened?.let { reportSize(it.upright) } }
+    LaunchedEffect(known) { reportSize(known.upright) }
+    DeepZoomTiles(known, container, scale, offset, modifier)
+}
 
-    val cache = remember(source, container) { TileCache(tileBudgetBytes(context, container)) }
-    var drawn by remember(source, container) { mutableStateOf(emptyList<Pair<TileKey, ImageBitmap>>()) }
+/**
+ * The tiles of the photo [info] describes, drawn at [scale] and [offset] over a coarser decode of the whole
+ * photo while the view is zoomed past [DEEP_ZOOM_THRESHOLD]. The missing tiles are read once the view has
+ * rested for a moment, nearest the centre first, within a fixed memory budget, and all of them are freed when
+ * the view zooms back out or this leaves the screen. With [steadyWhileSameTiles] a view that moves but still
+ * wants the same tiles counts as resting, for one that seldom stands still, such as one the phone's tilt pans.
+ */
+@Composable
+internal fun DeepZoomTiles(
+    info: DeepZoomInfo,
+    container: IntSize,
+    scale: () -> Float,
+    offset: () -> Offset,
+    modifier: Modifier = Modifier,
+    steadyWhileSameTiles: Boolean = false,
+) {
+    val context = LocalContext.current
+    val budget = remember(container) { tileBudgetBytes(context, container) }
+    val cache = remember(info, container) { TileCache(budget) }
+    var drawn by remember(info, container) { mutableStateOf(emptyList<Pair<TileKey, ImageBitmap>>()) }
     val currentScale by rememberUpdatedState(scale)
     val currentOffset by rememberUpdatedState(offset)
-    LaunchedEffect(opened, cache) {
-        val r = opened ?: return@LaunchedEffect
-        val fit = fitScaleOf(r.upright, container)
+    val rereadOnNextMove = remember(cache) { AtomicBoolean(false) }
+    LaunchedEffect(cache) {
+        trimGeneration.drop(1).collect {
+            val gone = cache.clear()
+            drawn = emptyList()
+            recycleOnceUndrawn(gone)
+            rereadOnNextMove.set(true)
+        }
+    }
+    LaunchedEffect(info, cache) {
+        val fit = fitScaleOf(info.upright, container)
         if (fit <= 0f || fit >= 1f) return@LaunchedEffect
-        snapshotFlow { currentScale() to currentOffset() }.collectLatest { (s, o) ->
-            delay(SETTLE_MS)
-            if (s <= DEEP_ZOOM_THRESHOLD) {
-                cache.clear()
-                drawn = emptyList()
-                return@collectLatest
-            }
-            val region = visibleImageRegion(r.upright, container, s, o, margin = PREFETCH_MARGIN) ?: return@collectLatest
-            val wanted = tilesCovering(region, deepZoomSampleSize(fit * s), r.upright)
-            val keep = wanted.toSet()
-            cache.touch(wanted)
-            for (key in wanted) {
-                if (cache.has(key)) continue
-                val bitmap = try {
-                    withContext(Dispatchers.IO) { r.read(tileReadRegion(key, r.upright), key.sample) }
-                } catch (_: OutOfMemoryError) {
-                    null
-                } ?: continue
-                cache.put(key, bitmap, keep)
-                drawn = cache.snapshot()
-            }
+        var reader: DeepZoomReader? = null
+        fun release() {
+            reader?.let { closeScope.launch { it.close() } }
+            reader = null
+            val gone = cache.clear()
+            drawn = emptyList()
+            recycleOnceUndrawn(gone)
+        }
+        try {
+            snapshotFlow { currentScale() to currentOffset() }
+                .map { (s, o) -> wantedTiles(info.upright, container, s, o, fit, budget) }
+                .distinctUntilChanged { old, new ->
+                    steadyWhileSameTiles && !rereadOnNextMove.get() && old?.toSet() == new?.toSet()
+                }
+                .collectLatest { wanted ->
+                    delay(SETTLE_MS)
+                    rereadOnNextMove.set(false)
+                    if (wanted == null) {
+                        release()
+                        return@collectLatest
+                    }
+                    if (wanted.isEmpty()) return@collectLatest
+                    val r = reader ?: withContext(Dispatchers.IO) { DeepZoomReader.open(context.applicationContext, info) }
+                        ?.also { reader = it }
+                    if (r == null) {
+                        rereadOnNextMove.set(true)
+                        return@collectLatest
+                    }
+                    val keep = wanted.toSet()
+                    cache.touch(wanted)
+                    for (key in wanted) {
+                        if (cache.has(key)) continue
+                        val bitmap = try {
+                            withContext(Dispatchers.IO) { r.read(tileReadRegion(key, info.upright), key.sample) }
+                        } catch (_: OutOfMemoryError) {
+                            null
+                        }
+                        if (bitmap == null) {
+                            rereadOnNextMove.set(true)
+                            continue
+                        }
+                        val evicted = cache.put(key, bitmap, keep)
+                        drawn = cache.snapshot()
+                        recycleOnceUndrawn(evicted)
+                    }
+                }
+        } finally {
+            release()
         }
     }
 
-    if (opened == null || drawn.isEmpty()) return
+    if (drawn.isEmpty()) return
     val tiles = drawn
     Canvas(modifier) {
         val s = scale()
         if (s <= DEEP_ZOOM_THRESHOLD) return@Canvas
         val o = offset()
-        val fit = fitScaleOf(opened.upright, container)
+        val fit = fitScaleOf(info.upright, container)
         if (fit <= 0f) return@Canvas
         val cx = container.width / 2f
         val cy = container.height / 2f
-        val left = cx - opened.upright.width * fit / 2f
-        val top = cy - opened.upright.height * fit / 2f
+        val left = cx - info.upright.width * fit / 2f
+        val top = cy - info.upright.height * fit / 2f
         fun screenX(imageX: Int) = (cx + (left + imageX * fit - cx) * s + o.x).roundToInt()
         fun screenY(imageY: Int) = (cy + (top + imageY * fit - cy) * s + o.y).roundToInt()
         for ((key, bitmap) in tiles) {
-            val region = tileRegion(key, opened.upright)
+            val region = tileRegion(key, info.upright)
             val x0 = screenX(region.left)
             val y0 = screenY(region.top)
             val x1 = screenX(region.right)
             val y1 = screenY(region.bottom)
             if (x1 <= 0 || y1 <= 0 || x0 >= size.width || y0 >= size.height) continue
-            val src = tileSource(region, tileReadRegion(key, opened.upright), key.sample, IntSize(bitmap.width, bitmap.height))
+            val src = tileSource(region, tileReadRegion(key, info.upright), key.sample, IntSize(bitmap.width, bitmap.height))
             drawImage(
                 image = bitmap,
                 srcOffset = IntOffset(src.left, src.top),
@@ -398,24 +523,176 @@ internal fun DeepZoomLayer(
     }
 }
 
-/** What the read tiles may hold: three screens of pixels, two on a phone the system marks as low on memory. */
+/**
+ * What the view at [scale] and [offset] wants of the tiles: null at or below [DEEP_ZOOM_THRESHOLD], where they
+ * are let go, otherwise the ones [tilesWithin] picks, none when the photo is off screen.
+ */
+internal fun wantedTiles(
+    image: IntSize,
+    container: IntSize,
+    scale: Float,
+    offset: Offset,
+    fit: Float,
+    budgetBytes: Long,
+): List<TileKey>? =
+    if (scale <= DEEP_ZOOM_THRESHOLD) null
+    else tilesWithin(image, container, scale, offset, fit, budgetBytes).orEmpty()
+
+/**
+ * The tiles to read for the view at [scale] and [offset]: those on screen plus a small margin, at the finest
+ * sample whose tiles fit in [budgetBytes]. The margin goes first, then the sample coarsens, so the tiles on
+ * screen never hold more than the budget. Null when none of the photo is on screen.
+ */
+internal fun tilesWithin(
+    image: IntSize,
+    container: IntSize,
+    scale: Float,
+    offset: Offset,
+    fit: Float,
+    budgetBytes: Long,
+): List<TileKey>? {
+    var sample = deepZoomSampleSize(fit * scale)
+    while (true) {
+        for (margin in floatArrayOf(PREFETCH_MARGIN, 0f)) {
+            val region = visibleImageRegion(image, container, scale, offset, margin) ?: return null
+            val tiles = tilesCovering(region, sample, image)
+            if (tiles.sumOf { tileBytes(it, image) } <= budgetBytes) return tiles
+        }
+        if (TILE_SIZE * sample >= max(image.width, image.height)) return emptyList()
+        sample *= 2
+    }
+}
+
+/** The bytes a tile holds once read, its borrowed border included. */
+internal fun tileBytes(key: TileKey, image: IntSize): Long {
+    val read = tileReadRegion(key, image)
+    val w = (read.width + key.sample - 1) / key.sample
+    val h = (read.height + key.sample - 1) / key.sample
+    return w.toLong() * h * 4
+}
+
+/**
+ * Frees [tiles] once no frame draws them any more: the list they were drawn from has already been replaced, and
+ * a frame or two later the last one that used them is on screen. Waiting for the collector would leave them in
+ * graphics memory long after a zoom-out.
+ */
+private fun recycleOnceUndrawn(tiles: List<ImageBitmap>) {
+    if (tiles.isEmpty()) return
+    closeScope.launch(Dispatchers.Main) {
+        delay(RECYCLE_DELAY_MS)
+        tiles.forEach { it.asAndroidBitmap().recycle() }
+    }
+}
+
+/** Well past the frames that may still draw a tile after its list was replaced. */
+private const val RECYCLE_DELAY_MS = 500L
+
+/** What the read tiles may hold: four screens of pixels, two on a phone the system marks as low on memory. */
 private fun tileBudgetBytes(context: Context, container: IntSize): Long {
     val lowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
-    val screens = if (lowRam) 2L else 3L
+    val screens = if (lowRam) 2L else 4L
     return container.width.toLong() * container.height * 4L * screens
 }
 
-/** Whether a file starting with [header] is a JPEG, PNG or WebP. */
+/** Whether a file starting with [header] is a JPEG, PNG or still WebP; an animated WebP is drawn as it plays. */
 internal fun isRegionReadable(header: ByteArray): Boolean {
     fun at(i: Int) = header.getOrNull(i)?.toInt()?.and(0xFF)
     val jpeg = at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF
     val png = at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47
     val webp = header.size >= 12 && String(header, 0, 4, Charsets.US_ASCII) == "RIFF" &&
         String(header, 8, 4, Charsets.US_ASCII) == "WEBP"
-    return jpeg || png || webp
+    val animated = webp && header.size >= 21 && String(header, 12, 4, Charsets.US_ASCII) == "VP8X" &&
+        (at(20) ?: 0) and WEBP_ANIMATION_FLAG != 0
+    return jpeg || png || (webp && !animated)
 }
 
-private const val HEADER_BYTES = 12
+/**
+ * The [DeepZoomInfo] of a photo the panorama can draw in tiles, or null for one it decodes whole. A photo with a
+ * gain map is left whole: its tiles could come out brighter than the base they are drawn over.
+ */
+internal suspend fun readPanoramaDeepZoomInfo(context: Context, source: Uri): DeepZoomInfo? {
+    val info = readDeepZoomInfo(context, source) ?: return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return info
+    val gainMap = withContext(Dispatchers.IO) {
+        try {
+            openStream(context, source, info.plainPath)?.buffered()?.use { UltraHdrUtil.hasGainMap(it) } ?: true
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            true
+        }
+    }
+    return info.takeUnless { gainMap }
+}
+
+/** The panorama strip in pixels: the photo at the container's height, as wide as that makes it. */
+internal fun panoramaStripSize(image: IntSize, container: IntSize): IntSize {
+    if (image.width <= 0 || image.height <= 0 || container.height <= 0) return IntSize.Zero
+    val width = (image.width * container.height.toFloat() / image.height).roundToInt()
+    return IntSize(max(width, 1), container.height)
+}
+
+/** The deep zoom scale at which the fitted photo fills the container's height, as the panorama strip does. */
+internal fun panoramaScale(image: IntSize, container: IntSize): Float {
+    val fit = fitScaleOf(image, container)
+    if (fit <= 0f) return 1f
+    return container.height.toFloat() / image.height / fit
+}
+
+/**
+ * The deep zoom offset that puts the photo where the panorama strip scrolled by [scroll] pixels shows it. A
+ * strip narrower than the container sits in its middle, unscrolled.
+ */
+internal fun panoramaOffset(image: IntSize, container: IntSize, scroll: Int): Offset {
+    if (image.height <= 0) return Offset.Zero
+    val stripWidth = image.width * container.height.toFloat() / image.height
+    return Offset(max(stripWidth - container.width, 0f) / 2f - scroll, 0f)
+}
+
+/**
+ * The size the whole panorama strip is decoded at under its tiles: the strip, the photo itself or
+ * [PANORAMA_BASE_SCREENS] screens of pixels, whichever is least.
+ */
+internal fun panoramaBaseSize(image: IntSize, container: IntSize): IntSize {
+    val strip = panoramaStripSize(image, container)
+    if (strip.width <= 0 || container.width <= 0) return IntSize.Zero
+    val budget = container.width.toDouble() * container.height * PANORAMA_BASE_SCREENS
+    val shrink = minOf(
+        1.0,
+        image.height.toDouble() / strip.height,
+        sqrt(budget / (strip.width.toDouble() * strip.height)),
+    )
+    return IntSize(max((strip.width * shrink).roundToInt(), 1), max((strip.height * shrink).roundToInt(), 1))
+}
+
+/** Whether the panorama base is coarse enough that the strip on screen needs the photo's tiles over it. */
+internal fun panoramaNeedsTiles(image: IntSize, container: IntSize): Boolean {
+    val base = panoramaBaseSize(image, container)
+    val shown = min(panoramaStripSize(image, container).width, image.width)
+    return base.width > 0 && base.width * DEEP_ZOOM_THRESHOLD < shown
+}
+
+/**
+ * The most a panorama the tiles cannot read is decoded at: the container's height, so it stays as sharp as it
+ * scrolls, and no wider than one bitmap may hold to be drawn.
+ */
+internal fun panoramaSingleDecodeSize(container: IntSize): IntSize {
+    if (container.width <= 0 || container.height <= 0) return IntSize.Zero
+    val byCanvas = MAX_DRAWN_BITMAP_BYTES / (4L * container.height)
+    return IntSize(max(byCanvas, 1L).toInt(), container.height)
+}
+
+/** Screens of pixels the panorama base under the tiles may hold. */
+private const val PANORAMA_BASE_SCREENS = 2
+
+
+/** The largest bitmap a canvas draws; a bigger one throws. */
+private const val MAX_DRAWN_BITMAP_BYTES = 100L * 1024 * 1024
+
+/** The VP8X header bit that marks a WebP as animated. */
+private const val WEBP_ANIMATION_FLAG = 0x02
+
+/** Enough of the file to tell the format and, for a WebP, whether it is animated. */
+private const val HEADER_BYTES = 21
 
 private fun readHeader(input: java.io.InputStream): ByteArray {
     val buffer = ByteArray(HEADER_BYTES)

@@ -234,6 +234,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         val shedFrom = android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         if (level >= shedFrom) {
             imageLoader.memoryCache?.clear()
+            eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
             staticImageLoader.memoryCache?.clear()
         }
     }
@@ -636,6 +637,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
                             val ratio = eu.akoos.photos.util.PerfDiagnostics.heapUsedRatio()
                             if (ratio >= HEAP_RELIEF_HIGH_RATIO && !relievedWhileHigh) {
                                 imageLoader.memoryCache?.clear()
+                                eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
                                 staticImageLoader.memoryCache?.clear()
                                 eu.akoos.photos.util.PerfDiagnostics.recordHeapRelief()
                                 relievedWhileHigh = true

@@ -59,10 +59,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -95,11 +99,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -548,18 +556,35 @@ internal fun VideoFilmstrip(
  *  scales to the strip's width; a larger angle = gentler pan per unit of physical rotation. */
 private const val PANO_SWEEP_RAD = 1.9f
 
+/** How a panorama is drawn: in tiles over a modest base, or as one capped decode. */
+private sealed interface PanoramaDecode {
+    data object Single : PanoramaDecode
+    class Tiled(val info: DeepZoomInfo) : PanoramaDecode
+}
+
 /**
- * Immersive horizontal-pan view for a panorama still. [ContentScale.FillHeight] +
- * [wrapContentWidth(unbounded = true)] sizes the image from height alone, so a wide panorama
- * overflows the width and the scroll container pans across it (gyro tilt drives the same scroll).
+ * Immersive horizontal-pan view for a panorama still: the photo at the screen's height, overflowing the width,
+ * and the scroll container pans across it (gyro tilt drives the same scroll). A photo the deep zoom reads at
+ * [deepZoomSource] is drawn as a modest decode of the whole strip with the part on screen read in tiles at the
+ * detail the screen needs; anything else is decoded once, capped in width.
  */
 @Composable
 internal fun PanoramaPager(
     model: Any,
+    deepZoomSource: Uri?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
+    var container by remember { mutableStateOf(IntSize.Zero) }
+    // The model on screen and how it is drawn; the previous one stays until the next one's header is read, so
+    // the thumbnail does not blink out when the original arrives.
+    var shown by remember { mutableStateOf<Pair<Any, PanoramaDecode>?>(null) }
+    LaunchedEffect(model, deepZoomSource) {
+        val decode = deepZoomSource?.let { readPanoramaDeepZoomInfo(context.applicationContext, it) }
+            ?.let { PanoramaDecode.Tiled(it) } ?: PanoramaDecode.Single
+        shown = model to decode
+    }
 
     // The sensor callback runs off the main thread, so it only posts the raw yaw delta onto a
     // channel; the consumer maps it to pixels and drives the same scroll state as the drag.
@@ -612,21 +637,13 @@ internal fun PanoramaPager(
         label = "panoHintNudge",
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .horizontalScroll(scrollState),
-            contentAlignment = Alignment.Center,
-        ) {
-            AsyncImage(
-                model = model,
-                contentDescription = null,
-                contentScale = ContentScale.FillHeight,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .wrapContentWidth(unbounded = true),
-            )
+    Box(modifier = modifier.fillMaxSize().onSizeChanged { container = it }) {
+        val current = shown
+        if (container != IntSize.Zero && current != null) {
+            when (val d = current.second) {
+                PanoramaDecode.Single -> PanoramaSingleStrip(current.first, container, scrollState)
+                is PanoramaDecode.Tiled -> PanoramaTiledStrip(current.first, d.info, container, scrollState)
+            }
         }
 
         if (hintAlpha > 0.01f) {
@@ -649,6 +666,79 @@ internal fun PanoramaPager(
         }
     }
 }
+
+/** The panorama decoded once, at most [panoramaSingleDecodeSize], and stretched to the screen's height. */
+@Composable
+private fun PanoramaSingleStrip(model: Any, container: IntSize, scrollState: ScrollState) {
+    val context = LocalContext.current
+    val cap = panoramaSingleDecodeSize(container)
+    val request = remember(model, cap) { panoramaRequest(context, model, cap) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .horizontalScroll(scrollState),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.FillHeight,
+            modifier = Modifier
+                .fillMaxHeight()
+                .wrapContentWidth(unbounded = true),
+        )
+    }
+}
+
+/**
+ * The panorama strip laid out from the photo's own size, a modest decode of all of it underneath, and the
+ * deep zoom tiles of the part on screen over it, which follow the scroll and are freed when this leaves.
+ */
+@Composable
+private fun PanoramaTiledStrip(model: Any, info: DeepZoomInfo, container: IntSize, scrollState: ScrollState) {
+    val context = LocalContext.current
+    val strip = panoramaStripSize(info.upright, container)
+    val base = panoramaBaseSize(info.upright, container)
+    val request = remember(model, base) { panoramaRequest(context, model, base) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .horizontalScroll(scrollState),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = with(LocalDensity.current) { Modifier.size(strip.width.toDp(), strip.height.toDp()) },
+        )
+    }
+    if (panoramaNeedsTiles(info.upright, container)) {
+        val scale = panoramaScale(info.upright, container)
+        // A right-to-left scroll starts at the strip's right end; the offset counts from its left end.
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        DeepZoomTiles(
+            info = info,
+            container = container,
+            scale = { scale },
+            offset = {
+                val fromLeft = if (rtl) scrollState.maxValue - scrollState.value else scrollState.value
+                panoramaOffset(info.upright, container, fromLeft)
+            },
+            modifier = Modifier.fillMaxSize(),
+            steadyWhileSameTiles = true,
+        )
+    }
+}
+
+/** A decode of [model] that fits inside [size] and is never scaled up past the photo's own pixels. */
+private fun panoramaRequest(context: Context, model: Any, size: IntSize): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(model)
+        .size(size.width, size.height)
+        .scale(Scale.FIT)
+        .precision(Precision.INEXACT)
+        .build()
 
 /** One edge arrow of the panorama "move to look around" hint — a chevron in a soft pill disc. */
 @Composable

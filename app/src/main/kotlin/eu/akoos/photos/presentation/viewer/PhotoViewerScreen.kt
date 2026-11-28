@@ -1859,6 +1859,7 @@ fun PhotoViewerScreen(
                                     // edge-paging) is left untouched.
                                     PanoramaPager(
                                         model = s.model,
+                                        deepZoomSource = s.deepZoomSource(),
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -1924,7 +1925,7 @@ fun PhotoViewerScreen(
                                     // The photo's own pixels while zoomed in, from the original on the device or the
                                     // downloaded one, never the thumbnail. A photo with a gain map keeps the decode
                                     // above, the one that carries its HDR.
-                                    val deepZoomSource = (s.model as? Uri)?.takeIf { s.isFullRes || it.scheme == "content" }
+                                    val deepZoomSource = s.deepZoomSource()
                                     if (isSettled && deepZoomSource != null && fullResHasGainMap == false) {
                                         DeepZoomLayer(
                                             source = deepZoomSource,
@@ -3716,6 +3717,10 @@ fun PhotoViewerScreen(
         )
     }
 }
+
+/** The photo the deep zoom may read: the original on the device or the downloaded one, never the thumbnail. */
+private fun PhotoViewerViewModel.ViewerState.ShowImage.deepZoomSource(): Uri? =
+    (model as? Uri)?.takeIf { isFullRes || it.scheme == "content" }
 
 /**
  * True when this decoded drawable is a bitmap carrying an Ultra HDR gain map. Reads the result Coil

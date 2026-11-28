@@ -64,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -119,6 +120,7 @@ import eu.akoos.photos.presentation.viewer.MetadataSection
 import eu.akoos.photos.presentation.viewer.formatExifDateTime
 import eu.akoos.photos.presentation.viewer.formatMsWithTime
 import eu.akoos.photos.presentation.viewer.deepZoomMaxScale
+import eu.akoos.photos.presentation.viewer.readDeepZoomInfo
 import eu.akoos.photos.presentation.viewer.shownCoordinates
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.PhotoMetadata
@@ -132,6 +134,9 @@ private const val SETTLE_VELOCITY = 400f
 /** The longest side a copy is decoded to in the review, so an enlarged copy shows real detail while a very
  *  large photo cannot exhaust memory. */
 private const val REVIEW_DECODE_EDGE = 3072
+
+/** Decodes at [edge] pixels on the longest side, or at the size of the view when null. */
+private fun ImageRequest.Builder.decodedAt(edge: Int?): ImageRequest.Builder = if (edge != null) size(edge) else this
 
 private val REVIEW_PAD_H = 20.dp
 private val REVIEW_PAD_V = 12.dp
@@ -346,6 +351,14 @@ internal fun DuplicateGroupReview(
                 val storeThumb by rememberStoreThumbnailUrl(inputs.stableKey)
                 val thumbModel = inputs.imageData ?: storeThumb
                 val onThisPage = page == pagerState.currentPage
+                // The copy's own pixels while enlarged: the downloaded original of a cloud copy, the file of a
+                // device one. A copy the deep zoom reads is decoded at view size; any other at REVIEW_DECODE_EDGE.
+                val deepZoomSource = (fullResUri ?: inputs.imageData?.takeIf { item !is GalleryItem.CloudOnly })
+                    ?.let(Uri::parse)
+                val deepReadable by produceState<Boolean?>(null, deepZoomSource) {
+                    value = deepZoomSource?.let { readDeepZoomInfo(context.applicationContext, it) != null } ?: false
+                }
+                val decodeEdge = if (deepReadable == false) REVIEW_DECODE_EDGE else null
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -378,9 +391,8 @@ internal fun DuplicateGroupReview(
                         if (thumbModel != null) {
                             AsyncImage(
                                 // No crossfade on the base: it is the instant layer the full-res fades over.
-                                // Decoded up to REVIEW_DECODE_EDGE so a device copy stays sharp when enlarged.
-                                model = remember(thumbModel) {
-                                    ImageRequest.Builder(context).data(thumbModel).size(REVIEW_DECODE_EDGE).crossfade(false).build()
+                                model = remember(thumbModel, decodeEdge) {
+                                    ImageRequest.Builder(context).data(thumbModel).decodedAt(decodeEdge).crossfade(false).build()
                                 },
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
@@ -390,8 +402,8 @@ internal fun DuplicateGroupReview(
                         if (fullResUri != null) {
                             AsyncImage(
                                 // Fade the full-res in over the still-visible thumb for a blurry->sharp morph.
-                                model = remember(fullResUri) {
-                                    ImageRequest.Builder(context).data(fullResUri).size(REVIEW_DECODE_EDGE).crossfade(220).build()
+                                model = remember(fullResUri, decodeEdge) {
+                                    ImageRequest.Builder(context).data(fullResUri).decodedAt(decodeEdge).crossfade(220).build()
                                 },
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
@@ -407,11 +419,8 @@ internal fun DuplicateGroupReview(
                             )
                         }
                     }
-                    // The copy's own pixels while enlarged: the downloaded original of a cloud copy, the file of a
-                    // device one. Drawn in the same padded box the pictures are fitted into, outside their layer.
-                    val deepZoomSource = (fullResUri ?: inputs.imageData?.takeIf { item !is GalleryItem.CloudOnly })
-                        ?.let(Uri::parse)
-                    if (onThisPage && deepZoomSource != null) {
+                    // Drawn in the same padded box the pictures are fitted into, outside their layer.
+                    if (onThisPage && deepZoomSource != null && deepReadable == true) {
                         val fitArea = with(density) {
                             IntSize(
                                 (photoViewSize.width - REVIEW_PAD_H.toPx() * 2).roundToInt().coerceAtLeast(0),
