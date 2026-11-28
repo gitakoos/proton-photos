@@ -255,6 +255,58 @@ class ImageEmbeddingDaoTest {
         assertEquals(listOf("v"), dao.scannedKeysForUser(USER))
     }
 
+    @Test
+    fun `a page of embeddings starts after the given key, in key order`() = runTest {
+        dao.upsert(listOf(embedding(LINK_C), embedding(LINK_A), embedding(LINK_B)))
+
+        val page = dao.pageAfterKey(USER, LINK_A, limit = 10)
+
+        assertEquals(listOf(LINK_B, LINK_C), page.map { it.photoKey })
+    }
+
+    @Test
+    fun `an empty key reads the first page, at most the limit`() = runTest {
+        dao.upsert(listOf(embedding(LINK_C), embedding(LINK_A), embedding(LINK_B)))
+
+        val page = dao.pageAfterKey(USER, "", limit = 2)
+
+        assertEquals(listOf(LINK_A, LINK_B), page.map { it.photoKey })
+    }
+
+    @Test
+    fun `a page holds only the account's own embeddings`() = runTest {
+        dao.upsert(listOf(embedding(LINK_A), embedding(LINK_B, userId = OTHER_USER)))
+
+        val page = dao.pageAfterKey(USER, "", limit = 10)
+
+        assertEquals(listOf(LINK_A), page.map { it.photoKey })
+    }
+
+    @Test
+    fun `a page after the last key is empty`() = runTest {
+        dao.upsert(listOf(embedding(LINK_A), embedding(LINK_B)))
+
+        val page = dao.pageAfterKey(USER, LINK_B, limit = 10)
+
+        assertEquals(emptyList<String>(), page.map { it.photoKey })
+    }
+
+    @Test
+    fun `the named photos come back with their vectors, and only the account's own`() = runTest {
+        dao.upsert(listOf(embedding(LINK_A), embedding(LINK_B, fill = CLOUD_VECTOR), embedding(LINK_C, userId = OTHER_USER)))
+
+        val rows = dao.embeddingsOf(USER, listOf(LINK_B, LINK_C)).associate { it.photoKey to it.embedding.toList() }
+
+        assertEquals(mapOf(LINK_B to blob(CLOUD_VECTOR).toList()), rows)
+    }
+
+    @Test
+    fun `no named photos read nothing`() = runTest {
+        dao.upsert(embedding(LINK_A))
+
+        assertEquals(emptyList<ImageEmbeddingRow>(), dao.embeddingsOf(USER, emptyList()))
+    }
+
     private companion object {
         const val USER = "user-1"
         const val OTHER_USER = "user-2"

@@ -541,20 +541,22 @@ class SearchViewModel @Inject constructor(
     ) { on, userId, _ -> on to userId }
         .flatMapLatest { (on, userId) ->
             if (!on) flowOf(RankStep(false, emptyList()))
-            else combine(_query, labelSearch, namePills) { q, labels, names -> if (labels || names) "" else q.trim() }.distinctUntilChanged().flatMapLatest { q ->
-                // A quoted or `name:` term, or a file-name pill, asks for that exact text only, so neither content nor
-                // theme search runs.
-                if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.isExact(q)) flowOf(RankStep(false, emptyList()))
-                else flow {
-                    emit(RankStep(true, null))
-                    delay(QUERY_SETTLE_MS)
-                    // A query naming a theme (Food, Beach, in any shipped language) lists that theme's
-                    // photos first, best match first, then the usual content matches.
-                    val themed = themeIndex.keysForQuery(q, userId)
-                    val ranked = semanticSearchUseCase.searchKeys(q, userId, SEMANTIC_LIMIT)
-                    emit(RankStep(false, if (themed.isEmpty()) ranked else (themed + ranked).distinct()))
+            else combine(_query, labelSearch, namePills) { q, labels, names -> if (labels || names) "" else q.trim() }.distinctUntilChanged()
+                .onStart { semanticSearchUseCase.warmUp(userId) }
+                .flatMapLatest { q ->
+                    // A quoted or `name:` term, or a file-name pill, asks for that exact text only, so neither content nor
+                    // theme search runs.
+                    if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.isExact(q)) flowOf(RankStep(false, emptyList()))
+                    else flow {
+                        emit(RankStep(true, null))
+                        delay(QUERY_SETTLE_MS)
+                        // A query naming a theme (Food, Beach, in any shipped language) lists that theme's
+                        // photos first, best match first, then the usual content matches.
+                        val themed = themeIndex.keysForQuery(q, userId)
+                        val ranked = semanticSearchUseCase.searchKeys(q, userId, SEMANTIC_LIMIT)
+                        emit(RankStep(false, if (themed.isEmpty()) ranked else (themed + ranked).distinct()))
+                    }
                 }
-            }
         }
         .flowOn(Dispatchers.Default)
         .scan(false to emptyList<String>()) { held, step -> held.after(step) }
@@ -588,6 +590,11 @@ class SearchViewModel @Inject constructor(
         .map { it.loading }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Lazily, false)
+
+    override fun onCleared() {
+        semanticSearchUseCase.releaseVectors()
+        super.onCleared()
+    }
 
     /**
      * The grid's photos: the keyword + metadata matches first, in their existing order, then any

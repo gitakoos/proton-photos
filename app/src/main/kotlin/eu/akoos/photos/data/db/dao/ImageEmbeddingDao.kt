@@ -30,6 +30,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
 import eu.akoos.photos.util.SkippedMarker
+import eu.akoos.photos.util.flatMapSqlChunks
 import eu.akoos.photos.util.forEachSqlChunk
 import kotlinx.coroutines.flow.Flow
 
@@ -121,13 +122,21 @@ interface ImageEmbeddingDao {
     @Query("SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId")
     suspend fun allEmbeddingsForUser(userId: String): List<ImageEmbeddingRow>
 
-    /** One page of the account's embeddings, key + blob, ordered by photoKey so paging stays stable, so
-     *  a large library can be scored a page at a time rather than loading every embedding at once. */
+    /** The next page of the account's embeddings, key + blob: the first [limit] rows whose photoKey sorts
+     *  after [afterKey] ("" for the first page), in photoKey order. Seeking past a key keeps a walk exact
+     *  while rows are written: no row is read twice and no row that stays is skipped. */
     @Query(
-        "SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId " +
-            "ORDER BY photoKey LIMIT :limit OFFSET :offset",
+        "SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId AND photoKey > :afterKey " +
+            "ORDER BY photoKey LIMIT :limit",
     )
-    suspend fun embeddingsPaged(userId: String, limit: Int, offset: Int): List<ImageEmbeddingRow>
+    suspend fun pageAfterKey(userId: String, afterKey: String, limit: Int): List<ImageEmbeddingRow>
+
+    /** The rows of [photoKeys], key + blob, chunked for the SQL host-variable limit. */
+    suspend fun embeddingsOf(userId: String, photoKeys: Collection<String>): List<ImageEmbeddingRow> =
+        photoKeys.flatMapSqlChunks { embeddingsOfChunk(userId, it) }
+
+    @Query("SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId AND photoKey IN (:photoKeys)")
+    suspend fun embeddingsOfChunk(userId: String, photoKeys: List<String>): List<ImageEmbeddingRow>
 
     /**
      * One page of the account's photo keys whose row holds a [modelVersion] embedding of exactly

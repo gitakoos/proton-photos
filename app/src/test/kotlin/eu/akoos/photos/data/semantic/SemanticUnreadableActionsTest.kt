@@ -41,6 +41,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -72,6 +73,7 @@ class SemanticUnreadableActionsTest {
     private val vector = ByteArray(512 * Float.SIZE_BYTES) { 1 }
     private lateinit var db: AppDatabase
     private lateinit var scheduler: SemanticIndexingScheduler
+    private val settings = InMemoryPreferencesDataStore()
 
     private fun walkFile() = File(File(files.root, "ml_state"), "semantic_walk.bin")
 
@@ -84,7 +86,7 @@ class SemanticUnreadableActionsTest {
         val context = mockk<Context>(relaxed = true)
         every { context.filesDir } returns files.root
         every { context.applicationContext } returns context
-        InMemoryPreferencesDataStore.install(context, InMemoryPreferencesDataStore())
+        InMemoryPreferencesDataStore.install(context, settings)
         val network = mockk<NetworkObserver>(relaxed = true)
         every { network.isUnmetered } returns MutableStateFlow(false)
         MlWalkStateStore(walkFile(), BuildConfig.VERSION_CODE).write(
@@ -114,6 +116,8 @@ class SemanticUnreadableActionsTest {
 
     @After
     fun tearDown() {
+        // The scheduler reads the settings store once from a background job; it must have done so before the store goes.
+        runBlocking { withTimeout(5_000) { settings.subscriptionCount.first { it > 0 } } }
         InMemoryPreferencesDataStore.uninstall()
         db.close()
     }
