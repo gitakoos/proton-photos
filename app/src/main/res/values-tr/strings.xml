@@ -2042,6 +2042,7 @@
     <string name="label_section_title">Etiketler</string>
     <string name="label_add_hint">Etiket ekle</string>
     <string name="label_remove_cd">Etiketi kaldır: %1$s</string>
+    <string name="search_name_remove_cd">Dosya adını kaldır: %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d / %2$d etiket</item>
         <item quantity="other">%1$d / %2$d etiket</item>

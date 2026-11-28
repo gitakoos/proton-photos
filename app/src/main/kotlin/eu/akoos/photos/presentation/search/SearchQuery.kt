@@ -102,6 +102,19 @@ internal object SearchQuery {
         return out.toString().replace(RUNS_OF_SPACES, " ").trim { it == ' ' || it == ',' }
     }
 
+    /**
+     * A complete `name:` term [q] ends with, ready to become a file-name pill: [text] is its term as typed,
+     * without the prefix and quotes, [rest] everything typed before the term, untouched, and [ended] whether
+     * a space after it already closes it. Null for an empty term, an unclosed quote or a term not at the end.
+     */
+    data class TrailingName(val rest: String, val text: String, val ended: Boolean)
+
+    fun trailingName(q: String): TrailingName? {
+        val last = scan(q).lastOrNull() ?: return null
+        if (!last.nameOnly || !last.closed || last.text.isBlank()) return null
+        return TrailingName(q.substring(0, last.from), last.text, ended = last.to < q.length)
+    }
+
     /** [q] without its last [count] words, read from the end so a quoted span before them stays exactly
      *  as typed. */
     fun dropTrailingWords(q: String, count: Int): String {

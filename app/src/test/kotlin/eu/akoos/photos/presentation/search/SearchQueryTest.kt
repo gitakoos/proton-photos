@@ -24,6 +24,7 @@ package eu.akoos.photos.presentation.search
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -181,5 +182,40 @@ class SearchQueryTest {
         assertEquals("beach anna", SearchQuery.withoutNameTerms("beach name:\"two words\" anna"))
         assertEquals("", SearchQuery.withoutNameTerms("name:IMG"))
         assertEquals("\"name:x\" anna", SearchQuery.withoutNameTerms("\"name:x\" anna"))
+    }
+
+    @Test
+    fun `a name term at the end is a pill-to-be, the text before it kept as typed`() {
+        assertEquals(SearchQuery.TrailingName("beach  ", "IMG_2024", ended = false), SearchQuery.trailingName("beach  NAME:IMG_2024"))
+    }
+
+    @Test
+    fun `a quoted name term at the end is a pill-to-be without its quotes`() {
+        assertEquals(SearchQuery.TrailingName("", "My File", ended = false), SearchQuery.trailingName("name:“My File”"))
+    }
+
+    @Test
+    fun `a space after the name term closes it`() {
+        assertEquals(SearchQuery.TrailingName("", "IMG_2024", ended = true), SearchQuery.trailingName("name:IMG_2024 "))
+        assertEquals(SearchQuery.TrailingName("beach ", "my file", ended = true), SearchQuery.trailingName("beach name:\"my file\" "))
+    }
+
+    @Test
+    fun `a name term with an unclosed quote is no pill yet`() {
+        assertNull(SearchQuery.trailingName("name:\"my file"))
+    }
+
+    @Test
+    fun `an empty name term is no pill`() {
+        assertNull(SearchQuery.trailingName("name:"))
+        assertNull(SearchQuery.trailingName("beach name: "))
+        assertNull(SearchQuery.trailingName("name:\"\""))
+    }
+
+    @Test
+    fun `a name term with words after it is no pill`() {
+        assertNull(SearchQuery.trailingName("name:IMG beach"))
+        assertNull(SearchQuery.trailingName("name:IMG,"))
+        assertNull(SearchQuery.trailingName("\"name:IMG\""))
     }
 }

@@ -242,6 +242,8 @@ data class ContentFilter(
     // them, or every one when [labelsMatchAll] is set. Set them through [withLabels].
     val labelKeys: Set<String> = emptySet(),
     val labelsMatchAll: Boolean = false,
+    // Search's file-name pills, as typed: a photo's file name must hold every one, folded as a typed `name:` term.
+    val nameTerms: List<String> = emptyList(),
 ) {
     /** This filter narrowed to [keys]; matching every label only means something with two or more. */
     fun withLabels(keys: Set<String>, matchAll: Boolean = labelsMatchAll): ContentFilter =

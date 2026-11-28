@@ -2483,6 +2483,7 @@
     <string name="label_section_title">Címkék</string>
     <string name="label_add_hint">Címke hozzáadása</string>
     <string name="label_remove_cd">%1$s címke eltávolítása</string>
+    <string name="search_name_remove_cd">%1$s fájlnév eltávolítása</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d / %2$d címke</item>
         <item quantity="other">%1$d / %2$d címke</item>

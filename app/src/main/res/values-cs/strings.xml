@@ -2615,6 +2615,7 @@
     <string name="label_section_title">Štítky</string>
     <string name="label_add_hint">Přidat štítek</string>
     <string name="label_remove_cd">Odebrat štítek %1$s</string>
+    <string name="search_name_remove_cd">Odebrat název souboru %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d z %2$d štítku</item>
         <item quantity="few">%1$d z %2$d štítků</item>

@@ -2487,6 +2487,7 @@
     <string name="label_section_title">Étiquettes</string>
     <string name="label_add_hint">Ajouter une étiquette</string>
     <string name="label_remove_cd">Retirer l\'étiquette %1$s</string>
+    <string name="search_name_remove_cd">Retirer le nom de fichier %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d sur %2$d étiquette</item>
         <item quantity="other">%1$d sur %2$d étiquettes</item>

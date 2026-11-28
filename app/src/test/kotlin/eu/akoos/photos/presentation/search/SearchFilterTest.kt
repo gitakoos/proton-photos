@@ -1035,4 +1035,51 @@ class SearchFilterTest {
             named(listOf(invoice, trip), "name:invoice, trip", labels = mapOf(trip.stableId to listOf("trip"))),
         )
     }
+
+    // ── file-name pills ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `a file-name pill alone lists the photos whose file name holds it`() {
+        val invoice = local("Számla_2024.jpg")
+        val beach = local("beach.jpg")
+
+        assertEquals(listOf(invoice), search(listOf(invoice, beach), filter = ContentFilter(nameTerms = listOf("SZAMLA"))))
+    }
+
+    @Test
+    fun `a file-name pill ignores the date and the category holding it`() {
+        val photo = local("IMG_1.png", mime = "image/png", at = juneDay, tags = setOf(1))
+
+        assertTrue(search(listOf(photo), filter = ContentFilter(nameTerms = listOf("june"))).isEmpty())
+        assertTrue(search(listOf(photo), filter = ContentFilter(nameTerms = listOf("screenshots"))).isEmpty())
+    }
+
+    @Test
+    fun `two file-name pills both have to be in the file name`() {
+        val both = local("invoice_tofu.jpg")
+        val invoiceOnly = local("invoice.jpg")
+        val tofuOnly = local("tofu.jpg")
+
+        assertEquals(
+            listOf(both),
+            search(listOf(both, invoiceOnly, tofuOnly), filter = ContentFilter(nameTerms = listOf("invoice", "tofu"))),
+        )
+    }
+
+    @Test
+    fun `a file-name pill narrows the typed words beside it`() {
+        val juneInvoice = local("invoice.jpg", at = juneDay)
+        val julyInvoice = local("invoice_2.jpg", at = julyDay)
+        val juneOther = local("other.jpg", at = juneDay)
+
+        assertEquals(
+            listOf(juneInvoice),
+            search(listOf(juneInvoice, julyInvoice, juneOther), q = "june", filter = ContentFilter(nameTerms = listOf("invoice"))),
+        )
+    }
+
+    @Test
+    fun `a file-name pill counts as something asked`() {
+        assertFalse(SearchFilter.nothingAsked("", ContentFilter(nameTerms = listOf("IMG")), GalleryFilter.All, personSelected = false))
+    }
 }

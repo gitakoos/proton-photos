@@ -2144,6 +2144,7 @@
     <string name="label_section_title">Labels</string>
     <string name="label_add_hint">Add a label</string>
     <string name="label_remove_cd">Remove label %1$s</string>
+    <string name="search_name_remove_cd">Remove file name %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d of %2$d label</item>
         <item quantity="other">%1$d of %2$d labels</item>

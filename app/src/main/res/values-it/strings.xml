@@ -2525,6 +2525,7 @@
     <string name="label_section_title">Etichette</string>
     <string name="label_add_hint">Aggiungi un\'etichetta</string>
     <string name="label_remove_cd">Rimuovi l\'etichetta %1$s</string>
+    <string name="search_name_remove_cd">Rimuovi il nome file %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d di %2$d etichetta</item>
         <item quantity="other">%1$d di %2$d etichette</item>

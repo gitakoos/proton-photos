@@ -87,6 +87,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
@@ -416,7 +417,8 @@ fun SearchScreen(
 
     // The pieces of the header, defined once so the picker can lay them out at the bottom instead.
     // Whatever already narrows the results is a pill in a row beneath the field: the chosen category (the
-    // rail steps aside for it), the type and storage filters and the date, each removable on its own.
+    // rail steps aside for it), the type and storage filters, the date and the file-name pills, each removable
+    // on its own.
     val searchLocale = appLocale()
     val categoryName = if (selectedCategory == GalleryFilter.All) null else categoryLabel(selectedCategory)
     val photosName = stringResource(R.string.gallery_filter_photos)
@@ -428,6 +430,7 @@ fun SearchScreen(
     // The chosen category takes the rail's own place as a pill; the other filters share the row above it.
     val categoryTerm = categoryName?.let { SearchFieldTerm(it) { vm.onCategorySelected(GalleryFilter.All) } }
     val labelPills = labelTerms(filter, labelUsage, vm::removeLabel)
+    val namePills = nameTerms(filter, vm::removeNameTerm)
     val filterTerms = buildList {
         searchScope?.let { add(SearchFieldTerm(it.name) { vm.setScope(null) }) }
         addAll(labelPills)
@@ -448,6 +451,7 @@ fun SearchScreen(
                 vm.setContentFilter(filter.copy(year = null, month = null, day = null, dayEnd = null, dateFrom = null, dateTo = null))
             })
         }
+        addAll(namePills)
     }
     val searchTerms = listOfNotNull(categoryTerm) + filterTerms
     val searchField: @Composable (Modifier) -> Unit = { modifier ->
@@ -748,7 +752,8 @@ fun SearchScreen(
             ContentFilterSheet(
                 currentFilter = filter,
                 currentCategory = selectedCategory,
-                onApply = { vm.setContentFilter(it) },
+                // The sheet knows nothing of the file-name pills, so they carry over.
+                onApply = { vm.setContentFilter(it.copy(nameTerms = filter.nameTerms)) },
                 onCategorySelected = vm::onCategorySelected,
                 onDismiss = { showFilterSheet = false; labelPage = false },
                 labels = labelUsage,
@@ -779,6 +784,18 @@ private fun labelTerms(filter: ContentFilter, usage: List<LabelUsage>, onRemove:
             removeDescription = stringResource(R.string.label_remove_cd, name),
             icon = Icons.AutoMirrored.Filled.Label,
             onRemove = { onRemove(key) },
+        )
+    }
+
+/** The file-name pills in the field, each with a document mark; one a tap removes. */
+@Composable
+private fun nameTerms(filter: ContentFilter, onRemove: (Int) -> Unit): List<SearchFieldTerm> =
+    filter.nameTerms.mapIndexed { index, text ->
+        SearchFieldTerm(
+            label = text,
+            removeDescription = stringResource(R.string.search_name_remove_cd, text),
+            icon = Icons.Filled.Description,
+            onRemove = { onRemove(index) },
         )
     }
 

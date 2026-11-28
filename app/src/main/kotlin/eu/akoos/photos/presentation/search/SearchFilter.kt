@@ -231,6 +231,7 @@ internal object SearchFilter {
         labelIndex: Map<String, Set<String>> = emptyMap(),
     ): List<GalleryItem> {
         var out = applyContentFilter(items, filter, offlinePinIds)
+        out = applyNameTerms(out, filter.nameTerms)
         // The picked labels, by exact name ([LabelFilter]).
         out = LabelFilter.apply(out, filter, labelIndex)
         if (category != GalleryFilter.All) {
@@ -255,6 +256,14 @@ internal object SearchFilter {
             out = out.filter { it.stableId in personPhotoKeys }
         }
         return out
+    }
+
+    /** [items] whose folded file name holds every one of the file-name pills [nameTerms], each folded the way a
+     *  typed `name:` term is. */
+    fun applyNameTerms(items: List<GalleryItem>, nameTerms: List<String>): List<GalleryItem> {
+        if (nameTerms.isEmpty()) return items
+        val folded = nameTerms.map(::fold)
+        return items.filter { item -> fold(displayNameOf(item)).let { name -> folded.all(name::contains) } }
     }
 
     fun applyContentFilter(

@@ -2523,6 +2523,7 @@
     <string name="label_section_title">Etiquetas</string>
     <string name="label_add_hint">Añadir una etiqueta</string>
     <string name="label_remove_cd">Quitar la etiqueta %1$s</string>
+    <string name="search_name_remove_cd">Quitar el nombre de archivo %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d de %2$d etiqueta</item>
         <item quantity="other">%1$d de %2$d etiquetas</item>

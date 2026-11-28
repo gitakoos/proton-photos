@@ -417,6 +417,9 @@ class SearchViewModel @Inject constructor(
     private val labelSearch: Flow<Boolean> = combine(_query, _contentFilter, labelKeywords, LabelQuery::isLabelSearch)
         .distinctUntilChanged()
 
+    /** Whether a file-name pill is on: like a typed `name:` term, it keeps content search out. */
+    private val namePills: Flow<Boolean> = _contentFilter.map { it.nameTerms.isNotEmpty() }.distinctUntilChanged()
+
     /** The settled text the name rows match, without its `name:` terms, blank during a label search. */
     private val nameQuery: Flow<String> =
         combine(debouncedQuery, labelSearch) { q, labels -> if (labels) "" else SearchQuery.withoutNameTerms(q) }
@@ -433,6 +436,13 @@ class SearchViewModel @Inject constructor(
     fun removeLabel(labelKey: String) {
         val filter = _contentFilter.value
         _contentFilter.value = filter.withLabels(filter.labelKeys - labelKey)
+    }
+
+    fun removeNameTerm(index: Int) {
+        val filter = _contentFilter.value
+        if (index in filter.nameTerms.indices) {
+            _contentFilter.value = filter.copy(nameTerms = filter.nameTerms.filterIndexed { i, _ -> i != index })
+        }
     }
 
     private fun dropLabelKeyword() {
@@ -521,8 +531,9 @@ class SearchViewModel @Inject constructor(
     ) { on, userId, _ -> on to userId }
         .flatMapLatest { (on, userId) ->
             if (!on) flowOf(RankStep(false, emptyList()))
-            else combine(_query, labelSearch) { q, labels -> if (labels) "" else q.trim() }.distinctUntilChanged().flatMapLatest { q ->
-                // A quoted or `name:` term asks for that exact text only, so neither content nor theme search runs.
+            else combine(_query, labelSearch, namePills) { q, labels, names -> if (labels || names) "" else q.trim() }.distinctUntilChanged().flatMapLatest { q ->
+                // A quoted or `name:` term, or a file-name pill, asks for that exact text only, so neither content nor
+                // theme search runs.
                 if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.isExact(q)) flowOf(RankStep(false, emptyList()))
                 else flow {
                     emit(RankStep(true, null))
@@ -866,6 +877,18 @@ class SearchViewModel @Inject constructor(
                     _contentFilter.value = term.applyTo(current)
                 }
         }
+        // A complete `name:` term at the end of the text becomes a file-name pill and leaves the text: at once
+        // when a space closes it, otherwise once typing pauses. Only for the text still in the field.
+        viewModelScope.launch {
+            _query.map { q -> q to SearchQuery.trailingName(q) }
+                .debounce { (_, name) -> if (name == null || name.ended) 0L else NAME_PARTIAL_SETTLE_MS }
+                .collect { (q, name) ->
+                    if (name == null || q != _query.value || typingLabel(q)) return@collect
+                    val filter = _contentFilter.value
+                    _query.value = name.rest
+                    if (name.text !in filter.nameTerms) _contentFilter.value = filter.copy(nameTerms = filter.nameTerms + name.text)
+                }
+        }
         // A query that settles on a category's whole name selects that chip, exactly as a tap on the
         // rail would, and the words that spelled it leave the text. Only while no chip is picked, and
         // only for the text still in the field, so clearing the pill never brings it back.
@@ -1091,5 +1114,9 @@ class SearchViewModel @Inject constructor(
 
         /** Settle delay before a typed "labels:<name>" becomes the label pill, the same as the other pills. */
         const val LABEL_SETTLE_MS = 700L
+
+        /** Settle delay before a typed `name:` term no space has closed yet becomes the file-name pill: the
+         *  name may still be growing, so it waits as long as a partial month does. */
+        const val NAME_PARTIAL_SETTLE_MS = DATE_PARTIAL_SETTLE_MS
     }
 }

@@ -2508,6 +2508,7 @@
     <string name="label_section_title">Labels</string>
     <string name="label_add_hint">Label toevoegen</string>
     <string name="label_remove_cd">Label %1$s verwijderen</string>
+    <string name="search_name_remove_cd">Bestandsnaam %1$s verwijderen</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d van %2$d label</item>
         <item quantity="other">%1$d van %2$d labels</item>
