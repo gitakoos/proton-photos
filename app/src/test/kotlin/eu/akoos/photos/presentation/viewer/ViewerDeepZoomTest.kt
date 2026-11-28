@@ -252,8 +252,33 @@ class ViewerDeepZoomTest {
     }
 
     @Test
-    fun `a HEIF is not read by region`() {
-        assertFalse(isRegionReadable("\u0000\u0000\u0000\u0018ftypheic".toByteArray(Charsets.US_ASCII)))
+    fun `a HEIF is read by region from Android 9`() {
+        assertTrue(isRegionReadable("\u0000\u0000\u0000\u0018ftypheic".toByteArray(Charsets.US_ASCII), sdk = 28))
+    }
+
+    @Test
+    fun `a HEIF is not read by region before Android 9`() {
+        assertFalse(isRegionReadable("\u0000\u0000\u0000\u0018ftypheic".toByteArray(Charsets.US_ASCII), sdk = 27))
+    }
+
+    @Test
+    fun `a HEIF image sequence is not read by region`() {
+        assertFalse(isRegionReadable("\u0000\u0000\u0000\u0018ftypmsf1".toByteArray(Charsets.US_ASCII), sdk = 34))
+    }
+
+    @Test
+    fun `an AVIF is read by region from Android 14`() {
+        assertTrue(isRegionReadable("\u0000\u0000\u0000\u001Cftypavif".toByteArray(Charsets.US_ASCII), sdk = 34))
+    }
+
+    @Test
+    fun `an AVIF is not read by region before Android 14`() {
+        assertFalse(isRegionReadable("\u0000\u0000\u0000\u001Cftypavif".toByteArray(Charsets.US_ASCII), sdk = 33))
+    }
+
+    @Test
+    fun `an animated AVIF is not read by region`() {
+        assertFalse(isRegionReadable("\u0000\u0000\u0000\u001Cftypavis".toByteArray(Charsets.US_ASCII), sdk = 34))
     }
 
     @Test

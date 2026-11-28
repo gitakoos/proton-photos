@@ -259,8 +259,8 @@ private class TileCache(private val budgetBytes: Long) {
 
 /**
  * What the deep zoom needs to know about a photo before reading any of it: its upright size and EXIF
- * orientation, read from the file's header. Only JPEG, PNG and still WebP qualify, the formats whose stored
- * pixels and orientation the region decode reads alike.
+ * orientation, read from the file's header. Only the still formats the region decode reads qualify
+ * ([isRegionReadable]); it hands back the stored pixels, which the EXIF orientation turns upright as it does the base.
  */
 internal class DeepZoomInfo(
     val source: Uri,
@@ -594,8 +594,12 @@ private fun tileBudgetBytes(context: Context, container: IntSize): Long {
     return container.width.toLong() * container.height * 4L * screens
 }
 
-/** Whether a file starting with [header] is a JPEG, PNG or still WebP; an animated WebP is drawn as it plays. */
-internal fun isRegionReadable(header: ByteArray): Boolean {
+/**
+ * Whether a file starting with [header] is a still image the region decode reads on [sdk]: a JPEG, PNG or still
+ * WebP, a still HEIF from Android 9 and a still AVIF from Android 14. An animated WebP or an image sequence is drawn
+ * as it plays.
+ */
+internal fun isRegionReadable(header: ByteArray, sdk: Int = Build.VERSION.SDK_INT): Boolean {
     fun at(i: Int) = header.getOrNull(i)?.toInt()?.and(0xFF)
     val jpeg = at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF
     val png = at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47
@@ -603,7 +607,14 @@ internal fun isRegionReadable(header: ByteArray): Boolean {
         String(header, 8, 4, Charsets.US_ASCII) == "WEBP"
     val animated = webp && header.size >= 21 && String(header, 12, 4, Charsets.US_ASCII) == "VP8X" &&
         (at(20) ?: 0) and WEBP_ANIMATION_FLAG != 0
-    return jpeg || png || (webp && !animated)
+    val brand = if (header.size >= 12 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp") {
+        String(header, 8, 4, Charsets.US_ASCII)
+    } else {
+        ""
+    }
+    val heif = brand in HEIF_STILL_BRANDS && sdk >= Build.VERSION_CODES.P
+    val avif = brand == AVIF_STILL_BRAND && sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    return jpeg || png || (webp && !animated) || heif || avif
 }
 
 /**
@@ -693,6 +704,10 @@ private const val WEBP_ANIMATION_FLAG = 0x02
 
 /** Enough of the file to tell the format and, for a WebP, whether it is animated. */
 private const val HEADER_BYTES = 21
+
+/** The major brands of a still HEIF image; `msf1`, `hevc` and `avis` mark sequences. */
+private val HEIF_STILL_BRANDS = setOf("heic", "heix", "mif1")
+private const val AVIF_STILL_BRAND = "avif"
 
 private fun readHeader(input: java.io.InputStream): ByteArray {
     val buffer = ByteArray(HEADER_BYTES)
