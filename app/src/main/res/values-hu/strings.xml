@@ -2185,6 +2185,8 @@
     <string name="collage_tab_layout">Elrendezés</string>
     <string name="collage_tab_ratio">Arány</string>
     <string name="collage_trim_for_grid">Távolíts el %1$d elemet a rács elrendezéshez</string>
+    <string name="collage_corners">Sarkok</string>
+    <string name="collage_size">Méret</string>
     <!-- GIF maker -->
     <string name="action_make_gif">GIF készítése</string>
     <string name="gif_maker_title">GIF-készítő</string>

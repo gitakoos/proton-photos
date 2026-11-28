@@ -2303,6 +2303,8 @@
     <string name="collage_tab_layout">Układ</string>
     <string name="collage_tab_ratio">Proporcje</string>
     <string name="collage_trim_for_grid">Usuń %1$d, aby przejść do układu siatki</string>
+    <string name="collage_corners">Rogi</string>
+    <string name="collage_size">Rozmiar</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Utwórz GIF</string>
     <string name="gif_maker_title">Kreator GIF-ów</string>

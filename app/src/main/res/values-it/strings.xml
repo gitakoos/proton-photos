@@ -2225,6 +2225,8 @@
     <string name="collage_tab_layout">Disposizione</string>
     <string name="collage_tab_ratio">Proporzioni</string>
     <string name="collage_trim_for_grid">Rimuovine %1$d per passare alla griglia</string>
+    <string name="collage_corners">Angoli</string>
+    <string name="collage_size">Dimensione</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Crea GIF</string>
     <string name="gif_maker_title">Creatore di GIF</string>

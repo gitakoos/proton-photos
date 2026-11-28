@@ -2186,6 +2186,8 @@
     <string name="collage_tab_layout">Layout</string>
     <string name="collage_tab_ratio">Seitenverhältnis</string>
     <string name="collage_trim_for_grid">%1$d entfernen, um zum Rasterlayout zu wechseln</string>
+    <string name="collage_corners">Ecken</string>
+    <string name="collage_size">Größe</string>
     <!-- GIF maker -->
     <string name="action_make_gif">GIF erstellen</string>
     <string name="gif_maker_title">GIF-Ersteller</string>

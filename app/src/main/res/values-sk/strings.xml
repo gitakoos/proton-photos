@@ -2313,6 +2313,8 @@
     <string name="collage_tab_layout">Rozloženie</string>
     <string name="collage_tab_ratio">Pomer strán</string>
     <string name="collage_trim_for_grid">Odstráňte %1$d na prepnutie na mriežku</string>
+    <string name="collage_corners">Zaoblenie</string>
+    <string name="collage_size">Veľkosť</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Vytvoriť GIF</string>
     <string name="gif_maker_title">Tvorba GIFu</string>

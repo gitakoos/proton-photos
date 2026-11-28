@@ -2559,6 +2559,8 @@
     <string name="collage_bg_blur">Blur</string>
     <string name="collage_drop_remove">Release to remove from the collage</string>
     <string name="collage_trim_for_grid">Remove %1$d to switch to a grid layout</string>
+    <string name="collage_corners">Corners</string>
+    <string name="collage_size">Size</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Make GIF</string>
     <string name="gif_maker_title">GIF maker</string>

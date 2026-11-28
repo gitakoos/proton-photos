@@ -67,10 +67,12 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.ContentScale
@@ -108,8 +110,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.common.AppModalSheet
+import eu.akoos.photos.presentation.common.blurSmallCopy
 import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.IconBubble
+import eu.akoos.photos.presentation.common.PrimaryButton
+import eu.akoos.photos.presentation.common.SecondaryButton
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg0
 import eu.akoos.photos.presentation.theme.Bg1
@@ -121,6 +127,7 @@ import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBgOpaque
 import eu.akoos.photos.presentation.theme.PillBorder
+import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.pillShape
 import kotlin.math.roundToInt
 
@@ -295,9 +302,20 @@ fun CollageScreen(
                     CollageTab.ASPECT -> AspectRow(selected = state.aspect, onPick = viewModel::setAspect)
                     CollageTab.BORDER -> {
                         BackgroundToggle(background = state.background, onSelect = viewModel::setBackground)
-                        // Freeform photos are placed by hand, so a between-cells gap does not apply.
+                        // Freeform photos are placed by hand, so the cell gap and corners do not apply.
                         if (!state.isFreeform) {
-                            SpacingSlider(value = state.spacing, onChange = viewModel::setSpacing)
+                            BorderSlider(
+                                label = stringResource(R.string.collage_spacing),
+                                value = state.spacing,
+                                valueRange = 0f..CollageViewModel.MAX_SPACING,
+                                onChange = viewModel::setSpacing,
+                            )
+                            BorderSlider(
+                                label = stringResource(R.string.collage_corners),
+                                value = state.corners.toFloat(),
+                                valueRange = 0f..COLLAGE_CORNER_MAX.toFloat(),
+                                onChange = { viewModel.setCorners(it.roundToInt()) },
+                            )
                         }
                         if (state.background == CollageBackground.COLOR) {
                             GroutColorRow(selected = state.groutColor, onPick = viewModel::setGroutColor)
@@ -309,12 +327,10 @@ fun CollageScreen(
         }
 
         if (showSaveConfirm) {
-            ConfirmDialog(
-                title = stringResource(R.string.collage_save_confirm),
-                message = null,
-                confirmLabel = stringResource(R.string.collage_save),
-                dismissLabel = stringResource(R.string.cancel),
-                onConfirm = {
+            CollageSaveSheet(
+                edge = state.exportEdge,
+                onEdge = viewModel::setExportEdge,
+                onSave = {
                     showSaveConfirm = false
                     viewModel.export()
                 },
@@ -429,62 +445,41 @@ private fun CollageCells(
     val cellRects = remember(template, state.items, canvasWpx, canvasHpx, gapPx) {
         template.cells.mapIndexedNotNull { i, c ->
             val item = state.items.getOrNull(i) ?: return@mapIndexedNotNull null
-            val l = canvasWpx * c.left + gapPx / 2f
-            val t = canvasHpx * c.top + gapPx / 2f
-            item.collageKey() to Rect(l, t, l + (canvasWpx * c.width - gapPx), t + (canvasHpx * c.height - gapPx))
+            val px = collageCellPixels(c, canvasWpx, canvasHpx, gapPx)
+            item.collageKey() to Rect(px.left, px.top, px.right, px.bottom)
         }
     }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     val hoverKey = dragKey?.let { dk -> cellRects.firstOrNull { it.second.contains(dragPos) && it.first != dk }?.first }
     val draggingOutside = dragKey != null && canRemove && cellRects.none { it.second.contains(dragPos) }
-    val firstBitmap = state.items.firstOrNull()?.let { state.previews[it.collageKey()] }
     Box(modifier.background(Color(state.groutColor))) {
-        if (background == CollageBackground.BLUR && firstBitmap != null) {
-            val bg = firstBitmap.asImageBitmap()
-            // A blurred cover of the first photo behind everything: it fills the gaps and shows behind
-            // any zoomed-out photo, replacing the flat colour.
-            Canvas(Modifier.fillMaxSize().blur(28.dp)) {
-                val iw = bg.width.toFloat()
-                val ih = bg.height.toFloat()
-                if (iw > 0f && ih > 0f) {
-                    val cover = maxOf(size.width / iw, size.height / ih)
-                    val dw = iw * cover
-                    val dh = ih * cover
-                    drawImage(
-                        image = bg,
-                        dstOffset = IntOffset(
-                            ((size.width - dw) / 2f).roundToInt(),
-                            ((size.height - dh) / 2f).roundToInt(),
-                        ),
-                        dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
-                    )
-                }
-            }
-        }
+        CollageBlurBackdrop(state, background)
         template.cells.forEachIndexed { index, c ->
             val item = state.items.getOrNull(index) ?: return@forEachIndexed
             val key = item.collageKey()
             val bitmap = state.previews[key]
             val transform = state.transforms[key] ?: CollageCellTransform()
-            val cellW = (canvasWidth * c.width - gap).coerceAtLeast(1.dp)
-            val cellH = (canvasHeight * c.height - gap).coerceAtLeast(1.dp)
-            val cellWpx = with(density) { cellW.toPx() }
-            val cellHpx = with(density) { cellH.toPx() }
-            val cellLeftPx = canvasWpx * c.left + gapPx / 2f
-            val cellTopPx = canvasHpx * c.top + gapPx / 2f
+            val px = collageCellPixels(c, canvasWpx, canvasHpx, gapPx)
+            val cellWpx = px.width.coerceAtLeast(1f)
+            val cellHpx = px.height.coerceAtLeast(1f)
+            val cellW = with(density) { cellWpx.toDp() }
+            val cellH = with(density) { cellHpx.toDp() }
+            val cellLeftPx = px.left
+            val cellTopPx = px.top
             val imageAspect = if (bitmap != null && bitmap.height > 0) {
                 bitmap.width.toFloat() / bitmap.height.toFloat()
             } else {
                 1f
             }
             val cellAspect = if (cellHpx > 0f) cellWpx / cellHpx else 1f
+            val cellShape = RoundedCornerShape(collageCornerRadiusPx(state.corners, canvasWpx, canvasHpx, cellWpx, cellHpx))
 
             Box(
                 Modifier
-                    .offset(x = canvasWidth * c.left + gap / 2, y = canvasHeight * c.top + gap / 2)
+                    .offset(x = with(density) { px.left.toDp() }, y = with(density) { px.top.toDp() })
                     .size(width = cellW, height = cellH)
-                    .clipToBounds()
+                    .clip(cellShape)
                     .pointerInput(key, bitmap) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             onTransform(key, zoom, pan.x / cellWpx, pan.y / cellHpx, imageAspect, cellAspect)
@@ -543,7 +538,7 @@ private fun CollageCells(
                     Box(Modifier.fillMaxSize().background(Bg2))
                 }
                 if (key == hoverKey || key == state.focusedKey) {
-                    Box(Modifier.fillMaxSize().border(3.dp, Accent))
+                    Box(Modifier.fillMaxSize().border(3.dp, Accent, cellShape))
                 }
             }
         }
@@ -613,28 +608,8 @@ private fun CollageFreeformCanvas(
     val density = LocalDensity.current
     val canvasWpx = with(density) { canvasWidth.toPx() }
     val canvasHpx = with(density) { canvasHeight.toPx() }
-    val firstBitmap = state.items.firstOrNull()?.let { state.previews[it.collageKey()] }
     Box(modifier.background(Color(state.groutColor)).clipToBounds()) {
-        if (background == CollageBackground.BLUR && firstBitmap != null) {
-            val bg = firstBitmap.asImageBitmap()
-            Canvas(Modifier.fillMaxSize().blur(28.dp)) {
-                val iw = bg.width.toFloat()
-                val ih = bg.height.toFloat()
-                if (iw > 0f && ih > 0f) {
-                    val cover = maxOf(size.width / iw, size.height / ih)
-                    val dw = iw * cover
-                    val dh = ih * cover
-                    drawImage(
-                        image = bg,
-                        dstOffset = IntOffset(
-                            ((size.width - dw) / 2f).roundToInt(),
-                            ((size.height - dh) / 2f).roundToInt(),
-                        ),
-                        dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
-                    )
-                }
-            }
-        }
+        CollageBlurBackdrop(state, background)
         state.items
             .sortedBy { state.freeformTransforms[it.collageKey()]?.z ?: 0 }
             .forEach { item ->
@@ -687,20 +662,26 @@ private fun CollageFreeformCanvas(
     }
 }
 
-/** The gap-between-photos slider (Collage mode). */
+/** A labelled slider on the Border tab (spacing, corners). */
 @Composable
-private fun SpacingSlider(value: Float, onChange: (Float) -> Unit) {
+private fun BorderSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    steps: Int = 0,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(stringResource(R.string.collage_spacing), color = FgDim, fontSize = 12.5.sp)
+        Text(label, color = FgDim, fontSize = 12.5.sp)
         Slider(
             value = value,
             onValueChange = onChange,
-            valueRange = 0f..CollageViewModel.MAX_SPACING,
-            steps = 5,
+            valueRange = valueRange,
+            steps = steps,
             colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
             modifier = Modifier.weight(1f),
         )
@@ -891,23 +872,104 @@ private fun BackgroundToggle(background: CollageBackground, onSelect: (CollageBa
     }
 }
 
+/** The save drawer: the long side to save at, then Cancel / Save. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollageSaveSheet(
+    edge: Int,
+    onEdge: (Int) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppModalSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SheetBg,
+        scrimColor = Color.Black.copy(alpha = 0.5f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                stringResource(R.string.collage_save_confirm),
+                color = FgPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.collage_size), color = FgDim, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    COLLAGE_EXPORT_EDGES.forEach { px ->
+                        PillButton(selected = px == edge, onClick = { onEdge(px) }) {
+                            Text(
+                                px.toString(),
+                                color = if (px == edge) Accent else FgPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SecondaryButton(stringResource(R.string.cancel), onDismiss, modifier = Modifier.weight(1f))
+                PrimaryButton(stringResource(R.string.collage_save), onSave, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 /** The border colour swatches (Border tab). */
 @Composable
 private fun GroutColorRow(selected: Int, onPick: (Int) -> Unit) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        items(GROUT_COLORS) { value ->
+        GROUT_COLORS.forEach { value ->
             val argb = value.toInt()
             val isSelected = argb == selected
             Box(
                 Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .background(Color(value), CircleShape)
                     .border(if (isSelected) 2.dp else 0.5.dp, if (isSelected) Accent else PillBorder, CircleShape)
                     .clickable { onPick(argb) },
+            )
+        }
+    }
+}
+
+/**
+ * With the Blur background, the softened small copy of the first photo the save draws, stretched to cover
+ * the canvas: it fills the gaps and shows behind any zoomed-out photo, as in the saved collage.
+ */
+@Composable
+private fun CollageBlurBackdrop(state: CollageUiState, background: CollageBackground) {
+    val firstBitmap = state.items.firstOrNull()?.let { state.previews[it.collageKey()] }
+    val blurSide = (state.exportEdge / 10f).coerceIn(96f, 320f)
+    val backdrop = remember(firstBitmap, blurSide, background) {
+        if (background == CollageBackground.BLUR && firstBitmap != null) blurSmallCopy(firstBitmap, blurSide, softened = true)?.asImageBitmap() else null
+    }
+    val bg = backdrop ?: return
+    Canvas(Modifier.fillMaxSize()) {
+        val iw = bg.width.toFloat()
+        val ih = bg.height.toFloat()
+        if (iw > 0f && ih > 0f) {
+            val cover = maxOf(size.width / iw, size.height / ih)
+            val dw = iw * cover
+            val dh = ih * cover
+            drawImage(
+                image = bg,
+                dstOffset = IntOffset(((size.width - dw) / 2f).roundToInt(), ((size.height - dh) / 2f).roundToInt()),
+                dstSize = IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)),
             )
         }
     }

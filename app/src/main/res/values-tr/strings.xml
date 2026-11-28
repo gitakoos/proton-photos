@@ -2444,6 +2444,8 @@
     <string name="collage_bg_blur">Bulanıklık</string>
     <string name="collage_drop_remove">Kolajdan kaldırmak için bırak</string>
     <string name="collage_trim_for_grid">Izgara düzenine geçmek için %1$d öğeyi kaldır</string>
+    <string name="collage_corners">Köşeler</string>
+    <string name="collage_size">Boyut</string>
     <string name="action_make_gif">GIF yap</string>
     <string name="gif_maker_title">GIF oluşturucu</string>
     <string name="gif_maker_aspect_original">Orijinal</string>

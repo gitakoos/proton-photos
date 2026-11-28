@@ -2210,6 +2210,8 @@
     <string name="collage_tab_layout">Indeling</string>
     <string name="collage_tab_ratio">Verhouding</string>
     <string name="collage_trim_for_grid">Verwijder %1$d om naar een rasterindeling over te schakelen</string>
+    <string name="collage_corners">Hoeken</string>
+    <string name="collage_size">Grootte</string>
     <!-- GIF maker -->
     <string name="action_make_gif">GIF maken</string>
     <string name="gif_maker_title">GIF-maker</string>

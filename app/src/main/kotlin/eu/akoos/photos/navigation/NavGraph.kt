@@ -2202,6 +2202,10 @@ fun NavGraph(
                     metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
                     navController.navigate(Screen.MetadataEditor.route)
                 },
+                onCreateCollage = { selection ->
+                    collageItems = selection
+                    navController.navigate(Screen.Collage.route)
+                },
                 onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
                 onOpenAlbum = { album ->
                     selectedAlbum = album

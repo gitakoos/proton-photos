@@ -24,6 +24,9 @@
 
 package eu.akoos.photos.presentation.search
 
+import eu.akoos.photos.presentation.collage.COLLAGE_MAX_PHOTOS
+import eu.akoos.photos.presentation.collage.COLLAGE_MIN_PHOTOS
+import eu.akoos.photos.presentation.collage.isVideo
 import eu.akoos.photos.presentation.common.snackbarAboveBars
 import eu.akoos.photos.presentation.common.snackbarObstacle
 import android.app.Activity
@@ -89,6 +92,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.OfflinePin
@@ -253,6 +257,8 @@ fun SearchScreen(
     onRowPhotoClick: (List<GalleryItem>, Int) -> Unit = onPhotoClick,
     /** Opens the date + place editor for the current selection, matching the timeline's entry. */
     onEditMetadata: (items: List<GalleryItem>) -> Unit = {},
+    /** Opens the collage editor with the selected photos. */
+    onCreateCollage: (items: List<GalleryItem>) -> Unit = {},
     /** Opens a matched person's page from the name suggestion row. */
     onOpenPerson: (Long) -> Unit = {},
     /** Opens one of the user's own cloud albums, from the Albums row or the album name matches. */
@@ -738,6 +744,7 @@ fun SearchScreen(
             favoriteIds = favoriteIds,
             resultsGridState = resultsGridState,
             onEditMetadata = onEditMetadata,
+            onCreateCollage = onCreateCollage,
         )
     }
 
@@ -1366,6 +1373,7 @@ private fun BoxScope.SearchSelectionLayer(
     favoriteIds: Set<String>,
     resultsGridState: LazyGridState,
     onEditMetadata: (items: List<GalleryItem>) -> Unit,
+    onCreateCollage: (items: List<GalleryItem>) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -1532,6 +1540,15 @@ private fun BoxScope.SearchSelectionLayer(
                     icon = Icons.Default.EditNote,
                     label = stringResource(R.string.metadata_editor_edit_metadata),
                     onClick = { onEditMetadata(selectedItems.toList()) },
+                )
+            )
+        }
+        if (selectedItems.count { !it.isVideo() } in COLLAGE_MIN_PHOTOS..COLLAGE_MAX_PHOTOS) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.GridView,
+                    label = stringResource(R.string.collage_create),
+                    onClick = { onCreateCollage(selectedItems.toList()) },
                 )
             )
         }

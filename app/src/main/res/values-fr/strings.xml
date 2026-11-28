@@ -2193,6 +2193,8 @@
     <string name="collage_tab_layout">Disposition</string>
     <string name="collage_tab_ratio">Proportions</string>
     <string name="collage_trim_for_grid">Retirez %1$d pour passer en disposition grille</string>
+    <string name="collage_corners">Coins</string>
+    <string name="collage_size">Taille</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Créer un GIF</string>
     <string name="gif_maker_title">Créateur de GIF</string>

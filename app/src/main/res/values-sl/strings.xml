@@ -2308,6 +2308,8 @@
     <string name="collage_tab_layout">Postavitev</string>
     <string name="collage_tab_ratio">Razmerje</string>
     <string name="collage_trim_for_grid">Odstranite %1$d za preklop na mrežno postavitev</string>
+    <string name="collage_corners">Zaobljenost</string>
+    <string name="collage_size">Velikost</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Ustvarite GIF</string>
     <string name="gif_maker_title">Ustvarjalnik GIF-ov</string>

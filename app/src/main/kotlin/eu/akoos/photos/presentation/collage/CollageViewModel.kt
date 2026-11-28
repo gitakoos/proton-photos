@@ -27,6 +27,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -73,11 +77,11 @@ internal fun GalleryItem.isVideo(): Boolean {
     return mime.startsWith("video/", ignoreCase = true)
 }
 
-/** Preview long side for [count] photos, at most the export's, in the decode's power-of-two steps. */
+/** Preview long side for [count] photos, in the decode's power-of-two steps. */
 internal fun collagePreviewMaxPx(count: Int): Int = when {
-    count <= 2 -> CollageViewModel.EXPORT_MAX_PX
+    count <= 2 -> CollageViewModel.PREVIEW_MAX_PX
     count <= 4 -> 2048
-    count <= COLLAGE_MAX_PHOTOS -> 1536
+    count <= 6 -> 1536
     else -> CollageViewModel.PREVIEW_MIN_PX
 }
 
@@ -191,7 +195,9 @@ data class CollageUiState(
     val previews: Map<String, Bitmap> = emptyMap(),
     val transforms: Map<String, CollageCellTransform> = emptyMap(),
     val freeformTransforms: Map<String, FreeformTransform> = emptyMap(),
-    val spacing: Float = 0f,
+    val spacing: Float = CollageViewModel.DEFAULT_SPACING,
+    val corners: Int = 0,
+    val exportEdge: Int = COLLAGE_EXPORT_EDGE,
     val groutColor: Int = android.graphics.Color.WHITE,
     val background: CollageBackground = CollageBackground.COLOR,
     val name: String = "Collage",
@@ -242,6 +248,10 @@ class CollageViewModel @Inject constructor(
     val state: StateFlow<CollageUiState> = _state.asStateFlow()
 
     private var loaded = false
+
+    private val cornerCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    }
 
     /** Load the selected photos once (survives recomposition / config changes via the guard). */
     fun load(selected: List<GalleryItem>) {
@@ -303,7 +313,15 @@ class CollageViewModel @Inject constructor(
     fun setName(name: String) = _state.update { it.copy(name = name) }
 
     /** Gap between cells, as a fraction of the shorter output side (0 = edge-to-edge). */
-    fun setSpacing(value: Float) = _state.update { it.copy(spacing = value.coerceIn(0f, MAX_SPACING)) }
+    fun setSpacing(value: Float) = _state.update { it.copy(spacing = (value.coerceIn(0f, MAX_SPACING) * 1000f).roundToInt() / 1000f) }
+
+    /** Round each cell's corners, by a slider level (see [collageCornerRadiusPx]). */
+    fun setCorners(level: Int) = _state.update { it.copy(corners = level.coerceIn(0, COLLAGE_CORNER_MAX)) }
+
+    /** The long side the collage is saved at, one of [COLLAGE_EXPORT_EDGES]. */
+    fun setExportEdge(edge: Int) = _state.update { s ->
+        if (edge in COLLAGE_EXPORT_EDGES) s.copy(exportEdge = edge) else s
+    }
 
     /** The colour of the gaps between cells and the outer border (an ARGB int). */
     fun setGroutColor(color: Int) = _state.update { it.copy(groutColor = color) }
@@ -522,7 +540,7 @@ class CollageViewModel @Inject constructor(
             val ok = runCatching {
                 val userId = accountManager.getPrimaryUserId().first()
                 withTimeoutOrNull(EXPORT_TIMEOUT_MS) {
-                    renderAndSave(s.items, template, s.renderRatio, s.transforms, s.freeformTransforms, s.spacing, s.groutColor, s.background, s.name, userId)
+                    renderAndSave(s, template, userId)
                 } ?: run { Log.w(TAG, "export: timed out after ${EXPORT_TIMEOUT_MS}ms"); false }
             }.getOrElse { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -573,18 +591,15 @@ class CollageViewModel @Inject constructor(
     /** Draw every cell into one output bitmap, decoding each original ONE AT A TIME and recycling it
      *  before the next, then persist the result. Returns true on a successful save. */
     private suspend fun renderAndSave(
-        items: List<GalleryItem>,
+        s: CollageUiState,
         template: CollageTemplate,
-        ratio: Float,
-        transforms: Map<String, CollageCellTransform>,
-        freeform: Map<String, FreeformTransform>,
-        spacing: Float,
-        groutColor: Int,
-        background: CollageBackground,
-        name: String,
         userId: UserId?,
     ): Boolean = withContext(Dispatchers.IO) {
-        val (outW, outH) = outputSize(ratio)
+        val items = s.items
+        val transforms = s.transforms
+        val freeform = s.freeformTransforms
+        val edge = s.exportEdge
+        val (outW, outH) = collageOutputSize(s.renderRatio, edge)
         val out = try {
             Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         } catch (e: OutOfMemoryError) {
@@ -593,16 +608,16 @@ class CollageViewModel @Inject constructor(
         val canvas = android.graphics.Canvas(out)
         // The grout shows in the gaps and as the outer border when spacing is on; when it is off the
         // cells cover it edge-to-edge, so it also just fills any hairline seam.
-        canvas.drawColor(groutColor)
+        canvas.drawColor(s.groutColor)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         // A missing UserId only blocks cloud-only downloads; local decodes ignore it and a guest has
         // only local cells, so the nullable id is passed straight through.
         // Blur background: a blurred cover of the first photo behind everything, so the gaps and any
         // zoomed-out cell sit on a frosted backdrop instead of the flat colour.
-        if (background == CollageBackground.BLUR) {
+        if (s.background == CollageBackground.BLUR) {
             val firstBmp = items.firstOrNull()?.let { bitmapSource.fullRes(it, userId, 1600) }
             if (firstBmp != null) {
-                drawBlurredCover(canvas, paint, firstBmp, 0f, 0f, outW.toFloat(), outH.toFloat())
+                drawBlurredCover(canvas, paint, firstBmp, 0f, 0f, outW.toFloat(), outH.toFloat(), softened = true)
                 firstBmp.recycle()
             }
         }
@@ -611,38 +626,40 @@ class CollageViewModel @Inject constructor(
             val ordered = items.sortedBy { freeform[it.collageKey()]?.z ?: 0 }
             ordered.forEachIndexed { drawIndex, item ->
                 val t = freeform[item.collageKey()] ?: FreeformTransform()
-                val need = (t.scale * outW).roundToInt().coerceIn(256, EXPORT_MAX_PX)
+                val need = (t.scale * outW).roundToInt().coerceIn(256, edge)
                 val bmp = bitmapSource.fullRes(item, userId, need) ?: return@forEachIndexed
                 drawFreeformItem(canvas, paint, bmp, t, outW.toFloat(), outH.toFloat())
                 bmp.recycle()
                 _state.update { it.copy(exportProgress = (drawIndex + 1f) / items.size.coerceAtLeast(1)) }
             }
         } else {
-            val gap = spacing * minOf(outW, outH)
+            val gap = s.spacing * minOf(outW, outH)
             template.cells.forEachIndexed { index, cell ->
                 val item = items.getOrNull(index) ?: return@forEachIndexed
-                val left = cell.left * outW + gap / 2f
-                val top = cell.top * outH + gap / 2f
-                val cellW = cell.width * outW - gap
-                val cellH = cell.height * outH - gap
+                val px = collageCellPixels(cell, outW.toFloat(), outH.toFloat(), gap)
+                val left = px.left
+                val top = px.top
+                val cellW = px.width
+                val cellH = px.height
                 if (cellW < 1f || cellH < 1f) return@forEachIndexed
                 val transform = transforms[item.collageKey()] ?: CollageCellTransform()
-                if (drawCellFromOriginal(canvas, paint, item, userId, left, top, cellW, cellH, transform)) {
+                val radius = collageCornerRadiusPx(s.corners, outW.toFloat(), outH.toFloat(), cellW, cellH)
+                if (drawCellFromOriginal(canvas, paint, item, userId, left, top, cellW, cellH, radius, transform)) {
                     _state.update { it.copy(exportProgress = (index + 1f) / template.cellCount) }
                     return@forEachIndexed
                 }
-                val need = (maxOf(cellW, cellH) * transform.scale).roundToInt().coerceIn(256, EXPORT_MAX_PX)
+                val need = (maxOf(cellW, cellH) * transform.scale).roundToInt().coerceIn(256, edge)
                 val bmp = bitmapSource.fullRes(item, userId, need)
                 if (bmp == null) {
                     Log.w(TAG, "export: cell $index fullRes returned null")
                     return@forEachIndexed
                 }
-                drawCell(canvas, paint, bmp, left, top, cellW, cellH, transform)
+                drawCell(canvas, paint, bmp, left, top, cellW, cellH, radius, transform)
                 bmp.recycle()
                 _state.update { it.copy(exportProgress = (index + 1f) / template.cellCount) }
             }
         }
-        val saved = runCatching { saveToMediaStore(out, name) }.isSuccess
+        val saved = runCatching { saveToMediaStore(out, s.name) }.isSuccess
         out.recycle()
         saved
     }
@@ -687,6 +704,7 @@ class CollageViewModel @Inject constructor(
         top: Float,
         cellW: Float,
         cellH: Float,
+        radius: Float,
         transform: CollageCellTransform,
     ): Boolean {
         val uri = bitmapSource.originalUri(item, userId) ?: return false
@@ -694,10 +712,7 @@ class CollageViewModel @Inject constructor(
         val part = collageCellPart(info.upright, cellW, cellH, transform, EXPORT_SOURCE_MAX_PIXELS) ?: return true
         val bmp = readDeepZoomPart(context, info, part.region, part.sample) ?: return false
         val dst = android.graphics.RectF(left + part.dst.left, top + part.dst.top, left + part.dst.right, top + part.dst.bottom)
-        canvas.withSave {
-            clipRect(left, top, left + cellW, top + cellH)
-            drawBitmap(bmp, null, dst, paint)
-        }
+        canvas.withCellClip(left, top, cellW, cellH, radius) { drawBitmap(bmp, null, dst, paint) }
         bmp.recycle()
         return true
     }
@@ -712,6 +727,7 @@ class CollageViewModel @Inject constructor(
         top: Float,
         cellW: Float,
         cellH: Float,
+        radius: Float,
         transform: CollageCellTransform,
     ) {
         val iw = bmp.width.toFloat()
@@ -727,17 +743,38 @@ class CollageViewModel @Inject constructor(
             setScale(total, total)
             postTranslate(centerX - drawW / 2f, centerY - drawH / 2f)
         }
-        canvas.save()
-        canvas.clipRect(left, top, left + cellW, top + cellH)
-        canvas.drawBitmap(bmp, matrix, paint)
-        canvas.restore()
+        canvas.withCellClip(left, top, cellW, cellH, radius) { drawBitmap(bmp, matrix, paint) }
     }
 
-    /** Output pixel size for [ratio], long side bounded to [EXPORT_MAX_PX] to stay OOM-safe. */
-    private fun outputSize(ratio: Float): Pair<Int, Int> = if (ratio >= 1f) {
-        EXPORT_MAX_PX to (EXPORT_MAX_PX / ratio).roundToInt().coerceAtLeast(1)
-    } else {
-        (EXPORT_MAX_PX * ratio).roundToInt().coerceAtLeast(1) to EXPORT_MAX_PX
+    /**
+     * Runs [draw] clipped to the cell. With a [radius] it draws on a layer and cuts the corners away
+     * with an anti-aliased path, so the saved corners come out as smooth as the preview's.
+     */
+    private inline fun android.graphics.Canvas.withCellClip(
+        left: Float,
+        top: Float,
+        cellW: Float,
+        cellH: Float,
+        radius: Float,
+        draw: android.graphics.Canvas.() -> Unit,
+    ) {
+        val rect = RectF(left, top, left + cellW, top + cellH)
+        if (radius <= 0f) {
+            withSave {
+                clipRect(rect)
+                draw()
+            }
+            return
+        }
+        val layer = saveLayer(rect, null)
+        clipRect(rect)
+        draw()
+        val corners = Path().apply {
+            addRoundRect(rect, radius, radius, Path.Direction.CW)
+            fillType = Path.FillType.INVERSE_WINDING
+        }
+        drawPath(corners, cornerCutPaint)
+        restoreToCount(layer)
     }
 
     /** Insert a fresh JPEG into the device gallery (Pictures), mirroring the editor's local-copy save. */
@@ -777,9 +814,8 @@ class CollageViewModel @Inject constructor(
         /** The smallest preview long side, and the retry size when a larger decode fails. */
         const val PREVIEW_MIN_PX = 1024
 
-        /** Long-side cap for the exported collage: bounds the single output bitmap and each decoded
-         *  source so the render stays within the app's tight heap. */
-        const val EXPORT_MAX_PX = 2560
+        /** The largest preview long side, for a collage of two photos. */
+        const val PREVIEW_MAX_PX = 2560
         const val EXPORT_QUALITY = 92
 
         /** The most pixels of one photo the export reads for a cell, about 32 MB. */
@@ -794,7 +830,10 @@ class CollageViewModel @Inject constructor(
         const val FREEFORM_MAX_SCALE = 1.5f
 
         /** Widest gap between cells, as a fraction of the shorter side. */
-        const val MAX_SPACING = 0.06f
+        const val MAX_SPACING = 0.04f
+
+        /** The gap a new collage starts with, a hundredth of the shorter side as on the desktop. */
+        const val DEFAULT_SPACING = 0.01f
 
         private const val TAG = "CollageViewModel"
 

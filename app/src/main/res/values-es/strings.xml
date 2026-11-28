@@ -2226,6 +2226,8 @@
     <string name="collage_tab_layout">Diseño</string>
     <string name="collage_tab_ratio">Proporción</string>
     <string name="collage_trim_for_grid">Quita %1$d para cambiar a cuadrícula</string>
+    <string name="collage_corners">Esquinas</string>
+    <string name="collage_size">Tamaño</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Crear GIF</string>
     <string name="gif_maker_title">Creador de GIF</string>
