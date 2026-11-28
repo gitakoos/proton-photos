@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.FindDuplicatesUseCase.DuplicateGroup
@@ -110,10 +113,12 @@ import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.PillBorder
 import eu.akoos.photos.presentation.util.formatBytes
 import eu.akoos.photos.presentation.util.formatVideoTime
+import eu.akoos.photos.presentation.viewer.DeepZoomLayer
 import eu.akoos.photos.presentation.viewer.MetaRow
 import eu.akoos.photos.presentation.viewer.MetadataSection
 import eu.akoos.photos.presentation.viewer.formatExifDateTime
 import eu.akoos.photos.presentation.viewer.formatMsWithTime
+import eu.akoos.photos.presentation.viewer.deepZoomMaxScale
 import eu.akoos.photos.presentation.viewer.shownCoordinates
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.PhotoMetadata
@@ -127,6 +132,9 @@ private const val SETTLE_VELOCITY = 400f
 /** The longest side a copy is decoded to in the review, so an enlarged copy shows real detail while a very
  *  large photo cannot exhaust memory. */
 private const val REVIEW_DECODE_EDGE = 3072
+
+private val REVIEW_PAD_H = 20.dp
+private val REVIEW_PAD_V = 12.dp
 
 /**
  * Full-screen review of one duplicate group. A pager swipes the copies at full resolution above a
@@ -178,7 +186,11 @@ internal fun DuplicateGroupReview(
     // so swiping to the next copy always opens it fitted.
     var zoom by remember { mutableStateOf(PhotoZoom()) }
     var photoViewSize by remember { mutableStateOf(Size.Zero) }
-    LaunchedEffect(pagerState.settledPage) { zoom = PhotoZoom() }
+    var maxZoom by remember { mutableFloatStateOf(MAX_REVIEW_ZOOM) }
+    LaunchedEffect(pagerState.settledPage) {
+        zoom = PhotoZoom()
+        maxZoom = MAX_REVIEW_ZOOM
+    }
     // A selection covering every copy comes only from the list's Delete group; this overlay deletes
     // extras and always keeps one, so such a selection is deleted from the list instead.
     val canDelete = !isDeleting && selected.isNotEmpty() && selected.size < allIds.size
@@ -342,7 +354,7 @@ internal fun DuplicateGroupReview(
                         .onSizeChanged { photoViewSize = Size(it.width.toFloat(), it.height.toFloat()) }
                         .then(
                             if (onThisPage) {
-                                Modifier.photoZoomGestures({ zoom }, { photoViewSize }, { zoom = it })
+                                Modifier.photoZoomGestures({ zoom }, { photoViewSize }, { maxZoom }) { zoom = it }
                             } else {
                                 Modifier
                             },
@@ -372,7 +384,7 @@ internal fun DuplicateGroupReview(
                                 },
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
                             )
                         }
                         if (fullResUri != null) {
@@ -383,7 +395,7 @@ internal fun DuplicateGroupReview(
                                 },
                                 contentDescription = null,
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
                             )
                         }
                         if (thumbModel == null && fullResUri == null) {
@@ -394,6 +406,26 @@ internal fun DuplicateGroupReview(
                                 modifier = Modifier.size(40.dp),
                             )
                         }
+                    }
+                    // The copy's own pixels while enlarged: the downloaded original of a cloud copy, the file of a
+                    // device one. Drawn in the same padded box the pictures are fitted into, outside their layer.
+                    val deepZoomSource = (fullResUri ?: inputs.imageData?.takeIf { item !is GalleryItem.CloudOnly })
+                        ?.let(Uri::parse)
+                    if (onThisPage && deepZoomSource != null) {
+                        val fitArea = with(density) {
+                            IntSize(
+                                (photoViewSize.width - REVIEW_PAD_H.toPx() * 2).roundToInt().coerceAtLeast(0),
+                                (photoViewSize.height - REVIEW_PAD_V.toPx() * 2).roundToInt().coerceAtLeast(0),
+                            )
+                        }
+                        DeepZoomLayer(
+                            source = deepZoomSource,
+                            container = fitArea,
+                            scale = { zoom.scale },
+                            offset = { zoom.offset },
+                            onImageSize = { size -> maxZoom = deepZoomMaxScale(size, fitArea) },
+                            modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
+                        )
                     }
                     SelectionCircle(
                         selected = item.stableId in selected,

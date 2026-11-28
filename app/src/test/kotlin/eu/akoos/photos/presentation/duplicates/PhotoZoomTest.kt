@@ -69,6 +69,12 @@ class PhotoZoomTest {
     }
 
     @Test
+    fun a_copy_read_at_its_own_pixels_zooms_to_its_own_limit() {
+        val zoomed = applyPinchPan(PhotoZoom(scale = 6f), 4f, Offset.Zero, Offset(500f, 1000f), view, maxScale = 20f)
+        assertEquals(20f, zoomed.scale, 0.0001f)
+    }
+
+    @Test
     fun a_double_tap_enlarges_around_the_tap_and_a_second_one_fits_again() {
         val tap = Offset(250f, 400f)
         val enlarged = applyDoubleTap(PhotoZoom(), tap, view)

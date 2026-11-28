@@ -34,7 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 
-/** How far a copy can be enlarged in the duplicate review. */
+/** How far a copy can be enlarged in the duplicate review when its own pixels cannot be read deeper. */
 internal const val MAX_REVIEW_ZOOM = 6f
 
 /** The enlargement a double tap jumps to. */
@@ -53,8 +53,15 @@ internal data class PhotoZoom(val scale: Float = 1f, val offset: Offset = Offset
  * is added, and the offset is held inside the reachable range so the picture never slides off the view.
  * Back at scale 1 the offset is zero.
  */
-internal fun applyPinchPan(current: PhotoZoom, zoomChange: Float, panChange: Offset, centroid: Offset, view: Size): PhotoZoom {
-    val newScale = (current.scale * zoomChange).coerceIn(1f, MAX_REVIEW_ZOOM)
+internal fun applyPinchPan(
+    current: PhotoZoom,
+    zoomChange: Float,
+    panChange: Offset,
+    centroid: Offset,
+    view: Size,
+    maxScale: Float = MAX_REVIEW_ZOOM,
+): PhotoZoom {
+    val newScale = (current.scale * zoomChange).coerceIn(1f, maxScale)
     if (newScale <= 1f) return PhotoZoom()
     val applied = if (current.scale != 0f) newScale / current.scale else 1f
     val cx = view.width / 2f
@@ -82,6 +89,7 @@ internal fun applyDoubleTap(current: PhotoZoom, tap: Offset, view: Size): PhotoZ
 internal fun Modifier.photoZoomGestures(
     zoom: () -> PhotoZoom,
     view: () -> Size,
+    maxScale: () -> Float = { MAX_REVIEW_ZOOM },
     onZoomChange: (PhotoZoom) -> Unit,
 ): Modifier = this
     .pointerInput(Unit) {
@@ -98,7 +106,9 @@ internal fun Modifier.photoZoomGestures(
                     val zoomChange = event.calculateZoom()
                     val pan = event.calculatePan()
                     if (zoomChange != 1f || pan != Offset.Zero) {
-                        onZoomChange(applyPinchPan(zoom(), zoomChange, pan, event.calculateCentroid(useCurrent = false), view()))
+                        onZoomChange(
+                            applyPinchPan(zoom(), zoomChange, pan, event.calculateCentroid(useCurrent = false), view(), maxScale()),
+                        )
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                     }
                 }

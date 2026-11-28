@@ -65,22 +65,76 @@ class ViewerDeepZoomTest {
 
     @Test
     fun `a photo shown at its own detail is read whole`() {
-        assertEquals(1, deepZoomSampleSize(IntSize(1000, 1000), 1f, 10_000_000L))
+        assertEquals(1, deepZoomSampleSize(1f))
     }
 
     @Test
     fun `a part shown at a third of its detail is read at half`() {
-        assertEquals(2, deepZoomSampleSize(IntSize(1000, 1000), 0.34f, 10_000_000L))
+        assertEquals(2, deepZoomSampleSize(0.34f))
     }
 
     @Test
     fun `a part shown at a fifth of its detail is read at a quarter`() {
-        assertEquals(4, deepZoomSampleSize(IntSize(1000, 1000), 0.2f, 10_000_000L))
+        assertEquals(4, deepZoomSampleSize(0.2f))
     }
 
     @Test
-    fun `a part too large for the budget is read smaller`() {
-        assertEquals(4, deepZoomSampleSize(IntSize(4000, 4000), 1f, 1_000_000L))
+    fun `a part read at half keeps at least 0_8 of a pixel per screen pixel`() {
+        assertEquals(2, deepZoomSampleSize(0.6f))
+    }
+
+    @Test
+    fun `a part that would get less than 0_8 at half is read whole`() {
+        assertEquals(1, deepZoomSampleSize(0.65f))
+    }
+
+    @Test
+    fun `a tile covers its square of the grid at its sample`() {
+        assertEquals(IntRect(1024, 2048, 2048, 3072), tileRegion(TileKey(2, 1, 2), IntSize(4000, 3500)))
+    }
+
+    @Test
+    fun `a tile on the photo's edge stops at the edge`() {
+        assertEquals(IntRect(3584, 2560, 4000, 3000), tileRegion(TileKey(1, 7, 5), IntSize(4000, 3000)))
+    }
+
+    @Test
+    fun `a tile is read one read pixel into each neighbour`() {
+        assertEquals(IntRect(1022, 2046, 2050, 3074), tileReadRegion(TileKey(2, 1, 2), IntSize(4000, 3500)))
+    }
+
+    @Test
+    fun `a tile in the photo's corner borrows only from the neighbours it has`() {
+        assertEquals(IntRect(0, 0, 513, 513), tileReadRegion(TileKey(1, 0, 0), IntSize(4000, 3000)))
+    }
+
+    @Test
+    fun `a tile draws its own pixels without the borrowed edge`() {
+        val src = tileSource(IntRect(1024, 2048, 2048, 3072), IntRect(1022, 2046, 2050, 3074), 2, IntSize(514, 514))
+
+        assertEquals(IntRect(1, 1, 513, 513), src)
+    }
+
+    @Test
+    fun `a corner tile draws from its first pixel`() {
+        assertEquals(IntRect(0, 0, 512, 512), tileSource(IntRect(0, 0, 512, 512), IntRect(0, 0, 513, 513), 1, IntSize(513, 513)))
+    }
+
+    @Test
+    fun `the tiles a part touches are listed from its centre outwards`() {
+        val tiles = tilesCovering(IntRect(400, 400, 1200, 700), 1, IntSize(4000, 3000))
+
+        assertEquals(listOf(TileKey(1, 1, 1), TileKey(1, 1, 0), TileKey(1, 2, 1), TileKey(1, 2, 0), TileKey(1, 0, 1), TileKey(1, 0, 0)), tiles)
+    }
+
+    @Test
+    fun `a part ending on a tile edge does not touch the next tile`() {
+        assertEquals(listOf(TileKey(1, 0, 0)), tilesCovering(IntRect(0, 0, 512, 512), 1, IntSize(4000, 3000)))
+    }
+
+    @Test
+    fun `an empty part touches no tile`() {
+        assertEquals(emptyList<TileKey>(), tilesCovering(IntRect(100, 100, 100, 300), 1, IntSize(4000, 3000)))
     }
 
     @Test

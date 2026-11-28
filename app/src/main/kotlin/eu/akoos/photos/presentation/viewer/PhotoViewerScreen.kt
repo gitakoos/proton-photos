@@ -121,6 +121,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -853,6 +854,8 @@ fun PhotoViewerScreen(
     var offset by remember { mutableStateOf(Offset.Zero) }
     // How far the settled page may zoom: further for a photo the deep zoom reads at its own detail.
     var maxZoom by remember { mutableFloatStateOf(DEFAULT_MAX_SCALE) }
+    // Composition reads this, not [scale], so a pinch recomposes the screen only at the fit boundary.
+    val atFit by remember { derivedStateOf { scale <= 1f } }
     var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // The zoom and pan the page was sitting at when text mode took it over. Text mode moves the
     // photo for its own reasons, so leaving it hands back what the user had rather than the
@@ -1452,7 +1455,6 @@ fun PhotoViewerScreen(
     val rootOpensMenu  by rememberUpdatedState(longPressOpensMenu)
     val rootTextState  by rememberUpdatedState(textState)
     val rootMetaShown  by rememberUpdatedState(showMetadata)
-    val rootScale      by rememberUpdatedState(scale)
     val rootSlideshow  by rememberUpdatedState(isPlaying)
     val rootPlayer     by rememberUpdatedState(currentPlayer)
     val rootIsVideo    by rememberUpdatedState(
@@ -1535,7 +1537,7 @@ fun PhotoViewerScreen(
                     }
                     val zoomToward = { p: Offset ->
                         textZoomBefore = null
-                        if (rootScale > 1f) {
+                        if (scale > 1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
@@ -1554,7 +1556,7 @@ fun PhotoViewerScreen(
                     // On a video the outer thirds seek back or forward instead; the middle still zooms.
                     val doubleTapAt = { p: Offset ->
                         val player = rootPlayer?.takeIf { rootIsVideo }
-                        val tap = if (player == null) VideoDoubleTap.Zoom else videoDoubleTap(p.x, containerSize.width.toFloat(), rootScale)
+                        val tap = if (player == null) VideoDoubleTap.Zoom else videoDoubleTap(p.x, containerSize.width.toFloat(), scale)
                         when (tap) {
                             VideoDoubleTap.Zoom -> zoomToward(p)
                             VideoDoubleTap.Back, VideoDoubleTap.Forward -> {
@@ -1573,7 +1575,7 @@ fun PhotoViewerScreen(
                             val onControls = rootTopBar.translate(-rootOrigin).contains(down.position) ||
                                 rootBottomBar.translate(-rootOrigin).contains(down.position)
                             if (player != null && !onControls &&
-                                videoHoldPlaysFaster(down.position.x, containerSize.width.toFloat(), rootScale)
+                                videoHoldPlaysFaster(down.position.x, containerSize.width.toFloat(), scale)
                             ) {
                                 // A held side plays the video faster (as fast as this phone decodes it smoothly)
                                 // until the finger lifts, then it goes
@@ -1625,7 +1627,7 @@ fun PhotoViewerScreen(
                 // Swipe up opens details when not zoomed and not reading text. Its own detector so it
                 // does not disturb the tap gesture above.
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (rootScale <= 1f && !rootMetaShown && dragAmount < -40f &&
+                    if (scale <= 1f && !rootMetaShown && dragAmount < -40f &&
                         rootTextState !is ViewerTextState.Showing
                     ) {
                         showMetadata = true
@@ -1651,7 +1653,7 @@ fun PhotoViewerScreen(
                         if (!engaged) {
                             if (pressedCount >= 2) {
                                 engaged = true
-                            } else if (pressedCount == 1 && rootScale > 1f) {
+                            } else if (pressedCount == 1 && scale > 1f) {
                                 accumPan += event.calculatePan()
                                 if (accumPan.getDistance() > touchSlop) engaged = true
                             }
@@ -1688,7 +1690,7 @@ fun PhotoViewerScreen(
             // own horizontal drag doesn't fight the pager, and while recognised text is up: a selection
             // is dragged horizontally, so paging there would swap the photo out from under the words the
             // user is picking.
-            userScrollEnabled = scale <= 1f && !isPanoramaMode && textState !is ViewerTextState.Showing,
+            userScrollEnabled = atFit && !isPanoramaMode && textState !is ViewerTextState.Showing,
         ) { page ->
             val item      = items.getOrNull(page)
             val isSettled = page == pagerState.settledPage
@@ -1796,10 +1798,10 @@ fun PhotoViewerScreen(
                             // neighbour must stay at identity until it becomes the settled page.
                             .then(
                                 if (isSettled) {
-                                    Modifier.graphicsLayer(
-                                        scaleX = scale, scaleY = scale,
-                                        translationX = offset.x, translationY = offset.y,
-                                    )
+                                    Modifier.graphicsLayer {
+                                        scaleX = scale; scaleY = scale
+                                        translationX = offset.x; translationY = offset.y
+                                    }
                                 } else {
                                     Modifier
                                 },
@@ -1914,10 +1916,10 @@ fun PhotoViewerScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer(
-                                                scaleX = scale, scaleY = scale,
-                                                translationX = offset.x, translationY = offset.y,
-                                            ),
+                                            .graphicsLayer {
+                                                scaleX = scale; scaleY = scale
+                                                translationX = offset.x; translationY = offset.y
+                                            },
                                     )
                                     // The photo's own pixels while zoomed in, from the original on the device or the
                                     // downloaded one, never the thumbnail. A photo with a gain map keeps the decode
@@ -1927,8 +1929,8 @@ fun PhotoViewerScreen(
                                         DeepZoomLayer(
                                             source = deepZoomSource,
                                             container = containerSize,
-                                            scale = scale,
-                                            offset = offset,
+                                            scale = { scale },
+                                            offset = { offset },
                                             onImageSize = { size -> maxZoom = deepZoomMaxScale(size, containerSize) },
                                             modifier = Modifier.fillMaxSize(),
                                         )

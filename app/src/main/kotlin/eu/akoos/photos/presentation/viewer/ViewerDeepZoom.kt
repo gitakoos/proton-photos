@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.presentation.viewer
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -64,6 +65,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Zoom past which a photo's own pixels are drawn over the screen-sized decode. */
 internal const val DEEP_ZOOM_THRESHOLD = 1.2f
@@ -121,16 +123,69 @@ internal fun visibleImageRegion(
 }
 
 /**
- * The power-of-two subsample to read a [region] at, so it lands at no fewer pixels than the screen shows it
- * at ([screenPerImagePixel]) while staying within [maxPixels].
+ * The power-of-two subsample a part shown at [screenPerImagePixel] is read at: the coarsest that still gives at
+ * least 0.8 of a read pixel per screen pixel, so a tile holds at most about 2.6 times the pixels it covers.
  */
-internal fun deepZoomSampleSize(region: IntSize, screenPerImagePixel: Float, maxPixels: Long): Int {
+internal fun deepZoomSampleSize(screenPerImagePixel: Float): Int {
     var sample = 1
     if (screenPerImagePixel > 0f) {
-        while (sample * 2 * screenPerImagePixel <= 1f) sample *= 2
+        while (sample * 2 * screenPerImagePixel <= MIN_DETAIL_INVERSE) sample *= 2
     }
-    while (region.width.toLong() / sample * (region.height.toLong() / sample) > maxPixels) sample *= 2
     return sample
+}
+
+/** One square of the photo's tile grid at a subsample: [col] and [row] count tiles of [TILE_SIZE] read pixels. */
+internal data class TileKey(val sample: Int, val col: Int, val row: Int)
+
+/** The part of the photo, in upright pixels, that [key] covers, clamped to [image]. */
+internal fun tileRegion(key: TileKey, image: IntSize): IntRect {
+    val span = TILE_SIZE * key.sample
+    return IntRect(
+        key.col * span,
+        key.row * span,
+        min((key.col + 1) * span, image.width),
+        min((key.row + 1) * span, image.height),
+    )
+}
+
+/**
+ * The part read for [key]: its region widened by one read pixel into each neighbour, so the smoothing at the
+ * tile's edge blends with the next tile's pixels instead of repeating its own.
+ */
+internal fun tileReadRegion(key: TileKey, image: IntSize): IntRect {
+    val region = tileRegion(key, image)
+    return IntRect(
+        max(region.left - key.sample, 0),
+        max(region.top - key.sample, 0),
+        min(region.right + key.sample, image.width),
+        min(region.bottom + key.sample, image.height),
+    )
+}
+
+/** The pixels of a tile read at [readSize] over [read] that show [region], leaving out the borrowed edge. */
+internal fun tileSource(region: IntRect, read: IntRect, sample: Int, readSize: IntSize): IntRect {
+    fun px(imagePixels: Int) = (imagePixels + sample - 1) / sample
+    val left = px(region.left - read.left)
+    val top = px(region.top - read.top)
+    val right = max(readSize.width - px(read.right - region.right), left + 1)
+    val bottom = max(readSize.height - px(read.bottom - region.bottom), top + 1)
+    return IntRect(left, top, right, bottom)
+}
+
+/** The tiles at [sample] that [region] touches, the ones nearest its centre first. */
+internal fun tilesCovering(region: IntRect, sample: Int, image: IntSize): List<TileKey> {
+    if (region.width <= 0 || region.height <= 0) return emptyList()
+    val span = TILE_SIZE * sample
+    val c0 = region.left / span
+    val r0 = region.top / span
+    val c1 = (min(region.right, image.width) - 1) / span
+    val r1 = (min(region.bottom, image.height) - 1) / span
+    if (c1 < c0 || r1 < r0) return emptyList()
+    val cx = (region.left + region.right) / 2f / span - 0.5f
+    val cy = (region.top + region.bottom) / 2f / span - 0.5f
+    val keys = ArrayList<TileKey>((c1 - c0 + 1) * (r1 - r0 + 1))
+    for (row in r0..r1) for (col in c0..c1) keys += TileKey(sample, col, row)
+    return keys.sortedBy { (it.col - cx) * (it.col - cx) + (it.row - cy) * (it.row - cy) }
 }
 
 /** Where [region] of a photo in upright pixels lies in the file's stored pixels, for an EXIF [orientation]. */
@@ -156,8 +211,38 @@ internal fun uprightSize(stored: IntSize, orientation: Int): IntSize = when (ori
     else -> stored
 }
 
-/** A part of the photo read at full detail: [region] in upright pixels, drawn from [bitmap]. */
-private class DeepZoomTile(val bitmap: ImageBitmap, val region: IntRect, val sample: Int)
+/** Tiles read so far, least recently used first, held within [budgetBytes]. */
+private class TileCache(private val budgetBytes: Long) {
+    private val tiles = LinkedHashMap<TileKey, ImageBitmap>(64, 0.75f, true)
+    private var bytes = 0L
+
+    fun has(key: TileKey): Boolean = tiles.containsKey(key)
+
+    fun touch(keys: List<TileKey>) = keys.forEach { tiles[it] }
+
+    fun put(key: TileKey, bitmap: Bitmap, keep: Set<TileKey>) {
+        tiles.put(key, bitmap.asImageBitmap())?.let { bytes -= it.byteCount() }
+        bytes += bitmap.width.toLong() * bitmap.height * 4
+        val eldest = tiles.entries.iterator()
+        while (bytes > budgetBytes && eldest.hasNext()) {
+            val entry = eldest.next()
+            if (entry.key in keep) continue
+            bytes -= entry.value.byteCount()
+            eldest.remove()
+        }
+    }
+
+    fun clear() {
+        tiles.clear()
+        bytes = 0L
+    }
+
+    /** The tiles to draw, coarse under fine, so a finer read covers the coarser one it replaces. */
+    fun snapshot(): List<Pair<TileKey, ImageBitmap>> =
+        tiles.entries.map { it.key to it.value }.sortedByDescending { it.first.sample }
+
+    private fun ImageBitmap.byteCount(): Long = width.toLong() * height * 4
+}
 
 /**
  * Reads parts of one photo at full detail. Only JPEG, PNG and WebP open, the formats whose stored pixels and
@@ -180,7 +265,7 @@ private class DeepZoomReader private constructor(
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bitmap = decoder.decodeRegion(Rect(raw.left, raw.top, raw.right, raw.bottom), options) ?: return@withLock null
-        ExifHelper.applyOrientation(bitmap, orientation)
+        ExifHelper.applyOrientation(bitmap, orientation).also { it.prepareToDraw() }
     }
 
     suspend fun close() = lock.withLock { decoder.recycle() }
@@ -222,17 +307,17 @@ private class DeepZoomReader private constructor(
 }
 
 /**
- * Draws the part of the photo at [source] that is on screen at its own detail while the viewer is zoomed past
+ * Draws the photo at [source] at its own detail, tile by tile, while the viewer is zoomed past
  * [DEEP_ZOOM_THRESHOLD], over the screen-sized decode underneath. It follows the same [scale] and [offset] as
- * that decode, reads again once a pinch or pan has rested, and holds one part at a time, at most a few
- * screens of pixels. [onImageSize] receives the photo's upright size once the file opens.
+ * that decode and reads the missing tiles once a pinch or pan has rested, nearest the centre first, keeping
+ * read tiles within a few screens of pixels. [onImageSize] receives the photo's upright size once the file opens.
  */
 @Composable
 internal fun DeepZoomLayer(
     source: Uri,
     container: IntSize,
-    scale: Float,
-    offset: Offset,
+    scale: () -> Float,
+    offset: () -> Offset,
     onImageSize: (IntSize) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -247,55 +332,77 @@ internal fun DeepZoomLayer(
     val reportSize by rememberUpdatedState(onImageSize)
     LaunchedEffect(opened) { opened?.let { reportSize(it.upright) } }
 
-    var tile by remember(source) { mutableStateOf<DeepZoomTile?>(null) }
+    val cache = remember(source, container) { TileCache(tileBudgetBytes(context, container)) }
+    var drawn by remember(source, container) { mutableStateOf(emptyList<Pair<TileKey, ImageBitmap>>()) }
     val currentScale by rememberUpdatedState(scale)
     val currentOffset by rememberUpdatedState(offset)
-    LaunchedEffect(opened, container) {
+    LaunchedEffect(opened, cache) {
         val r = opened ?: return@LaunchedEffect
-        snapshotFlow { currentScale to currentOffset }.collectLatest { (s, o) ->
+        val fit = fitScaleOf(r.upright, container)
+        if (fit <= 0f || fit >= 1f) return@LaunchedEffect
+        snapshotFlow { currentScale() to currentOffset() }.collectLatest { (s, o) ->
+            delay(SETTLE_MS)
             if (s <= DEEP_ZOOM_THRESHOLD) {
-                tile = null
+                cache.clear()
+                drawn = emptyList()
                 return@collectLatest
             }
-            delay(SETTLE_MS)
-            val fit = fitScaleOf(r.upright, container)
-            if (fit >= 1f) return@collectLatest
-            val region = visibleImageRegion(r.upright, container, s, o, margin = 0.1f) ?: return@collectLatest
-            val maxPixels = container.width.toLong() * container.height * MAX_SCREENS
-            val sample = deepZoomSampleSize(IntSize(region.width, region.height), fit * s, maxPixels)
-            val held = tile
-            if (held != null && held.sample == sample && held.region.contains(region)) return@collectLatest
-            val bitmap = try {
-                withContext(Dispatchers.IO) { r.read(region, sample) }
-            } catch (_: OutOfMemoryError) {
-                null
-            } ?: return@collectLatest
-            tile = DeepZoomTile(bitmap.asImageBitmap(), region, sample)
+            val region = visibleImageRegion(r.upright, container, s, o, margin = PREFETCH_MARGIN) ?: return@collectLatest
+            val wanted = tilesCovering(region, deepZoomSampleSize(fit * s), r.upright)
+            val keep = wanted.toSet()
+            cache.touch(wanted)
+            for (key in wanted) {
+                if (cache.has(key)) continue
+                val bitmap = try {
+                    withContext(Dispatchers.IO) { r.read(tileReadRegion(key, r.upright), key.sample) }
+                } catch (_: OutOfMemoryError) {
+                    null
+                } ?: continue
+                cache.put(key, bitmap, keep)
+                drawn = cache.snapshot()
+            }
         }
     }
 
-    val shown = tile
-    if (shown == null || scale <= DEEP_ZOOM_THRESHOLD || opened == null) return
+    if (opened == null || drawn.isEmpty()) return
+    val tiles = drawn
     Canvas(modifier) {
+        val s = scale()
+        if (s <= DEEP_ZOOM_THRESHOLD) return@Canvas
+        val o = offset()
         val fit = fitScaleOf(opened.upright, container)
         if (fit <= 0f) return@Canvas
         val cx = container.width / 2f
         val cy = container.height / 2f
         val left = cx - opened.upright.width * fit / 2f
         val top = cy - opened.upright.height * fit / 2f
-        fun screenX(imageX: Int) = cx + (left + imageX * fit - cx) * scale + offset.x
-        fun screenY(imageY: Int) = cy + (top + imageY * fit - cy) * scale + offset.y
-        val x0 = screenX(shown.region.left)
-        val y0 = screenY(shown.region.top)
-        val x1 = screenX(shown.region.right)
-        val y1 = screenY(shown.region.bottom)
-        drawImage(
-            image = shown.bitmap,
-            dstOffset = IntOffset(x0.toInt(), y0.toInt()),
-            dstSize = IntSize((x1 - x0).toInt(), (y1 - y0).toInt()),
-            filterQuality = FilterQuality.High,
-        )
+        fun screenX(imageX: Int) = (cx + (left + imageX * fit - cx) * s + o.x).roundToInt()
+        fun screenY(imageY: Int) = (cy + (top + imageY * fit - cy) * s + o.y).roundToInt()
+        for ((key, bitmap) in tiles) {
+            val region = tileRegion(key, opened.upright)
+            val x0 = screenX(region.left)
+            val y0 = screenY(region.top)
+            val x1 = screenX(region.right)
+            val y1 = screenY(region.bottom)
+            if (x1 <= 0 || y1 <= 0 || x0 >= size.width || y0 >= size.height) continue
+            val src = tileSource(region, tileReadRegion(key, opened.upright), key.sample, IntSize(bitmap.width, bitmap.height))
+            drawImage(
+                image = bitmap,
+                srcOffset = IntOffset(src.left, src.top),
+                srcSize = IntSize(src.width, src.height),
+                dstOffset = IntOffset(x0, y0),
+                dstSize = IntSize(x1 - x0, y1 - y0),
+                filterQuality = FilterQuality.Low,
+            )
+        }
     }
+}
+
+/** What the read tiles may hold: three screens of pixels, two on a phone the system marks as low on memory. */
+private fun tileBudgetBytes(context: Context, container: IntSize): Long {
+    val lowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    val screens = if (lowRam) 2L else 3L
+    return container.width.toLong() * container.height * 4L * screens
 }
 
 /** Whether a file starting with [header] is a JPEG, PNG or WebP. */
@@ -321,14 +428,16 @@ private fun readHeader(input: java.io.InputStream): ByteArray {
     return buffer.copyOf(read)
 }
 
-private fun IntRect.contains(other: IntRect): Boolean =
-    other.left >= left && other.top >= top && other.right <= right && other.bottom <= bottom
+private const val SETTLE_MS = 100L
 
-private const val SETTLE_MS = 120L
+/** Read pixels per side of a tile: small enough that one read is a short job and one upload a small one. */
+internal const val TILE_SIZE = 512
 
-/** Most pixels one read may hold, in screens: the part on screen widened by a tenth on each side, read at up to
- *  twice the screen's detail along each edge. */
-private const val MAX_SCREENS = 6L
+/** How far past the screen tiles are read ahead, as a share of the part on screen. */
+private const val PREFETCH_MARGIN = 0.05f
+
+/** 1 / 0.8: a tile is read with no less than 0.8 of a pixel per screen pixel. */
+private const val MIN_DETAIL_INVERSE = 1.25f
 
 /** Where a reader is closed once its page is gone, after any read still running on it. */
 private val closeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
