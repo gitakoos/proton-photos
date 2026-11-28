@@ -86,8 +86,8 @@ class SyncWorker @AssistedInject constructor(
      */
     @Volatile private var doneCount = 0
     @Volatile private var totalCount = 0
-    /** Last whole percent the notification showed for a running transcode, null outside one. */
-    @Volatile private var lastCompressPercent: Int? = null
+    /** Last (done, total, compress percent) the notification showed, null before the first post. */
+    @Volatile private var lastPosted: Triple<Int, Int, Int?>? = null
 
     override suspend fun doWork(): Result = finalResult(runPass(), triggered = TAG_TRIGGERED in tags)
 
@@ -126,17 +126,18 @@ class SyncWorker @AssistedInject constructor(
                 } else {
                     doneCount = evt.doneIdx
                     totalCount = evt.totalCount
-                    // A long transcode would otherwise read as a stuck "3 of 10". Re-posted on whole
-                    // percents only, not on every progress tick.
+                    // A long transcode would otherwise read as a stuck "3 of 10". Re-posted only when
+                    // the shown count or whole percent changes, not on every progress tick.
                     val compressing = if (evt.status == UploadStatus.Compressing) {
                         (evt.compressFraction * 100).toInt().coerceIn(0, 100)
                     } else {
                         null
                     }
-                    if (compressing == null || compressing != lastCompressPercent) {
-                        lastCompressPercent = compressing
+                    val shown = Triple(doneCount, totalCount, compressing)
+                    if (shown != lastPosted) {
                         runCatching {
                             setForeground(buildForegroundInfo(doneCount, totalCount, compressing))
+                            lastPosted = shown
                         }.onFailure { /* swallow: the worker may already be cancelling */ }
                     }
                 }
