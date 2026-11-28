@@ -1082,4 +1082,53 @@ class SearchFilterTest {
     fun `a file-name pill counts as something asked`() {
         assertFalse(SearchFilter.nothingAsked("", ContentFilter(nameTerms = listOf("IMG")), GalleryFilter.All, personSelected = false))
     }
+
+    @Test
+    fun `a quoted phrase is not found across the year and the month of a photo`() {
+        val items = listOf(local("beach.jpg", at = juneDay))
+        assertTrue(namesFrom(search(items, q = "\"2024 june\"")).isEmpty())
+    }
+
+    @Test
+    fun `the type part of the mime is not searched, only its subtype`() {
+        val items = listOf(local("a.jpg", mime = "image/jpeg"))
+        assertTrue(namesFrom(search(items, q = "image")).isEmpty())
+    }
+
+    @Test
+    fun `a word that is only part of a year finds the photos of that year`() {
+        val items = listOf(local("a.jpg", at = juneDay), local("b.jpg", at = lastJune))
+        assertEquals(listOf("a.jpg"), namesFrom(search(items, q = "024")))
+    }
+
+    @Test
+    fun `a word with letters and digits is not read as a year`() {
+        val items = listOf(local("a.jpg", at = juneDay))
+        assertTrue(namesFrom(search(items, q = "y2024")).isEmpty())
+    }
+
+    @Test
+    fun `a typed category name finds a photo filed under it by the server tag`() {
+        val items = listOf(cloud("a.jpg", tags = setOf(8)), cloud("b.jpg"))
+        assertEquals(listOf("a.jpg"), namesFrom(search(items, q = "panorama")))
+    }
+
+    @Test
+    fun `plain ASCII folds to lower case`() {
+        assertEquals("img_20240615.jpg", SearchFilter.fold("IMG_20240615.JPG"))
+    }
+
+    @Test
+    fun `a name with both ASCII and accented letters still loses its accents`() {
+        assertEquals("cafe_noel.jpg", SearchFilter.fold("CAFÉ_Noël.jpg"))
+    }
+
+    @Test(expected = java.util.concurrent.CancellationException::class)
+    fun `a pass stops when it is told a newer query came`() {
+        SearchFilter.apply(
+            items = listOf(local("a.jpg")), q = "a", filter = ContentFilter(), category = GalleryFilter.All,
+            foldedMonths = englishMonths, foldedCategoryNames = categoryNames,
+            checkCancelled = { throw java.util.concurrent.CancellationException("newer query") },
+        )
+    }
 }

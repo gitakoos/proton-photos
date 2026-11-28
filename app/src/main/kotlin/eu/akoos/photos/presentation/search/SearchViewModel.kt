@@ -34,7 +34,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,7 +61,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import me.proton.core.accountmanager.domain.AccountManager
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.offline.OfflineStorageManager
@@ -487,13 +491,19 @@ class SearchViewModel @Inject constructor(
                 // People rail on the person keys, all in applyAll.
                 chipState,
                 combine(hiddenUrisFlow, _scope) { hidden, scope -> hidden to (scope != null) },
-            ) { all, typed, filter, chip, (hidden, scoped) ->
-                applyAll(
-                    all.dropHidden(hidden), typed.q, typed.text, filter,
-                    chip.category, chip.pins, chip.hearts, chip.personKeys, typed.labels, typed.places, scoped,
-                    chip.labelIndex, typed.shownText,
-                )
-            }
+            ) { all, typed, filter, chip, (hidden, scoped) -> KeywordInput(all, typed, filter, chip, hidden, scoped) }
+                // A newer query, library or chip stops the pass still running for the old one.
+                .mapLatest { (all, typed, filter, chip, hidden, scoped) ->
+                    // The block starts inside the collector; leaving it first frees the collector to take the
+                    // next value and cancel this pass.
+                    yield()
+                    val job = currentCoroutineContext().job
+                    applyAll(
+                        all.dropHidden(hidden), typed.q, typed.text, filter,
+                        chip.category, chip.pins, chip.hearts, chip.personKeys, typed.labels, typed.places, scoped,
+                        chip.labelIndex, typed.shownText, checkCancelled = job::ensureActive,
+                    )
+                }
         }
         // Fold/normalize + per-item category checks over the whole library are heavy; run them off
         // the main thread so typing stays smooth on large libraries.
@@ -733,6 +743,16 @@ class SearchViewModel @Inject constructor(
                 }
         }
     }
+
+    /** Everything one keyword pass reads, so the pass can run after the inputs are combined. */
+    private data class KeywordInput(
+        val all: List<GalleryItem>,
+        val typed: TypedInput,
+        val filter: ContentFilter,
+        val chip: ChipState,
+        val hidden: Set<String>,
+        val scoped: Boolean,
+    )
 
     /** The typed side of the keyword match: the settled query, and the localized names, folded labels
      *  and folded places it is matched against, travelling as one value to keep the combine within its
@@ -998,6 +1018,7 @@ class SearchViewModel @Inject constructor(
         scoped: Boolean = false,
         labelIndex: Map<String, Set<String>> = emptyMap(),
         photoTextMatches: Map<String, Set<String>> = emptyMap(),
+        checkCancelled: () -> Unit = {},
     ): List<GalleryItem> = SearchFilter.apply(
         items = items,
         q = q,
@@ -1013,6 +1034,7 @@ class SearchViewModel @Inject constructor(
         scoped = scoped,
         labelIndex = labelIndex,
         photoTextMatches = photoTextMatches,
+        checkCancelled = checkCancelled,
     )
 
     private fun localizedContext(locale: Locale): Context {

@@ -109,7 +109,7 @@ import eu.akoos.photos.presentation.common.rememberGlassBackdrop
 import eu.akoos.photos.presentation.gallery.PersonTile
 import eu.akoos.photos.presentation.gallery.PersonUi
 import eu.akoos.photos.presentation.gallery.PhotoCell
-import eu.akoos.photos.presentation.gallery.RequestVisibleThumbnails
+import eu.akoos.photos.presentation.gallery.RequestVisibleThumbnailsByIndex
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
 import eu.akoos.photos.presentation.gallery.rememberSeamlessGrid
 import androidx.compose.material3.SnackbarHostState
@@ -1108,10 +1108,15 @@ private fun SearchResultsGrid(
         // Drag-to-select: long-press a cell then drag to sweep a range. Cells key on the
         // shared keyOf() (LocalOnly/Synced by uri, CloudOnly by linkId); the swept keys map
         // back to the whole GalleryItem the selection holds.
-        val selectableKeys = remember(results) { results.map { keyOf(it) } }
-        val keyToIndex = remember(selectableKeys) { selectableKeys.mapIndexed { i, k -> k to i }.toMap() }
+        // Each result's cell key and place, built off the main thread: for a large result the build alone
+        // would hold up a frame.
+        val keyIndex by produceState(ResultKeyIndex.EMPTY, results) {
+            value = withContext(Dispatchers.Default) { ResultKeyIndex.of(results) }
+        }
+        val keyToIndex = if (keyIndex.items === results) keyIndex.indexByKey else emptyMap()
+        val indexOfKey = remember(keyToIndex) { { key: Any -> (key as? String)?.let(keyToIndex::get) } }
+        RequestVisibleThumbnailsByIndex(gridState, results, indexOfKey)
         // Armed at the long-press anchor so the release-tap skips toggling the just-anchored cell.
-        RequestVisibleThumbnails(gridState, results) { keyOf(it) }
         val tapGuard = remember { mutableStateOf(false) }
         val dragSelectModifier = rememberDragMultiSelectModifier(
             gridState = gridState,
@@ -1692,6 +1697,16 @@ private fun BoxScope.SearchSelectionLayer(
         snackbarHostState,
         modifier = Modifier.align(Alignment.BottomCenter).snackbarAboveBars(),
     )
+}
+
+/** The cell key of every item of [items] mapped to its position, so a key from the grid finds its photo. */
+private class ResultKeyIndex(val items: List<GalleryItem>, val indexByKey: Map<String, Int>) {
+    companion object {
+        val EMPTY = ResultKeyIndex(emptyList(), emptyMap())
+
+        fun of(items: List<GalleryItem>) =
+            ResultKeyIndex(items, HashMap<String, Int>(items.size * 2).also { m -> items.forEachIndexed { i, it -> m[keyOf(it)] = i } })
+    }
 }
 
 private fun keyOf(item: GalleryItem): String = when (item) {
