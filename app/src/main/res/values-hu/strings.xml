@@ -986,7 +986,7 @@
     <string name="viewer_view_panorama">Panoráma megtekintése</string>
     <string name="viewer_exit_panorama">Kilépés</string>
     <string name="motion_photo_play_failed">Ezt a mozgó fényképet nem sikerült lejátszani.</string>
-    <string name="viewer_video_play_failed">Ez a videó nem játszható le</string>
+    <string name="viewer_video_unplayable">Ez a videóformátum itt nem játszható le. Töltsd le, és nézd meg egy másik lejátszóban.</string>
 
     <!-- Videó szerkesztő -->
     <string name="video_editor_trim">Vágás</string>

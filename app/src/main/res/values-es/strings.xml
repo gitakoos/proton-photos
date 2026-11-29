@@ -977,7 +977,7 @@
     <string name="viewer_view_panorama">Ver panorámica</string>
     <string name="viewer_exit_panorama">Salir</string>
     <string name="motion_photo_play_failed">No se pudo reproducir esta foto en movimiento.</string>
-    <string name="viewer_video_play_failed">No se puede reproducir este vídeo</string>
+    <string name="viewer_video_unplayable">Este formato de vídeo no se puede reproducir aquí. Descárgalo para verlo en otro reproductor.</string>
 
     <!-- Editor de vídeo -->
     <string name="video_editor_trim">Recortar</string>

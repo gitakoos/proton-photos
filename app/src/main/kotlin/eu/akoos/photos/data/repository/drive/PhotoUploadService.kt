@@ -1624,7 +1624,7 @@ class PhotoUploadService @Inject constructor(
                 val fd = pfd.fileDescriptor
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFileDescriptor(fd, null, opts)
-                if (opts.outMimeType == null) return null
+                if (opts.outMimeType == null) return extraFormatThumbnailBytes(androidUri, maxPx, maxBytes)
                 val w = opts.outWidth.coerceAtLeast(1)
                 val h = opts.outHeight.coerceAtLeast(1)
                 var sample = 1
@@ -1632,7 +1632,8 @@ class PhotoUploadService @Inject constructor(
                 while (tw / 2 >= maxPx || th / 2 >= maxPx) { sample *= 2; tw = w / sample; th = h / sample }
 
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val sampled = BitmapFactory.decodeFileDescriptor(fd, null, decodeOpts) ?: return null
+                val sampled = BitmapFactory.decodeFileDescriptor(fd, null, decodeOpts)
+                    ?: return extraFormatThumbnailBytes(androidUri, maxPx, maxBytes)
 
                 val scaledBitmap = if (sampled.width > maxPx || sampled.height > maxPx) {
                     val scale = maxPx.toFloat() / maxOf(sampled.width, sampled.height)
@@ -1668,6 +1669,12 @@ class PhotoUploadService @Inject constructor(
             Log.w(TAG, "generateThumbnailBytes: failed for $uri — ${e.message}")
             null
         }
+    }
+
+    /** The thumbnail of a still only the app's own decoders read (JPEG XL, a RAW Android cannot decode), already upright. */
+    private fun extraFormatThumbnailBytes(uri: Uri, maxPx: Int, maxBytes: Int): ByteArray? {
+        val bitmap = eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, uri, maxPx) ?: return null
+        return compressJpegToBudget(bitmap, maxBytes).also { bitmap.recycle() }
     }
 
     /** Returns [bitmap] rotated/mirrored to its display orientation. Recycles the input

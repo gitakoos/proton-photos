@@ -82,6 +82,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -101,6 +102,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -1145,6 +1147,8 @@ fun PhotoViewerScreen(
     // so the loading badge keeps showing through download + prepare + first-paint and
     // then disappears for good (ordinary pause/resume after that doesn't bring it back).
     var videoEverPlayed by remember { mutableStateOf(false) }
+    // Set when the settled page's player cannot show its video; a lasting message replaces the loading pill.
+    var videoUnplayable by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState.settledPage, pageGeneration) {
         // Reset playback flags but DO NOT null currentPlayer here. The composable for the
         // new page builds a fresh ExoPlayer in its own remember(uri) block and the previous
@@ -1155,6 +1159,7 @@ fun PhotoViewerScreen(
         videoStarted  = false
         isVideoPlaying = false
         videoEverPlayed = false
+        videoUnplayable = false
     }
     LaunchedEffect(isVideoPlaying) {
         if (isVideoPlaying) videoEverPlayed = true
@@ -1993,6 +1998,7 @@ fun PhotoViewerScreen(
                                     offset = offset,
                                     // Letterbox/shutter follow immersive black with the page.
                                     pageBackground = viewerBg,
+                                    onUnplayable = { videoUnplayable = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -2068,7 +2074,9 @@ fun PhotoViewerScreen(
                     // pill stays hidden through ordinary pause/resume cycles. Without this
                     // continuity the pill disappears at 100% but the video takes another
                     // second to start, leaving an empty black frame in between.
-                    val isVideoLoading = isVideoItemThumb && (
+                    val showsUnplayableVideo = isVideoItemThumb && videoUnplayable && stateMatchesPage &&
+                        state is PhotoViewerViewModel.ViewerState.ShowVideo
+                    val isVideoLoading = isVideoItemThumb && !showsUnplayableVideo && (
                         isDownloading ||
                         (state is PhotoViewerViewModel.ViewerState.ShowVideo && !videoEverPlayed)
                     )
@@ -2142,6 +2150,29 @@ fun PhotoViewerScreen(
                             Text(
                                 statusText,
                                 color = FgPrimary, fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    if (showsUnplayableVideo) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 360.dp)
+                                .background(PillBgOpaque, RoundedCornerShape(16.dp))
+                                .border(0.5.dp, PillBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = FgPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.viewer_video_unplayable),
+                                color = FgPrimary, fontSize = 13.sp,
                             )
                         }
                     }
@@ -2989,7 +3020,7 @@ fun PhotoViewerScreen(
             // Shared across the pill and the reel filmstrip so a drag on either hides the pill's
             // paused-only frame-step buttons (a seek briefly reports the player as not playing).
             var isScrubbing by remember { mutableStateOf(false) }
-            if (isVideoItem) {
+            if (offersVideoControls(isVideoItem, videoUnplayable)) {
                 if (chromeLandscape) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -3104,11 +3135,15 @@ fun PhotoViewerScreen(
                     if (reelItem.cloud.mimeType.startsWith("video/")) currentPlayer?.currentMediaItem?.localConfiguration?.uri else null
                 null -> null
             }
+            val reelScrubs = offersVideoControls(
+                isVideo = reelVideoUri != null,
+                unplayable = videoUnplayable && pagerState.currentPage == pagerState.settledPage,
+            )
             Filmstrip(
                 items = items,
                 currentPage = pagerState.currentPage,
-                player = if (reelVideoUri != null) currentPlayer else null,
-                videoUri = reelVideoUri,
+                player = if (reelScrubs) currentPlayer else null,
+                videoUri = if (reelScrubs) reelVideoUri else null,
                 onScrubbingChange = { isScrubbing = it },
                 onThumbnailClick = { idx ->
                     scope.launch { pagerState.animateScrollToPage(idx) }

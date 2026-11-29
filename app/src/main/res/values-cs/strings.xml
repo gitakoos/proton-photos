@@ -1222,7 +1222,7 @@
     <string name="viewer_view_panorama">Zobrazit panorama</string>
     <string name="viewer_exit_panorama">Ukončit</string>
     <string name="motion_photo_play_failed">Tuto pohyblivou fotku se nepodařilo přehrát.</string>
-    <string name="viewer_video_play_failed">Toto video nelze přehrát</string>
+    <string name="viewer_video_unplayable">Tento formát videa tady nejde přehrát. Stáhněte si ho a přehrajte v jiném přehrávači.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Střih</string>

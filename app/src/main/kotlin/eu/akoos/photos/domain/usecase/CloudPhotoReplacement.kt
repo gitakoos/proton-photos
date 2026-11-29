@@ -30,7 +30,7 @@ import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.util.isTransientApiError
-import eu.akoos.photos.util.mimeToFileExtension
+import eu.akoos.photos.util.cachedBlobFile
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -127,7 +127,7 @@ class CloudPhotoReplacement(
         // The download lands in the full-res cache the viewer shares. One that was not there before stays
         // only as long as this replacement needs it, and one whose photo is gone (trashed below) goes with
         // it, so a batch of thousands never fills the phone with originals.
-        val cached = File(context.cacheDir, "fullres/${safeFileId(photo.linkId)}.${mimeToFileExtension(photo.mimeType)}")
+        val cached = cachedBlobFile(File(context.cacheDir, "fullres"), safeFileId(photo.linkId), photo.mimeType)
         val wasCached = cached.exists()
         var replaced = false
         var newLinkId: String? = null

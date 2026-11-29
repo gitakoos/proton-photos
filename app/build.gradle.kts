@@ -280,6 +280,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     implementation(libs.coil.gif)
+    // Its classes use only the platform and the Kotlin stdlib, so the AppCompat, Material and core-ktx it lists stay out.
+    implementation(libs.jxl.coder) { isTransitive = false }
 
     // Video playback
     implementation(libs.media3.exoplayer)

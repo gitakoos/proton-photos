@@ -103,7 +103,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -143,6 +142,15 @@ private fun displaySizeOf(v: androidx.media3.common.VideoSize): IntSize {
     val w = (v.width * v.pixelWidthHeightRatio).roundToInt().coerceAtLeast(1)
     val rotated = v.unappliedRotationDegrees == 90 || v.unappliedRotationDegrees == 270
     return if (rotated) IntSize(v.height, w) else IntSize(w, v.height)
+}
+
+/** Whether a video page offers its play pill and frame scrubber: never once it shows that the video cannot play. */
+internal fun offersVideoControls(isVideo: Boolean, unplayable: Boolean): Boolean = isVideo && !unplayable
+
+/** True when [tracks] hold a picture no decoder here reads; one beyond the advertised limits still counts as readable. */
+internal fun hasUndecodableVideo(tracks: androidx.media3.common.Tracks): Boolean {
+    val video = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+    return video.isNotEmpty() && video.none { it.isSupported(/* allowExceedsCapabilities= */ true) }
 }
 
 /** True when a layout gave the video surface a non-empty size it did not have before. */
@@ -192,9 +200,10 @@ internal fun VideoPlayer(
      *  immersive). The PlayerView paints these itself, so Compose's page background alone cannot
      *  reach the bars beside a landscape clip. */
     pageBackground: Color = Bg0,
+    /** Called once when the video fails to play or has a picture no decoder reads; the player then stays stopped. */
+    onUnplayable: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val loop = onEnded == null
     val exoPlayer = remember(uri, reloadKey) {
         ExoPlayer.Builder(context, decoderFallbackRenderersFactory(context)).build().apply {
@@ -204,12 +213,14 @@ internal fun VideoPlayer(
             repeatMode = if (loop) ExoPlayer.REPEAT_MODE_ONE else ExoPlayer.REPEAT_MODE_OFF
         }.also { onPlayerReady(it) }
     }
-    LaunchedEffect(exoPlayer, autoPlay) {
-        exoPlayer.playWhenReady = autoPlay
+    var unplayable by remember(exoPlayer) { mutableStateOf(false) }
+    LaunchedEffect(exoPlayer, autoPlay, unplayable) {
+        exoPlayer.playWhenReady = autoPlay && !unplayable
     }
     // rememberUpdatedState keeps the STATE_ENDED listener pinned to the latest lambda without
     // re-registering on every recomposition.
     val currentOnEnded by androidx.compose.runtime.rememberUpdatedState(onEnded)
+    val currentOnUnplayable by androidx.compose.runtime.rememberUpdatedState(onUnplayable)
     DisposableEffect(exoPlayer) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -217,14 +228,20 @@ internal fun VideoPlayer(
                     currentOnEnded?.invoke()
                 }
             }
-            // A video that downloads and decrypts fine but whose codec/container ExoPlayer can't
-            // decode would otherwise sit on a silent black surface forever. Surface the failure.
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                android.widget.Toast.makeText(
-                    context,
-                    resources.getString(R.string.viewer_video_play_failed),
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
+                markUnplayable()
+            }
+            // Sound with a black picture is no way to watch a video: stop it and say so.
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (hasUndecodableVideo(tracks)) markUnplayable()
+            }
+            private fun markUnplayable() {
+                if (unplayable) return
+                unplayable = true
+                exoPlayer.playWhenReady = false
+                // Stopped rather than paused, so a later play() finds nothing loaded and plays no sound.
+                exoPlayer.stop()
+                currentOnUnplayable()
             }
             // Face tags letterbox to the frame, so report its size the moment the decoder knows it
             // (and again if a track change resizes it).

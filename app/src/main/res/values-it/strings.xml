@@ -977,7 +977,7 @@
     <string name="viewer_view_panorama">Visualizza panoramica</string>
     <string name="viewer_exit_panorama">Esci</string>
     <string name="motion_photo_play_failed">Impossibile riprodurre questa foto in movimento.</string>
-    <string name="viewer_video_play_failed">Impossibile riprodurre questo video</string>
+    <string name="viewer_video_unplayable">Questo formato video non può essere riprodotto qui. Scaricalo per guardarlo in un altro lettore.</string>
 
     <!-- Editor video -->
     <string name="video_editor_trim">Taglia</string>

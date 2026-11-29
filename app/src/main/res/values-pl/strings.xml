@@ -1222,7 +1222,7 @@
     <string name="viewer_view_panorama">Wyświetl panoramę</string>
     <string name="viewer_exit_panorama">Zamknij</string>
     <string name="motion_photo_play_failed">Nie udało się odtworzyć tego zdjęcia ruchomego.</string>
-    <string name="viewer_video_play_failed">Tego filmu nie można odtworzyć</string>
+    <string name="viewer_video_unplayable">Tego formatu wideo nie można tu odtworzyć. Pobierz plik i obejrzyj go w innym odtwarzaczu.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Przytnij</string>

@@ -101,11 +101,15 @@
                 <data android:mimeType="image/heic" />
                 <data android:mimeType="image/heif" />
                 <data android:mimeType="image/gif" />
+                <data android:mimeType="image/bmp" />
+                <data android:mimeType="image/jxl" />
                 <data android:mimeType="video/mp4" />
+                <data android:mimeType="video/x-m4v" />
                 <data android:mimeType="video/quicktime" />
                 <data android:mimeType="video/x-matroska" />
                 <data android:mimeType="video/webm" />
                 <data android:mimeType="video/3gpp" />
+                <data android:mimeType="video/3gpp2" />
             </intent-filter>
             <!--
                 ACTION_VIEW for local image/video URIs so the app appears in another app's

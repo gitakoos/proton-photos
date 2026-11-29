@@ -205,9 +205,9 @@ class PhotoDownloadService @Inject constructor(
     fun discardPartialDownload(linkId: String, mimeType: String) {
         if (inFlight[linkId]?.isCompleted == false) return
         val cacheDir = File(context.cacheDir, "fullres")
-        val ext = eu.akoos.photos.util.mimeToFileExtension(mimeType)
-        File(cacheDir, "${safeFileId(linkId)}.$ext").delete()
-        File(cacheDir, "${safeFileId(linkId)}.$ext.tmp").delete()
+        val blob = eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(linkId), mimeType)
+        blob.delete()
+        File(cacheDir, "${blob.name}.tmp").delete()
         cacheDir.listFiles { _, name -> isBlockEncFileOf(name, linkId) }?.forEach { it.delete() }
         dropBlockResumeState(cacheDir, linkId)
     }
@@ -257,9 +257,8 @@ class PhotoDownloadService @Inject constructor(
         val cacheDir = File(context.cacheDir, "fullres").also { it.mkdirs() }
         // Single-source-of-truth MIME→extension mapping (see util/MimeExtensions.kt for
         // the rationale — ExoPlayer / Coil rely on the suffix to infer container/codec).
-        val ext = eu.akoos.photos.util.mimeToFileExtension(photo.mimeType)
-        val outputFile = File(cacheDir, "${safeFileId(photo.linkId)}.$ext")
-        val tempFile = File(cacheDir, "${safeFileId(photo.linkId)}.$ext.tmp")
+        val outputFile = eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(photo.linkId), photo.mimeType)
+        val tempFile = File(cacheDir, "${outputFile.name}.tmp")
         // Atomic temp-rename: writes go to a `.tmp` sibling and only get renamed to
         // outputFile after the byte stream + manifest verification both finish. Without
         // this, a partial download from process death / network failure / mid-write
@@ -952,10 +951,9 @@ class PhotoDownloadService @Inject constructor(
          * agreeing on exactly one filename.
          */
         fun fullResFile(context: Context, photo: CloudPhoto): File? {
-            val ext = eu.akoos.photos.util.mimeToFileExtension(photo.mimeType)
-            if (ext.isEmpty()) return null
+            if (eu.akoos.photos.util.mimeToFileExtension(photo.mimeType).isEmpty()) return null
             val cacheDir = File(context.cacheDir, "fullres")
-            return File(cacheDir, "${safeFileId(photo.linkId)}.$ext")
+            return eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(photo.linkId), photo.mimeType)
         }
 
         /**

@@ -963,7 +963,7 @@
     <string name="viewer_view_panorama">Panorama ansehen</string>
     <string name="viewer_exit_panorama">Beenden</string>
     <string name="motion_photo_play_failed">Dieses Bewegungsfoto konnte nicht abgespielt werden.</string>
-    <string name="viewer_video_play_failed">Dieses Video kann nicht abgespielt werden</string>
+    <string name="viewer_video_unplayable">Dieses Videoformat kann hier nicht abgespielt werden. Lade es herunter und sieh es dir in einem anderen Player an.</string>
 
     <!-- Video-Editor -->
     <string name="video_editor_trim">Zuschneiden</string>

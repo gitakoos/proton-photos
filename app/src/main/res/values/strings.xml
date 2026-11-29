@@ -1756,7 +1756,7 @@
     <string name="viewer_view_panorama">View panorama</string>
     <string name="viewer_exit_panorama">Exit</string>
     <string name="motion_photo_play_failed">Could not play this motion photo.</string>
-    <string name="viewer_video_play_failed">This video can\'t be played</string>
+    <string name="viewer_video_unplayable">This video format cannot be played here. Download it to watch in another player.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Trim</string>

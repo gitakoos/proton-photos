@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.domain.usecase
 
+import eu.akoos.photos.util.MediaTypes
 import java.util.Locale
 
 /**
@@ -39,11 +40,8 @@ object UploadFormatNaming {
     private class Format(val extension: String, val replaces: Set<String>)
 
     private val FORMATS = mapOf(
-        JPEG to Format(
-            "jpg",
-            setOf("jpg", "jpeg", "jpe", "png", "webp", "heic", "heif", "avif", "bmp", "gif", "dng", "tif", "tiff"),
-        ),
-        MP4 to Format("mp4", setOf("mp4", "m4v", "mov", "qt", "3gp", "3g2", "3gpp", "webm", "mkv", "avi")),
+        JPEG to Format("jpg", MediaTypes.IMAGE_EXTENSIONS),
+        MP4 to Format("mp4", MediaTypes.VIDEO_EXTENSIONS),
     )
 
     /**

@@ -367,21 +367,9 @@ class HiddenStorageManager @Inject constructor(
             }
             try {
             val ext = srcFile.extension.lowercase()
-            val isVideo = ext in setOf("mp4", "m4v", "mov", "3gp", "ts", "mkv", "webm", "avi")
+            val isVideo = ext in eu.akoos.photos.util.MediaTypes.VIDEO_EXTENSIONS
             val resolvedName = originalDisplayName ?: "recovered_${System.currentTimeMillis()}.$ext"
-            val mime = when (ext) {
-                "jpg", "jpeg" -> "image/jpeg"
-                "png" -> "image/png"
-                "heic", "heif" -> "image/heic"
-                "webp" -> "image/webp"
-                "gif" -> "image/gif"
-                "mp4", "m4v" -> "video/mp4"
-                "mov" -> "video/quicktime"
-                "webm" -> "video/webm"
-                "mkv" -> "video/x-matroska"
-                "avi" -> "video/x-msvideo"
-                else -> if (isVideo) "video/*" else "image/*"
-            }
+            val mime = eu.akoos.photos.util.MediaTypes.forPath(srcFile.name) ?: if (isVideo) "video/*" else "image/*"
             val collection = if (isVideo)
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             else

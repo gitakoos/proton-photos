@@ -1667,7 +1667,7 @@
     <string name="viewer_view_panorama">Panoramayı görüntüle</string>
     <string name="viewer_exit_panorama">Çık</string>
     <string name="motion_photo_play_failed">Bu hareketli fotoğraf oynatılamadı.</string>
-    <string name="viewer_video_play_failed">Bu video oynatılamıyor</string>
+    <string name="viewer_video_unplayable">Bu video biçimi burada oynatılamıyor. Başka bir oynatıcıda izlemek için indirin.</string>
 
     <string name="video_editor_trim">Kısalt</string>
     <string name="video_editor_rotate">Döndür</string>

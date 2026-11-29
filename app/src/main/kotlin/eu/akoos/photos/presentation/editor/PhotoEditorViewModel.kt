@@ -838,7 +838,7 @@ class PhotoEditorViewModel @Inject constructor(
             val outcome = guardedDecode {
                 decodeDownsampled(Uri.parse(uri))?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(context, uri))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, Uri.parse(uri), editorMaxDim)
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap
@@ -875,7 +875,7 @@ class PhotoEditorViewModel @Inject constructor(
             val outcome = guardedDecode {
                 decodeDownsampled(Uri.parse(uri))?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(context, uri))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, Uri.parse(uri), editorMaxDim)
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap
@@ -924,7 +924,9 @@ class PhotoEditorViewModel @Inject constructor(
             val outcome = guardedDecode {
                 decodeDownsampled(file.storedFile)?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(file.storedFile))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(
+                    context, Uri.fromFile(file.storedFile), editorMaxDim,
+                )
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap

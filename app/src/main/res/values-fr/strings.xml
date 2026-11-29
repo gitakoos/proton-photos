@@ -964,7 +964,7 @@
     <string name="viewer_view_panorama">Voir le panorama</string>
     <string name="viewer_exit_panorama">Quitter</string>
     <string name="motion_photo_play_failed">Impossible de lire cette photo animée.</string>
-    <string name="viewer_video_play_failed">Impossible de lire cette vidéo</string>
+    <string name="viewer_video_unplayable">Ce format vidéo ne peut pas être lu ici. Téléchargez-la pour la regarder dans un autre lecteur.</string>
 
     <!-- Éditeur vidéo -->
     <string name="video_editor_trim">Rogner</string>

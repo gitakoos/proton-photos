@@ -96,9 +96,18 @@ class FolderImportReader(
         val index = SidecarIndexBuilder()
         val walk = walk(
             onBytes,
-            opens = { ImportEntries.isJson(it.name) && it.sizeBytes <= ImportEntries.MAX_SIDECAR_BYTES },
-            onListed = { if (ImportEntries.isMedia(it.name)) index.countMedia() },
-        ) { entry, input -> index.offerSidecar(entry.name, input) }
+            opens = {
+                (ImportEntries.isJson(it.name) && it.sizeBytes <= ImportEntries.MAX_SIDECAR_BYTES) ||
+                    ImportEntries.needsContentCheck(it.name)
+            },
+            onListed = { if (ImportEntries.isMedia(it.name) && !ImportEntries.needsContentCheck(it.name)) index.countMedia() },
+        ) { entry, input ->
+            if (ImportEntries.isJson(entry.name)) {
+                index.offerSidecar(entry.name, input)
+            } else if (ImportEntries.mediaStream(entry.name, input) != null) {
+                index.countMedia()
+            }
+        }
         return index.build(walk)
     }
 
@@ -106,7 +115,7 @@ class FolderImportReader(
         onBytes: ((Long) -> Unit)?,
         onMedia: (entry: MediaEntry, input: InputStream) -> Unit,
     ): WalkResult = walk(onBytes, opens = { ImportEntries.isMedia(it.name) }) { entry, input ->
-        onMedia(MediaEntry(entry.name, entry.modifiedMs), input)
+        ImportEntries.mediaStream(entry.name, input)?.let { onMedia(MediaEntry(entry.name, entry.modifiedMs), it) }
     }
 
     private fun entries(): List<FolderEntry> =

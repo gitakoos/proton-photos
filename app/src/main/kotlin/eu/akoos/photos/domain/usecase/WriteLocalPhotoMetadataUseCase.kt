@@ -55,7 +55,7 @@ private const val TAG = "WriteLocalMetadata"
 /** Video containers built on the ISO base media format, so they carry an mvhd box whose creation time
  *  MediaStore re-derives DATE_TAKEN from. Anything else (Matroska, WebM, AVI) has no such box and keeps
  *  only the MediaStore column. */
-private val MVHD_STAMPABLE_MIMES = setOf("video/mp4", "video/quicktime", "video/3gpp", "video/3gpp2")
+private val MVHD_STAMPABLE_MIMES = setOf("video/mp4", "video/x-m4v", "video/quicktime", "video/3gpp", "video/3gpp2")
 
 /** The outcome of a metadata write against a local (device) photo. */
 sealed interface MetadataWriteResult {

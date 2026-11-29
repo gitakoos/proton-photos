@@ -43,17 +43,6 @@ internal class UploadXAttrBuilder(
 
     /** RAW formats whose embedded preview (what the thumbnail decodes from) is already display-
      *  oriented, so their xAttr must report a NORMAL camera orientation — see [buildXAttrMetadata]. */
-    private val rawImageMimeTypes = setOf(
-        "image/x-adobe-dng", "image/dng", "image/x-canon-cr2", "image/x-canon-cr3", "image/x-canon-crw",
-        "image/x-nikon-nef", "image/x-nikon-nrw", "image/x-sony-arw", "image/x-sony-sr2", "image/x-sony-srf",
-        "image/x-fuji-raf", "image/x-panasonic-rw2", "image/x-olympus-orf", "image/x-pentax-pef",
-        "image/x-samsung-srw", "image/x-minolta-mrw", "image/x-kodak-dcr", "image/x-sigma-x3f",
-        "image/x-epson-erf", "image/x-hasselblad-3fr", "image/x-raw",
-    )
-    private val rawImageExtensions = setOf(
-        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "srf", "raf", "rw2", "orf", "pef",
-        "srw", "mrw", "dcr", "x3f", "erf", "3fr", "raw",
-    )
 
     /**
      * Builds the photo xAttr Camera/Location + display-dimension metadata for [item] from its
@@ -134,8 +123,7 @@ internal class UploadXAttrBuilder(
                 // Drive web rotate the already-upright RAW thumbnail and show it sideways (our own grid
                 // draws the thumbnail as-is, so it looks right there — the mismatch only shows on the
                 // web). Dimensions still use the upright (swapped) values so the aspect ratio matches.
-                val ext = item.displayName.substringAfterLast('.', "").lowercase()
-                val isRaw = item.mimeType in rawImageMimeTypes || ext in rawImageExtensions
+                val isRaw = eu.akoos.photos.util.MediaTypes.isRaw(item.mimeType, item.displayName)
                 eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(
                     latitude = if (!stripGps) meta.gpsLatitude else null,
                     longitude = if (!stripGps) meta.gpsLongitude else null,

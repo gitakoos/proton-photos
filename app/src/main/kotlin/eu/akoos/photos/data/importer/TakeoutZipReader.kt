@@ -130,7 +130,7 @@ class TakeoutZipReader(
         val index = SidecarIndexBuilder()
         val walk = walk(onBytes) { entry, input ->
             val name = entry.name
-            if (isJson(name)) index.offerSidecar(name, input) else if (isMedia(name)) index.countMedia()
+            if (isJson(name)) index.offerSidecar(name, input) else if (ImportEntries.mediaStream(name, input) != null) index.countMedia()
         }
         return index.build(walk)
     }
@@ -150,7 +150,7 @@ class TakeoutZipReader(
         onBytes: ((Long) -> Unit)?,
         onMedia: (entry: MediaEntry, input: InputStream) -> Unit,
     ): WalkResult = walk(onBytes) { entry, input ->
-        if (isMedia(entry.name)) onMedia(entry, input)
+        ImportEntries.mediaStream(entry.name, input)?.let { onMedia(entry, it) }
     }
 
     /**

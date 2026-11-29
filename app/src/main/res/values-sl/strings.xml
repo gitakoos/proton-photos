@@ -1223,7 +1223,7 @@
     <string name="viewer_view_panorama">Oglejte si panoramo</string>
     <string name="viewer_exit_panorama">Zaprite</string>
     <string name="motion_photo_play_failed">Te gibljive fotografije ni bilo mogoče predvajati.</string>
-    <string name="viewer_video_play_failed">Tega videoposnetka ni mogoče predvajati</string>
+    <string name="viewer_video_unplayable">Tega formata videa tukaj ni mogoče predvajati. Prenesite ga in si ga oglejte v drugem predvajalniku.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Rezanje</string>

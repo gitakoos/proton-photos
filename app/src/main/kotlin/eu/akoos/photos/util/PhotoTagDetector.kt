@@ -82,12 +82,6 @@ object PhotoTagDetector {
      *  head of the container, so a prefix is enough and avoids reading a multi-MB file whole. */
     private const val XMP_PREFIX_BYTES = 512 * 1024
 
-    private val RAW_EXTENSIONS = setOf(
-        "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw",
-    )
-    private val RAW_MIME_TYPES = setOf(
-        "image/x-adobe-dng", "image/x-canon-cr2", "image/x-nikon-nef", "image/x-raw",
-    )
 
     /**
      * Detect the tag ids for [uri]. [sizeBytes] gates the XMP prefix read (see
@@ -105,11 +99,10 @@ object PhotoTagDetector {
         val tags = mutableListOf<Int>()
         val mime = mimeType.lowercase()
         val name = displayName.lowercase()
-        val ext = name.substringAfterLast('.', "")
 
         // ── Cheap tags (no disk read) ────────────────────────────────────
         if (mime.startsWith("video/")) tags += 2
-        if (ext in RAW_EXTENSIONS || mime in RAW_MIME_TYPES) tags += 9
+        if (MediaTypes.isRaw(mime, name)) tags += 9
         if (mime.startsWith("image/") &&
             (name.startsWith("screenshot") || name.startsWith("screen_shot"))
         ) {

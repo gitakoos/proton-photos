@@ -1185,8 +1185,11 @@ class UploadPendingUseCase @Inject constructor(
             else
                 localItem
             // After a re-encode the name and MIME type follow the bytes; the device file keeps its own.
+            // Otherwise Drive gets the table's type for the extension, whatever the media index called it.
             val (uploadName, uploadMime) = UploadFormatNaming.forProducedFormat(
-                sizedItem.displayName, sizedItem.mimeType, temps.producedMime,
+                sizedItem.displayName,
+                eu.akoos.photos.util.MediaTypes.forUpload(sizedItem.displayName, sizedItem.mimeType),
+                temps.producedMime,
             )
             val uploadItem = sizedItem.copy(displayName = uploadName, mimeType = uploadMime)
 

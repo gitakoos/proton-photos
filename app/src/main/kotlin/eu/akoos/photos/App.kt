@@ -678,6 +678,9 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 add(UltraHdrDecoder.Factory())
             }
+            // JPEG XL, and RAW files Android cannot read itself; each claims a source only by its own bytes.
+            add(eu.akoos.photos.data.image.JxlStillDecoder.Factory())
+            add(eu.akoos.photos.data.image.RawPreviewDecoder.Factory())
             add(VideoFrameDecoder.Factory())
             if (animated) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

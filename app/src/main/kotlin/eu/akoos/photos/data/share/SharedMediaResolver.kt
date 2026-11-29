@@ -153,18 +153,12 @@ internal fun readableShare(scheme: String?, authority: String?, ownPackage: Stri
         !authority.startsWith("$ownPackage.")
 
 internal fun sharedFileName(name: String?, mime: String, nowMs: Long): String {
-    val ext = COMMON_EXTENSIONS[mime] ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+    val ext = eu.akoos.photos.util.MediaTypes.extensionFor(mime) ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
         ?: if (mime.startsWith("video/")) "mp4" else "jpg"
     val base = name?.trim()?.replace(Regex("[\\\\/:*?\"<>|]"), "_")?.takeIf { it.isNotBlank() }
         ?: "shared_$nowMs"
     return if (base.contains('.')) base else "$base.$ext"
 }
-
-private val COMMON_EXTENSIONS = mapOf(
-    "image/jpeg" to "jpg", "image/png" to "png", "image/gif" to "gif", "image/webp" to "webp",
-    "image/heic" to "heic", "image/heif" to "heif", "image/avif" to "avif",
-    "video/mp4" to "mp4", "video/webm" to "webm", "video/quicktime" to "mov", "video/3gpp" to "3gp",
-)
 
 /**
  * The uri the phone's own media index gives a photo or video, as the local listing writes it

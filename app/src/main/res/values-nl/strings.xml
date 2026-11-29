@@ -1017,7 +1017,7 @@
     <string name="viewer_view_panorama">Panorama bekijken</string>
     <string name="viewer_exit_panorama">Sluiten</string>
     <string name="motion_photo_play_failed">Kon deze bewegingsfoto niet afspelen.</string>
-    <string name="viewer_video_play_failed">Deze video kan niet worden afgespeeld</string>
+    <string name="viewer_video_unplayable">Dit videoformaat kan hier niet worden afgespeeld. Download het en bekijk het in een andere speler.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Inkorten</string>

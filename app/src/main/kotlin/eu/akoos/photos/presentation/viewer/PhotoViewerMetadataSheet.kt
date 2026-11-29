@@ -978,14 +978,18 @@ private fun DetailsPrivatePage(
 /** The EXIF orientations that turn a photo, the only ones the details name. */
 private val TURNED_ORIENTATIONS = setOf(3, 6, 8)
 
+/** Media subtypes a person knows by the file extension instead: TS, not MP2T. */
+private val SUBTYPES_NAMED_BY_EXTENSION = setOf("mp2t", "3gpp2", "ogg", "mpeg")
+
 /** The format a person knows a file by, from its media type: JPEG for image/jpeg, MOV for video/quicktime. */
 internal fun formatOf(mimeType: String): String {
     val sub = mimeType.substringAfter('/', "").lowercase()
+    val tableExtension = eu.akoos.photos.util.MediaTypes.extensionFor(mimeType)
     return when {
         sub.isEmpty() -> mimeType
         sub == "quicktime" -> "MOV"
-        sub == "x-matroska" -> "MKV"
-        sub == "x-adobe-dng" || sub == "dng" -> "DNG"
+        tableExtension != null && (sub.startsWith("x-") || sub in SUBTYPES_NAMED_BY_EXTENSION) -> tableExtension.uppercase()
+        sub == "dng" -> "DNG"
         sub.startsWith("x-") -> sub.removePrefix("x-").uppercase()
         else -> sub.substringBefore('+').uppercase()
     }
