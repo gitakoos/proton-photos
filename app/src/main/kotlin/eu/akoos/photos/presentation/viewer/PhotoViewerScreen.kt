@@ -3399,12 +3399,14 @@ fun PhotoViewerScreen(
                 labelsPage = if (item != null && !detailsPrivate && !isReadOnlyAlbum) {
                     { close -> DetailsLabelsPage(viewModel, item, onClose = close) }
                 } else null,
-                albumsSection = if (showAlbumsBox) {
+                albumsSection = if (showAlbumsBox && item != null) {
                     { onOpen ->
                         DetailsAlbumsSection(
                             albumMembers,
+                            busy = isAddingToAlbum,
                             onOpen = onOpen,
                             onOpenAlbum = onOpenAlbum,
+                            onRemove = { album -> viewModel.removeFromAlbum(album.linkId, item) },
                             onAdd = { showAddToAlbumSheet = true },
                         )
                     }
