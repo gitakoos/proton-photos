@@ -24,6 +24,7 @@ package eu.akoos.photos.presentation.albums
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,8 +38,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DragHandle
@@ -67,7 +70,10 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import eu.akoos.photos.R
 import eu.akoos.photos.presentation.common.ShimmerBox
+import eu.akoos.photos.presentation.common.SelectionCheckPop
 import eu.akoos.photos.presentation.common.ShimmerTextLine
+import eu.akoos.photos.presentation.common.selectPressScale
+import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg2
 import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
@@ -113,6 +119,8 @@ fun UnifiedAlbumCard(
     /** False while a grid-wide mode owns the card's gestures. The clickable is dropped outright
      *  rather than pointed at no-op lambdas, so the card cannot ripple at a tap it will ignore. */
     interactionsEnabled: Boolean = true,
+    /** Null while the grid is not selecting; otherwise whether this card is picked. */
+    selected: Boolean? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -132,8 +140,10 @@ fun UnifiedAlbumCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
+                .selectPressScale(selected == true)
                 .clip(AlbumCoverShape)
-                .background(Bg2),
+                .background(Bg2)
+                .then(if (selected == true) Modifier.border(2.5.dp, Accent, AlbumCoverShape) else Modifier),
         ) {
             if (glyph != null) {
                 Icon(glyph, contentDescription = null, tint = glyphTint, modifier = Modifier.align(Alignment.Center).size(40.dp))
@@ -147,6 +157,9 @@ fun UnifiedAlbumCard(
                 folder = isDeviceFolder,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
             )
+            if (selected != null) {
+                AlbumSelectionTick(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -244,6 +257,8 @@ fun UnifiedAlbumRow(
      *  so its clicks are dropped, as a card's are, and a drag handle stands where the options button
      *  was. */
     arranging: Boolean = false,
+    /** Null while the list is not selecting; otherwise whether this row is picked. */
+    selected: Boolean? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     /** Opens the row's action sheet. Null leaves the row without the button. */
@@ -267,8 +282,10 @@ fun UnifiedAlbumRow(
         Box(
             modifier = Modifier
                 .size(AlbumRowCoverSize)
+                .selectPressScale(selected == true)
                 .clip(AlbumCoverShape)
-                .background(Bg2),
+                .background(Bg2)
+                .then(if (selected == true) Modifier.border(2.5.dp, Accent, AlbumCoverShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -282,6 +299,9 @@ fun UnifiedAlbumRow(
                 folder = isDeviceFolder,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
             )
+            if (selected != null) {
+                AlbumSelectionTick(selected, Modifier.align(Alignment.TopStart).padding(4.dp))
+            }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -307,13 +327,36 @@ fun UnifiedAlbumRow(
             Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.DragHandle, contentDescription = null, tint = FgDim)
             }
-        } else if (onOptionsClick != null) {
+        } else if (onOptionsClick != null && selected == null) {
             IconButton(onClick = onOptionsClick) {
                 Icon(
                     Icons.Default.MoreVert,
                     contentDescription = stringResource(R.string.album_options),
                     tint = FgDim,
                 )
+            }
+        } else if (onOptionsClick != null) {
+            Spacer(Modifier.size(48.dp))
+        }
+    }
+}
+
+/** The photo grids' selection tick on a cover: an empty ring, with the accent check popping in over it. */
+@Composable
+private fun AlbumSelectionTick(selected: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.size(20.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(0.3f), CircleShape)
+                .border(1.5.dp, Color.White.copy(0.8f), CircleShape),
+        )
+        SelectionCheckPop(selected) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Accent, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
             }
         }
     }

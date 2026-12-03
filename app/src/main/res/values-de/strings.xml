@@ -1447,6 +1447,33 @@
     <string name="albums_delete_would_lose_title">Einige Fotos gibt es nur hier</string>
     <string name="albums_delete_would_lose_body">Personen, mit denen du dieses Album geteilt hast, haben Fotos hinzugefügt, die nicht in deiner Mediathek sind. Wenn du das Album löschst, werden auch diese Fotos gelöscht.</string>
     <string name="albums_delete_would_lose_action">Trotzdem löschen</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d Album</item>
+        <item quantity="other">%d Alben</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">%d Album löschen?</item>
+        <item quantity="other">%d Alben löschen?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Die Alben werden gelöscht und lassen sich nicht wiederherstellen. Fotos in deiner Zeitleiste bleiben erhalten.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d Album gelöscht</item>
+        <item quantity="other">%d Alben gelöscht</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%1$d von %2$d Alben gelöscht</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">%d Album ausblenden?</item>
+        <item quantity="other">%d Alben ausblenden?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Die Alben und ihre Fotos verschwinden aus jeder anderen Ansicht und lassen sich nur unter „Versteckt“ öffnen. Auf Proton Drive ändert sich nichts.</string>
+    <string name="albums_bulk_hide_label">Ausblenden</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d Album ausgeblendet</item>
+        <item quantity="other">%d Alben ausgeblendet</item>
+    </plurals>
+    <string name="albums_bulk_partial">%1$d von %2$d Alben erledigt</string>
+    <string name="albums_bulk_stranded_title">Einige Fotos sind nur in diesen Alben</string>
+    <string name="albums_bulk_stranded_body">Personen, mit denen du diese Alben geteilt hast, haben Fotos hinzugefügt, die nicht in deiner Mediathek sind. Wenn du die Alben löschst, werden diese Fotos ebenfalls gelöscht.</string>
     <string name="albums_renamed_to">Umbenannt in „%1$s“</string>
 
     <string name="cd_album_fully_backed_up">Vollständig gesichert</string>

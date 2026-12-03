@@ -938,6 +938,43 @@
     <string name="albums_delete_would_lose_title">Některé fotky jsou jen zde</string>
     <string name="albums_delete_would_lose_body">Lidé, se kterými jste album sdíleli, přidali fotky, které nemáte v knihovně. Smazáním alba smažete i tyto fotky.</string>
     <string name="albums_delete_would_lose_action">Přesto smazat</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="few">%d alba</item>
+        <item quantity="many">%d alba</item>
+        <item quantity="other">%d alb</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Smazat %d album?</item>
+        <item quantity="few">Smazat %d alba?</item>
+        <item quantity="many">Smazat %d alba?</item>
+        <item quantity="other">Smazat %d alb?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Alba budou smazána a nejde je obnovit. Fotky na vaší časové ose zůstanou.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album smazáno</item>
+        <item quantity="few">%d alba smazána</item>
+        <item quantity="many">%d alba smazáno</item>
+        <item quantity="other">%d alb smazáno</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">Smazáno %1$d z %2$d alb</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Skrýt %d album?</item>
+        <item quantity="few">Skrýt %d alba?</item>
+        <item quantity="many">Skrýt %d alba?</item>
+        <item quantity="other">Skrýt %d alb?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Alba a jejich fotky zmizí z každého dalšího zobrazení a otevřete je jen ze Skrytých. Na Proton Drive se nic nemění.</string>
+    <string name="albums_bulk_hide_label">Skrýt</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album skryto</item>
+        <item quantity="few">%d alba skryta</item>
+        <item quantity="many">%d alba skryto</item>
+        <item quantity="other">%d alb skryto</item>
+    </plurals>
+    <string name="albums_bulk_partial">Hotovo %1$d z %2$d alb</string>
+    <string name="albums_bulk_stranded_title">Některé fotky jsou jen v těchto albech</string>
+    <string name="albums_bulk_stranded_body">Lidé, se kterými jste alba sdíleli, přidali fotky, které nemáte v knihovně. Smazáním alb smažete i tyto fotky.</string>
     <string name="albums_renamed_to">Přejmenováno na \"%1$s\"</string>
 
     <!-- Share -->

@@ -1460,6 +1460,33 @@
     <string name="albums_delete_would_lose_title">Sommige foto\'s staan alleen hier</string>
     <string name="albums_delete_would_lose_body">Mensen met wie je dit album deelde hebben foto\'s toegevoegd die niet in je bibliotheek staan. Als je het album verwijdert, worden die foto\'s ook verwijderd.</string>
     <string name="albums_delete_would_lose_action">Toch verwijderen</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">%d album verwijderen?</item>
+        <item quantity="other">%d albums verwijderen?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">De albums worden verwijderd en kunnen niet worden hersteld. Foto\'s op je tijdlijn blijven staan.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album verwijderd</item>
+        <item quantity="other">%d albums verwijderd</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%1$d van %2$d albums verwijderd</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">%d album verbergen?</item>
+        <item quantity="other">%d albums verbergen?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">De albums en de foto’s erin verdwijnen uit elke andere weergave en openen alleen nog vanuit Verborgen. Op Proton Drive verandert niets.</string>
+    <string name="albums_bulk_hide_label">Verbergen</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album verborgen</item>
+        <item quantity="other">%d albums verborgen</item>
+    </plurals>
+    <string name="albums_bulk_partial">%1$d van %2$d albums klaar</string>
+    <string name="albums_bulk_stranded_title">Sommige foto\'s staan alleen in deze albums</string>
+    <string name="albums_bulk_stranded_body">Mensen met wie je deze albums deelde hebben foto\'s toegevoegd die niet in je bibliotheek staan. Als je de albums verwijdert, worden die foto\'s ook verwijderd.</string>
     <string name="albums_renamed_to">Hernoemd naar „%1$s”</string>
 
     <string name="cd_album_fully_backed_up">Volledig geback-upt</string>

@@ -1463,6 +1463,38 @@
     <string name="albums_delete_would_lose_title">Alcune foto esistono solo qui</string>
     <string name="albums_delete_would_lose_body">Le persone con cui hai condiviso questo album hanno aggiunto foto che non sono nella tua libreria. Eliminando l\'album vengono eliminate anche quelle foto.</string>
     <string name="albums_delete_would_lose_action">Elimina comunque</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="many">%d album</item>
+        <item quantity="other">%d album</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Eliminare %d album?</item>
+        <item quantity="many">Eliminare %d album?</item>
+        <item quantity="other">Eliminare %d album?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Gli album verranno eliminati e non potranno essere ripristinati. Le foto nella tua sequenza restano.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album eliminato</item>
+        <item quantity="many">%d album eliminati</item>
+        <item quantity="other">%d album eliminati</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%1$d album eliminati su %2$d</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Nascondere %d album?</item>
+        <item quantity="many">Nascondere %d album?</item>
+        <item quantity="other">Nascondere %d album?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Gli album e le loro foto spariscono da ogni altra vista e si aprono solo da Nascoste. Su Proton Drive non cambia nulla.</string>
+    <string name="albums_bulk_hide_label">Nascondi</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album nascosto</item>
+        <item quantity="many">%d album nascosti</item>
+        <item quantity="other">%d album nascosti</item>
+    </plurals>
+    <string name="albums_bulk_partial">%1$d album su %2$d completati</string>
+    <string name="albums_bulk_stranded_title">Alcune foto sono solo in questi album</string>
+    <string name="albums_bulk_stranded_body">Le persone con cui hai condiviso questi album hanno aggiunto foto che non sono nella tua libreria. Eliminando gli album vengono eliminate anche quelle foto.</string>
     <string name="albums_renamed_to">Rinominato in \"%1$s\"</string>
 
     <string name="cd_album_fully_backed_up">Backup completo</string>

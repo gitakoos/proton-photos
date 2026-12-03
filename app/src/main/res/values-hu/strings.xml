@@ -1470,6 +1470,33 @@
     <string name="albums_delete_would_lose_title">Néhány fotó csak itt van meg</string>
     <string name="albums_delete_would_lose_body">Akikkel megosztottad ezt az albumot, olyan fotókat tettek bele, amelyek nincsenek meg a könyvtáradban. Az album törlésével ezek a fotók is törlődnek.</string>
     <string name="albums_delete_would_lose_action">Törlés mindenképp</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d album</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Törlöd a kijelölt %d albumot?</item>
+        <item quantity="other">Törlöd a kijelölt %d albumot?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Az albumok törlődnek, és nem állíthatók vissza. Az idővonaladon lévő fotók megmaradnak.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album törölve</item>
+        <item quantity="other">%d album törölve</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%2$d albumból %1$d törölve</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Elrejted a kijelölt %d albumot?</item>
+        <item quantity="other">Elrejted a kijelölt %d albumot?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Az albumok és a fotóik eltűnnek minden más nézetből, és csak a Rejtett helyről nyithatók meg. A Proton Drive-on semmi nem változik.</string>
+    <string name="albums_bulk_hide_label">Elrejtés</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album elrejtve</item>
+        <item quantity="other">%d album elrejtve</item>
+    </plurals>
+    <string name="albums_bulk_partial">%2$d albumból %1$d kész</string>
+    <string name="albums_bulk_stranded_title">Néhány fotó csak ezekben az albumokban van meg</string>
+    <string name="albums_bulk_stranded_body">Akikkel megosztottad ezeket az albumokat, olyan fotókat tettek beléjük, amelyek nincsenek meg a könyvtáradban. Az albumok törlésével ezek a fotók is törlődnek.</string>
     <string name="albums_renamed_to">Átnevezve erre: „%1$s”</string>
 
     <string name="cd_album_fully_backed_up">Teljesen mentve</string>

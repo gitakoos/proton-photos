@@ -938,6 +938,43 @@
     <string name="albums_delete_would_lose_title">Niektoré fotky sú len tu</string>
     <string name="albums_delete_would_lose_body">Ľudia, s ktorými ste album zdieľali, pridali fotky, ktoré nemáte v knižnici. Odstránením albumu sa odstránia aj tieto fotky.</string>
     <string name="albums_delete_would_lose_action">Napriek tomu odstrániť</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="few">%d albumy</item>
+        <item quantity="many">%d albumu</item>
+        <item quantity="other">%d albumov</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Zmazať %d album?</item>
+        <item quantity="few">Zmazať %d albumy?</item>
+        <item quantity="many">Zmazať %d albumu?</item>
+        <item quantity="other">Zmazať %d albumov?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Albumy budú zmazané a nedajú sa obnoviť. Fotky na vašej časovej osi zostanú.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album zmazaný</item>
+        <item quantity="few">%d albumy zmazané</item>
+        <item quantity="many">%d albumu zmazaného</item>
+        <item quantity="other">%d albumov zmazaných</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">Zmazaných %1$d z %2$d albumov</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Skryť %d album?</item>
+        <item quantity="few">Skryť %d albumy?</item>
+        <item quantity="many">Skryť %d albumu?</item>
+        <item quantity="other">Skryť %d albumov?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Albumy a ich fotky zmiznú z každého ďalšieho zobrazenia a otvoríte ich len zo Skrytých. Na Proton Drive sa nič nemení.</string>
+    <string name="albums_bulk_hide_label">Skryť</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album skrytý</item>
+        <item quantity="few">%d albumy skryté</item>
+        <item quantity="many">%d albumu skrytého</item>
+        <item quantity="other">%d albumov skrytých</item>
+    </plurals>
+    <string name="albums_bulk_partial">Hotovo %1$d z %2$d albumov</string>
+    <string name="albums_bulk_stranded_title">Niektoré fotky sú len v týchto albumoch</string>
+    <string name="albums_bulk_stranded_body">Ľudia, s ktorými ste albumy zdieľali, pridali fotky, ktoré nemáte v knižnici. Odstránením albumov sa odstránia aj tieto fotky.</string>
     <string name="albums_renamed_to">Premenované na „%1$s“</string>
 
     <!-- Share -->

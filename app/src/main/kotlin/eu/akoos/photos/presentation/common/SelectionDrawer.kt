@@ -217,6 +217,7 @@ private class FrozenSelection {
     var actions: List<SelectionAction> = emptyList()
     var selectAllCount: Int? = null
     var onSelectAll: (() -> Unit)? = null
+    var countLabel: String? = null
 }
 
 /** Height of one action pill and the gap between two of them, matching the app's other action
@@ -440,6 +441,8 @@ fun SelectionDrawer(
     selectAllCount: Int? = null,
     onSelectAll: (() -> Unit)? = null,
     backdrop: GlassBackdrop? = null,
+    /** Stands in for the media-typed count, on a surface whose selection is not photos. */
+    countLabel: String? = null,
 ) {
     // Selection mode is derived from the selection itself, so clearing it empties [items] and
     // [actions] while the drawer is still animating out. The drawer renders this snapshot whenever
@@ -452,6 +455,7 @@ fun SelectionDrawer(
         frozen.actions = actions
         frozen.selectAllCount = selectAllCount
         frozen.onSelectAll = onSelectAll
+        frozen.countLabel = countLabel
     }
     val shownItems = if (live) items else frozen.items
     val shownActions = if (live) actions else frozen.actions
@@ -475,6 +479,7 @@ fun SelectionDrawer(
             selectAllCount = if (live) selectAllCount else frozen.selectAllCount,
             onSelectAll = if (live) onSelectAll else frozen.onSelectAll,
             backdrop = backdrop,
+            countLabel = if (live) countLabel else frozen.countLabel,
         )
         }
     }
@@ -497,6 +502,7 @@ private fun SelectionDrawerBody(
     selectAllCount: Int?,
     onSelectAll: (() -> Unit)?,
     backdrop: GlassBackdrop?,
+    countLabel: String?,
 ) {
     val colors = AppColors.current
     val density = LocalDensity.current
@@ -693,7 +699,7 @@ private fun SelectionDrawerBody(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CountWithSelectAll(
-                    countLabel = selectionCountLabel(items),
+                    countLabel = countLabel ?: selectionCountLabel(items),
                     onSelectAll = requestSelectAll,
                     modifier = Modifier.weight(1f),
                 )

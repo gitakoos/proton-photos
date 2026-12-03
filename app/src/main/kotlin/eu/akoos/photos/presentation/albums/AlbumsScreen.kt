@@ -104,6 +104,7 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.GridOff
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.HideImage
@@ -116,6 +117,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import eu.akoos.photos.presentation.common.ActionSheetRow
 import eu.akoos.photos.presentation.common.ActionSheetSectionHeading
 import eu.akoos.photos.presentation.common.ConfirmDialog
+import eu.akoos.photos.presentation.common.PrimarySlot
+import eu.akoos.photos.presentation.common.SelectionAction
+import eu.akoos.photos.presentation.common.SelectionDrawer
+import eu.akoos.photos.presentation.common.glassSource
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
+import eu.akoos.photos.presentation.gallery.selectAllCountFor
 import eu.akoos.photos.presentation.common.EditFieldSheet
 import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.common.ScrollScrubber
@@ -132,6 +139,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -140,6 +148,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -180,7 +189,9 @@ import androidx.compose.ui.res.stringResource
 import eu.akoos.photos.R
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.AppColors
+import eu.akoos.photos.presentation.theme.Bg0
 import eu.akoos.photos.presentation.theme.Bg2
+import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
@@ -377,6 +388,8 @@ fun AlbumsScreen(
     query: String = "",
     /** Reports arrange mode to the host so the header can hide the search entry while it is on. */
     onReorderModeChange: (Boolean) -> Unit = {},
+    /** Reports album selection to the host, which gives the screen's bottom to the selection drawer. */
+    onSelectionModeChange: (Boolean) -> Unit = {},
     /** How many album/folder covers sit per row (from the Albums settings page). Default 2. */
     columns: Int = 2,
     /** Whether the pinned Collection card leads the grid (the Albums settings page's switch). Default on. */
@@ -462,8 +475,24 @@ fun AlbumsScreen(
     }
     var albumToDelete by remember { mutableStateOf<Album?>(null) }
 
-    // Cloud-album long-press surfaces a Rename + Delete bottom sheet. Holding the in-flight
-    // Album object directly so we can read the current name + linkId without a second lookup.
+    // Cloud albums picked for a bulk action. A long press starts it and taps toggle from then on.
+    var selectedIds by rememberSaveable(stateSaver = listSaver({ it.toList() }, { it.toSet() })) {
+        mutableStateOf(emptySet<String>())
+    }
+    val selecting = selectedIds.isNotEmpty()
+    var bulkAsk by remember { mutableStateOf<AlbumBulkAsk?>(null) }
+    val bulkBusy = state.bulkRun != null
+    fun toggleAlbum(id: String) {
+        if (bulkBusy) return
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+    LaunchedEffect(selecting) { onSelectionModeChange(selecting) }
+    DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
+    BackHandler(enabled = selecting) { if (!bulkBusy) selectedIds = emptySet() }
+    LaunchedEffect(reorderMode) { if (reorderMode) selectedIds = emptySet() }
+
+    // The album's action sheet, opened from a row's options button or from More actions on a single
+    // selected album. Holds the Album itself, so the current name and linkId need no second lookup.
     var cloudAlbumSheetFor by remember { mutableStateOf<Album?>(null) }
     val cloudAlbumSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var cloudAlbumRenameFor by remember { mutableStateOf<Album?>(null) }
@@ -527,6 +556,26 @@ fun AlbumsScreen(
         }
     }
 
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    LaunchedEffect(Unit) {
+        viewModel.bulkOutcome.collect { outcome ->
+            selectedIds = emptySet()
+            val message = when (outcome) {
+                is AlbumBulkOutcome.Deleted ->
+                    resources.getQuantityString(R.plurals.albums_bulk_deleted, outcome.count, outcome.count)
+                is AlbumBulkOutcome.DeletePartial ->
+                    resources.getString(R.string.albums_bulk_delete_partial, outcome.ok, outcome.total)
+                is AlbumBulkOutcome.Hidden ->
+                    resources.getQuantityString(R.plurals.albums_bulk_hidden, outcome.count, outcome.count)
+                is AlbumBulkOutcome.Partial ->
+                    resources.getString(R.string.albums_bulk_partial, outcome.ok, outcome.total)
+                AlbumBulkOutcome.DownloadStarted -> resources.getString(R.string.download_started_background)
+                AlbumBulkOutcome.Settled -> null
+            }
+            if (message != null) snackbarHostState.showSnackbar(message)
+        }
+    }
+
     // The ViewModel's list leads, except while an arrangement is open: then the local order holds
     // the cards in the slots the finger has put them in, so the reflow is visible under the finger
     // instead of a store round-trip later. An album that arrives mid-arrangement is unknown to that
@@ -565,6 +614,13 @@ fun AlbumsScreen(
     // What the active filter lays out, with the albums and folders taken off the grid left out of
     // every normal view and shown alone in the Excluded one.
     val gridContent = AlbumsGridExclusion.gridContent(displayFilter, albums, deviceFolders, state.excludedFromGrid)
+    // An album that leaves the screen, by a filter, a search, a delete or a hide, leaves the selection too.
+    val shownAlbumIds = if (displayFilter == AlbumDisplayFilter.Local) emptyList() else gridContent.cloudAlbums.map { it.linkId }
+    LaunchedEffect(shownAlbumIds, pickMode) {
+        if (pickMode) selectedIds = emptySet()
+        else AlbumBulk.keepShown(selectedIds, shownAlbumIds)?.let { selectedIds = it }
+    }
+    val selectedAlbums = gridContent.cloudAlbums.filter { it.linkId in selectedIds }
     // Search and arrange cannot share the rail: a query exits arrange mode, and the effect reports
     // arrange mode up so the header can hide the search entry while it is on. Seed the arrangement
     // from the unfiltered list so a query active at entry can never drop cards from it, narrowed to
@@ -725,10 +781,13 @@ fun AlbumsScreen(
     // The list lays out one full-width row per cell, each padding its own content, so it takes no side
     // margins, and 8dp less on top, which is the row's own inset: the first cover starts where the
     // grid's first card does. The skeleton shares it, so the rows land where their placeholders stood.
-    fun listPadding(extraTop: Dp = 0.dp) = PaddingValues(top = topPadding + 4.dp + extraTop, bottom = 120.dp)
+    fun listPadding(extraTop: Dp = 0.dp, bottom: Dp = 120.dp) = PaddingValues(top = topPadding + 4.dp + extraTop, bottom = bottom)
     // The reorder bar floats over the content, so while it is up the first card or row is pushed clear
     // of it instead of starting underneath it.
     val reorderInset = if (reorderMode) ReorderBarHeight else 0.dp
+    val glass = rememberGlassBackdrop(Bg0)
+    // The last row scrolls clear of the selection drawer, as on the photo grids.
+    val gridBottom = eu.akoos.photos.presentation.gallery.selectionGridBottomPadding(120.dp, selecting)
 
     Box(
         modifier = Modifier
@@ -740,7 +799,7 @@ fun AlbumsScreen(
             isRefreshing = state.isLoading,
             onRefresh = { viewModel.pullRefresh() },
             state = pullRefreshState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().glassSource(glass),
             indicator = {},
         ) {
             when {
@@ -813,11 +872,11 @@ fun AlbumsScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (listView) 1 else columns),
                         state = gridState,
-                        contentPadding = if (listView) listPadding(reorderInset) else PaddingValues(
+                        contentPadding = if (listView) listPadding(reorderInset, gridBottom) else PaddingValues(
                             top = topPadding + 12.dp + reorderInset,
                             start = 20.dp,
                             end = 20.dp,
-                            bottom = 120.dp,
+                            bottom = gridBottom,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 20.dp),
@@ -842,8 +901,8 @@ fun AlbumsScreen(
                                 )
                             }
                         }
-                        // A row has room for its own options button, which opens the sheet a long
-                        // press opens. Arranging picks a row up and moves it as it does a card, held
+                        // A row has room for its own options button, which opens the album's sheet.
+                        // Arranging picks a row up and moves it as it does a card, held
                         // to the one column. The rows do not sway, since a full-width row tilting
                         // would cross its neighbours; a drag handle marks them instead. Same keys as
                         // the cards, so switching keeps the scroll place.
@@ -857,7 +916,9 @@ fun AlbumsScreen(
                                     album = album,
                                     resolveCoverGif = viewModel::resolveCoverGif,
                                     arranging = reorderMode,
-                                    onClick = { onAlbumClick(album) },
+                                    selected = if (selecting) album.linkId in selectedIds else null,
+                                    onClick = { if (selecting) toggleAlbum(album.linkId) else onAlbumClick(album) },
+                                    onLongClick = if (pickMode) null else ({ toggleAlbum(album.linkId) }),
                                     onOptionsClick = if (pickMode) null else ({ cloudAlbumSheetFor = album }),
                                     modifier = Modifier
                                         .animateItem(placementSpec = if (dragged) null else ArrangeSlotSpring)
@@ -889,8 +950,9 @@ fun AlbumsScreen(
                                     album       = album,
                                     resolveCoverGif = viewModel::resolveCoverGif,
                                     interactionsEnabled = !reorderMode,
-                                    onClick     = { onAlbumClick(album) },
-                                    onLongClick = { if (!pickMode) cloudAlbumSheetFor = album },
+                                    selected    = if (selecting) album.linkId in selectedIds else null,
+                                    onClick     = { if (selecting) toggleAlbum(album.linkId) else onAlbumClick(album) },
+                                    onLongClick = { if (!pickMode) toggleAlbum(album.linkId) },
                                     modifier = Modifier
                                         .animateItem(placementSpec = if (dragged) null else ArrangeSlotSpring)
                                         .zIndex(if (dragged) 1f else 0f)
@@ -920,9 +982,9 @@ fun AlbumsScreen(
                                         title = folder.name,
                                         metaText = metaText,
                                         isDeviceFolder = true,
-                                        onClick = { onDeviceFolderClick(folder.name) },
-                                        onLongClick = if (pickMode) null else ({ deviceFolderSheetFor = folder }),
-                                        onOptionsClick = if (pickMode) null else ({ deviceFolderSheetFor = folder }),
+                                        onClick = { if (!selecting) onDeviceFolderClick(folder.name) },
+                                        onLongClick = if (pickMode) null else ({ if (!selecting) deviceFolderSheetFor = folder }),
+                                        onOptionsClick = if (pickMode || selecting) null else ({ deviceFolderSheetFor = folder }),
                                     )
                                 } else {
                                     UnifiedAlbumCard(
@@ -931,8 +993,8 @@ fun AlbumsScreen(
                                         title = folder.name,
                                         metaText = metaText,
                                         isDeviceFolder = true,
-                                        onClick = { onDeviceFolderClick(folder.name) },
-                                        onLongClick = { if (!pickMode) deviceFolderSheetFor = folder },
+                                        onClick = { if (!selecting) onDeviceFolderClick(folder.name) },
+                                        onLongClick = { if (!pickMode && !selecting) deviceFolderSheetFor = folder },
                                     )
                                 }
                             }
@@ -994,6 +1056,24 @@ fun AlbumsScreen(
             minItemsToShow = 12,
         )
 
+        AlbumSelectionDrawer(
+            albums = selectedAlbums,
+            selectableCount = shownAlbumIds.size,
+            bulkRun = state.bulkRun,
+            glass = glass,
+            contentScrolling = { gridState.isScrollInProgress },
+            onDismiss = { if (!bulkBusy) selectedIds = emptySet() },
+            onSelectAll = { selectedIds = shownAlbumIds.toSet() },
+            onDownload = { viewModel.downloadAlbums(selectedAlbums) },
+            onHide = { bulkAsk = AlbumBulkAsk.Hide(selectedAlbums.map { it.linkId }) },
+            onDelete = { bulkAsk = AlbumBulkAsk.Delete(selectedAlbums.map { it.linkId }) },
+            onMore = { album ->
+                selectedIds = emptySet()
+                cloudAlbumSheetFor = album
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+
         eu.akoos.photos.presentation.common.ThemedSnackbarHost(
             snackbarHostState,
             modifier = Modifier
@@ -1034,6 +1114,41 @@ fun AlbumsScreen(
             dismissLabel = stringResource(R.string.cancel),
             onConfirm = { viewModel.deleteAlbum(albumLinkId, deletePhotosToo = true) },
             onDismiss = { viewModel.dismissDeleteWouldLosePhotos() },
+            destructive = true,
+        )
+    }
+
+    when (val ask = bulkAsk) {
+        is AlbumBulkAsk.Delete -> ConfirmDialog(
+            title = pluralStringResource(R.plurals.albums_bulk_delete_title, ask.ids.size, ask.ids.size),
+            message = stringResource(R.string.albums_bulk_delete_message),
+            confirmLabel = stringResource(R.string.delete_button_permanently),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = { viewModel.deleteAlbums(ask.ids); bulkAsk = null },
+            onDismiss = { bulkAsk = null },
+            destructive = true,
+        )
+        is AlbumBulkAsk.Hide -> ConfirmDialog(
+            title = pluralStringResource(R.plurals.albums_bulk_hide_title, ask.ids.size, ask.ids.size),
+            message = stringResource(R.string.albums_bulk_hide_message),
+            confirmLabel = stringResource(R.string.albums_bulk_hide_label),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = { viewModel.hideAlbums(ask.ids); bulkAsk = null },
+            onDismiss = { bulkAsk = null },
+        )
+        null -> Unit
+    }
+
+    // The bulk counterpart of the dialog above: the server held these albums back, and the user
+    // decides once for all of them.
+    if (state.bulkStranded.isNotEmpty()) {
+        ConfirmDialog(
+            title = stringResource(R.string.albums_bulk_stranded_title),
+            message = stringResource(R.string.albums_bulk_stranded_body),
+            confirmLabel = stringResource(R.string.albums_delete_would_lose_action),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = { viewModel.deleteAlbums(state.bulkStranded, deletePhotosToo = true) },
+            onDismiss = { viewModel.dismissBulkStranded() },
             destructive = true,
         )
     }
@@ -1448,6 +1563,7 @@ private fun CloudAlbumCard(
     modifier: Modifier = Modifier,
     onLongClick: () -> Unit = {},
     interactionsEnabled: Boolean = true,
+    selected: Boolean? = null,
     resolveCoverGif: suspend (String) -> String? = { null },
 ) {
     // Cloud Album entity has no per-mime-type breakdown, so we only have a total to show.
@@ -1466,20 +1582,23 @@ private fun CloudAlbumCard(
         shareBadge  = shareBadgeOf(album),
         cloudBadge  = AlbumCloudBadge.Cloud,
         interactionsEnabled = interactionsEnabled,
+        selected    = selected,
         onClick     = onClick,
         onLongClick = onLongClick,
         modifier    = modifier,
     )
 }
 
-/** [CloudAlbumCard] as a list row. The options button and a long press both open the album's sheet,
- *  except while [arranging], when the row is the arrangement's to move. */
+/** [CloudAlbumCard] as a list row. The options button opens the album's sheet and a long press selects
+ *  the row, except while [arranging], when the row is the arrangement's to move. */
 @Composable
 private fun CloudAlbumRow(
     album: Album,
     onClick: () -> Unit,
     onOptionsClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    selected: Boolean? = null,
     arranging: Boolean = false,
     resolveCoverGif: suspend (String) -> String? = { null },
 ) {
@@ -1491,8 +1610,9 @@ private fun CloudAlbumRow(
         shareBadge     = shareBadgeOf(album),
         cloudBadge     = AlbumCloudBadge.Cloud,
         arranging      = arranging,
+        selected       = selected,
         onClick        = onClick,
-        onLongClick    = onOptionsClick,
+        onLongClick    = onLongClick,
         onOptionsClick = onOptionsClick,
         modifier       = modifier,
     )
@@ -1662,4 +1782,116 @@ internal fun ViewTile(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/** A bulk action on selected albums waiting for the user's yes. */
+private sealed interface AlbumBulkAsk {
+    val ids: List<String>
+    data class Delete(override val ids: List<String>) : AlbumBulkAsk
+    data class Hide(override val ids: List<String>) : AlbumBulkAsk
+}
+
+/**
+ * The photo grids' selection drawer over selected albums. Each action is offered only when it
+ * applies to every album picked ([AlbumBulk.offer]), and More actions, for one album, opens that
+ * album's own sheet.
+ */
+@Composable
+private fun AlbumSelectionDrawer(
+    albums: List<Album>,
+    selectableCount: Int,
+    bulkRun: AlbumBulkRun?,
+    glass: eu.akoos.photos.presentation.common.GlassBackdrop?,
+    contentScrolling: () -> Boolean,
+    onDismiss: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDownload: () -> Unit,
+    onHide: () -> Unit,
+    onDelete: () -> Unit,
+    onMore: (Album) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val offer = AlbumBulk.offer(albums)
+    val busy = bulkRun != null
+    fun progressOf(kind: AlbumBulkKind): Float? =
+        bulkRun?.takeIf { it.kind == kind && it.total > 0 }?.let { it.done.toFloat() / it.total }
+    val actions = buildList {
+        if (offer.download) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.FileDownload,
+                    label = stringResource(R.string.sel_label_download),
+                    onClick = onDownload,
+                    enabled = !busy,
+                    working = bulkRun?.kind == AlbumBulkKind.Download,
+                    progress = progressOf(AlbumBulkKind.Download),
+                ),
+            )
+        }
+        if (offer.hide) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.VisibilityOff,
+                    label = stringResource(R.string.albums_bulk_hide_label),
+                    onClick = onHide,
+                    enabled = !busy,
+                ),
+            )
+        }
+        albums.singleOrNull()?.let { album ->
+            add(
+                SelectionAction(
+                    icon = Icons.Default.MoreVert,
+                    label = stringResource(R.string.albums_more_actions),
+                    onClick = { onMore(album) },
+                    enabled = !busy,
+                ),
+            )
+        }
+        if (offer.delete) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.DeleteOutline,
+                    label = stringResource(R.string.sel_label_delete),
+                    onClick = onDelete,
+                    tint = ErrorColor,
+                    enabled = !busy,
+                    working = bulkRun?.kind == AlbumBulkKind.Delete,
+                    progress = progressOf(AlbumBulkKind.Delete),
+                    slot = PrimarySlot.Delete,
+                ),
+            )
+        }
+    }
+    // The strip shows each album's cover, keyed by the album, since two albums may share a cover photo.
+    val items = remember(albums) {
+        albums.map { album ->
+            eu.akoos.photos.domain.entity.GalleryItem.CloudOnly(
+                eu.akoos.photos.domain.entity.CloudPhoto(
+                    linkId = album.linkId,
+                    shareId = "",
+                    volumeId = album.volumeId.orEmpty(),
+                    captureTime = 0L,
+                    displayName = album.name,
+                    mimeType = "image/jpeg",
+                    sizeBytes = 0L,
+                    thumbnailUrl = album.coverThumbnailUrl,
+                    revisionId = "",
+                ),
+            )
+        }
+    }
+    val selectAllCount = if (busy) null else selectAllCountFor(total = selectableCount, selected = albums.size)
+    SelectionDrawer(
+        backdrop = glass,
+        visible = albums.isNotEmpty(),
+        items = items,
+        actions = actions,
+        onDismiss = onDismiss,
+        contentScrollingProvider = contentScrolling,
+        modifier = modifier,
+        selectAllCount = selectAllCount,
+        onSelectAll = if (selectAllCount != null) onSelectAll else null,
+        countLabel = pluralStringResource(R.plurals.albums_selected_count, albums.size, albums.size),
+    )
 }

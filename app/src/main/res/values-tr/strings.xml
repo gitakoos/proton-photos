@@ -1334,6 +1334,33 @@
     <string name="albums_delete_would_lose_title">Bazı fotoğraflar yalnızca burada</string>
     <string name="albums_delete_would_lose_body">Bu albümü paylaştığın kişiler, kitaplığında olmayan fotoğraflar ekledi. Albümü silmek bu fotoğrafları da siler.</string>
     <string name="albums_delete_would_lose_action">Yine de sil</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d albüm</item>
+        <item quantity="other">%d albüm</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">%d albüm silinsin mi?</item>
+        <item quantity="other">%d albüm silinsin mi?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Albümler silinecek ve geri yüklenemeyecek. Zaman çizelgendeki fotoğraflar korunur.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d albüm silindi</item>
+        <item quantity="other">%d albüm silindi</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%2$d albümden %1$d tanesi silindi</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">%d albüm gizlensin mi?</item>
+        <item quantity="other">%d albüm gizlensin mi?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Albümler ve fotoğrafları diğer tüm görünümlerden kalkar ve yalnızca Gizli bölümünden açılır. Proton Drive\'da hiçbir şey değişmez.</string>
+    <string name="albums_bulk_hide_label">Gizle</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d albüm gizlendi</item>
+        <item quantity="other">%d albüm gizlendi</item>
+    </plurals>
+    <string name="albums_bulk_partial">%2$d albümden %1$d tanesi tamamlandı</string>
+    <string name="albums_bulk_stranded_title">Bazı fotoğraflar yalnızca bu albümlerde</string>
+    <string name="albums_bulk_stranded_body">Bu albümleri paylaştığın kişiler, kitaplığında olmayan fotoğraflar ekledi. Albümleri silmek bu fotoğrafları da siler.</string>
     <string name="albums_renamed_to">Yeniden adlandırıldı: \"%1$s\"</string>
     <string name="folder_rename">Klasörü yeniden adlandır</string>
     <string name="folder_renamed">Yeniden adlandırıldı: \"%1$s\"</string>

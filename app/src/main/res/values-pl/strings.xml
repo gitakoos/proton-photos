@@ -938,6 +938,43 @@
     <string name="albums_delete_would_lose_title">Część zdjęć jest tylko tutaj</string>
     <string name="albums_delete_would_lose_body">Osoby, którym udostępniono ten album, dodały zdjęcia, których nie ma w Twojej bibliotece. Usunięcie albumu usunie także te zdjęcia.</string>
     <string name="albums_delete_would_lose_action">Usuń mimo to</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="few">%d albumy</item>
+        <item quantity="many">%d albumów</item>
+        <item quantity="other">%d albumu</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Usunąć %d album?</item>
+        <item quantity="few">Usunąć %d albumy?</item>
+        <item quantity="many">Usunąć %d albumów?</item>
+        <item quantity="other">Usunąć %d albumu?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Albumy zostaną usunięte i nie da się ich przywrócić. Zdjęcia na Twojej osi czasu zostają.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">Usunięto %d album</item>
+        <item quantity="few">Usunięto %d albumy</item>
+        <item quantity="many">Usunięto %d albumów</item>
+        <item quantity="other">Usunięto %d albumu</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">Usunięto %1$d z %2$d albumów</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Ukryć %d album?</item>
+        <item quantity="few">Ukryć %d albumy?</item>
+        <item quantity="many">Ukryć %d albumów?</item>
+        <item quantity="other">Ukryć %d albumu?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Albumy i ich zdjęcia znikną z każdego innego widoku, a otworzysz je tylko w Ukrytych. W Proton Drive nic się nie zmienia.</string>
+    <string name="albums_bulk_hide_label">Ukryj</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">Ukryto %d album</item>
+        <item quantity="few">Ukryto %d albumy</item>
+        <item quantity="many">Ukryto %d albumów</item>
+        <item quantity="other">Ukryto %d albumu</item>
+    </plurals>
+    <string name="albums_bulk_partial">Gotowe: %1$d z %2$d albumów</string>
+    <string name="albums_bulk_stranded_title">Niektóre zdjęcia są tylko w tych albumach</string>
+    <string name="albums_bulk_stranded_body">Osoby, którym udostępniono te albumy, dodały zdjęcia, których nie ma w Twojej bibliotece. Usunięcie albumów usunie także te zdjęcia.</string>
     <string name="albums_renamed_to">Zmieniono nazwę na „%1$s”</string>
 
     <!-- Share -->

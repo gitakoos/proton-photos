@@ -576,7 +576,7 @@ fun GalleryScreen(
     var showAlbumsFilterSheet by remember { mutableStateOf(false) }
     val albumsFilterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Bump to ask AlbumsScreen to open its create-album dialog (the Albums-tab "New album" pill).
-    var albumCreateSignal by remember { mutableIntStateOf(0) }
+    var albumCreateSignal by rememberSaveable { mutableIntStateOf(0) }
 
     // ── Thumbnail look-ahead ──────────────────────────────────────────────────
     // Feed the decrypt scheduler the rows just past the bottom of the viewport in the
@@ -676,7 +676,9 @@ fun GalleryScreen(
     // half-finished swipe doesn't decide the answer. This composes BEFORE the selection handler on
     // purpose: back dispatch runs the callbacks in reverse registration order, so the later one
     // wins and selection mode keeps the press.
-    val backTarget = galleryBackTarget(pagerState.settledPage, landingTab, state.isSelectionMode)
+    // Albums picked on the Albums tab, which takes the dock and the header away as a photo selection does.
+    var albumsSelecting by remember { mutableStateOf(false) }
+    val backTarget = galleryBackTarget(pagerState.settledPage, landingTab, state.isSelectionMode || albumsSelecting)
     androidx.activity.compose.BackHandler(enabled = backTarget != null) {
         val target = backTarget ?: return@BackHandler
         // Set the tab and slide the pager, and nothing else. Routing this through the dock's
@@ -1197,7 +1199,7 @@ fun GalleryScreen(
         // out beneath it, exactly as the floating header expects.
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !state.isSelectionMode,
+            userScrollEnabled = !state.isSelectionMode && !albumsSelecting,
             modifier = Modifier.fillMaxSize().glassSource(glass),
         ) { page ->
         when (page) {
@@ -1321,6 +1323,7 @@ fun GalleryScreen(
                 sharedBadge = sharedUiState.pendingInvitations.isNotEmpty(),
                 createRequestSignal = albumCreateSignal,
                 displayFilter = albumFilter,
+                onSelectionModeChange = { albumsSelecting = it },
             )
         }
         }
@@ -1355,7 +1358,7 @@ fun GalleryScreen(
             )
         }
         AnimatedVisibility(
-            visible = showOverlays && !state.isSelectionMode,
+            visible = showOverlays && !state.isSelectionMode && !albumsSelecting,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter),
@@ -1499,7 +1502,7 @@ fun GalleryScreen(
 
         // ── BOTTOM DOCK ───────────────────────────────────────────────────────
         AnimatedVisibility(
-            visible = showOverlays && !state.isSelectionMode,
+            visible = showOverlays && !state.isSelectionMode && !albumsSelecting,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
