@@ -112,6 +112,7 @@ import eu.akoos.photos.presentation.common.AddToAlbumMessage
 import eu.akoos.photos.presentation.common.ConfirmSheet
 import eu.akoos.photos.presentation.common.EditFieldSheet
 import eu.akoos.photos.presentation.common.addToAlbumMessage
+import eu.akoos.photos.presentation.common.alreadyInAlbumText
 import eu.akoos.photos.presentation.common.HideConfirmSheet
 import eu.akoos.photos.presentation.albums.components.StickyAlbumHeader
 import eu.akoos.photos.presentation.albums.components.rememberHeroScrolledAway
@@ -1269,13 +1270,14 @@ private fun DeviceFolderSelectionSheets(
     val addedToAlbumMsg = stringResource(R.string.device_folder_added_to_album)
     val queuedForAlbumMsg = stringResource(R.string.gallery_add_to_album_queued)
     val nothingToAddMsg = stringResource(R.string.album_picker_empty)
-    fun showAddToAlbumOutcome(joined: Int, queued: Int, error: String?) {
-        val msg = error ?: when (val outcome = addToAlbumMessage(joined, queued)) {
+    fun showAddToAlbumOutcome(joined: Int, queued: Int, already: Int, error: String?) {
+        val msg = error ?: when (val outcome = addToAlbumMessage(joined, queued, already)) {
             AddToAlbumMessage.Added -> addedToAlbumMsg
             is AddToAlbumMessage.AddedAndUploading -> folderCtx.resources.getQuantityString(
                 R.plurals.gallery_add_to_album_some_queued, outcome.uploading, outcome.uploading,
             )
             is AddToAlbumMessage.Uploading -> queuedForAlbumMsg
+            is AddToAlbumMessage.AlreadyInAlbum -> alreadyInAlbumText(folderCtx.resources, outcome.count)
             AddToAlbumMessage.NothingAdded -> nothingToAddMsg
         }
         scope.launch { snackbarHostState.showSnackbar(msg) }
@@ -1368,8 +1370,8 @@ private fun DeviceFolderSelectionSheets(
             },
             onCloudAlbumSelected = { album ->
                 onDismissAddToAlbum()
-                viewModel.addSelectedToAlbum(album.linkId) { joined, queued ->
-                    showAddToAlbumOutcome(joined, queued, error = null)
+                viewModel.addSelectedToAlbum(album.linkId) { joined, queued, already ->
+                    showAddToAlbumOutcome(joined, queued, already, error = null)
                 }
             },
             onDismiss = { onDismissAddToAlbum() },
@@ -1383,8 +1385,8 @@ private fun DeviceFolderSelectionSheets(
             onDismiss = { showCreateAlbumInline = false },
             onCreate = { name ->
                 showCreateAlbumInline = false
-                viewModel.createAlbumThenAddSelected(name) { joined, queued, error ->
-                    showAddToAlbumOutcome(joined, queued, error)
+                viewModel.createAlbumThenAddSelected(name) { joined, queued, already, error ->
+                    showAddToAlbumOutcome(joined, queued, already, error)
                 }
             },
         )

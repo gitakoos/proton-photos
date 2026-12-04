@@ -2690,12 +2690,14 @@ class GalleryViewModel @Inject constructor(
     ): AddToAlbumState {
         var cloudAdded = 0
         var cloudFailed = 0
+        var cloudAlready = 0
         if (cloudLinkIds.isNotEmpty()) {
             if (userId == null) return AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))
             try {
                 val r = cloudRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                cloudAdded = r.succeededLinkIds.size
+                cloudAdded = r.newlyAdded
                 cloudFailed = r.failedLinkIds.size
+                cloudAlready = r.alreadyLinkIds.size
                 // Wake the Albums grid so the target album's cover + count refresh without a
                 // manual pull-to-refresh now that it gained photos.
                 if (cloudAdded > 0) albumListEvents.notifyChanged()
@@ -2712,7 +2714,7 @@ class GalleryViewModel @Inject constructor(
         val localQueued = if (userId != null && localUris.isNotEmpty()) {
             queueLocalAddsToAlbum(userId, albumLinkId, localUris)
         } else 0
-        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName)
+        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName, already = cloudAlready)
     }
 
     /**

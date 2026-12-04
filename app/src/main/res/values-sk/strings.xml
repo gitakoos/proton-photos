@@ -1907,6 +1907,12 @@
         <item quantity="many">Pridané do albumu. Ešte %1$d fotky sa pridá po dokončení nahrávania</item>
         <item quantity="other">Pridané do albumu. Ešte %1$d fotiek sa pridá po dokončení nahrávania</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">Už v albume: %1$d</item>
+        <item quantity="few">Už v albume: %1$d</item>
+        <item quantity="many">Už v albume: %1$d</item>
+        <item quantity="other">Už v albume: %1$d</item>
+    </plurals>
     <string name="share_role_can_view_desc">Môže prezerať album a jeho fotky.</string>
     <string name="share_role_can_edit_desc">Môže pridávať a odstraňovať fotky.</string>
     <string name="sel_label_back_up">Zálohovať</string>

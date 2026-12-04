@@ -1099,6 +1099,10 @@
         <item quantity="one">Albüme eklendi. %1$d fotoğraf daha yüklenmesi bitince eklenecek</item>
         <item quantity="other">Albüme eklendi. %1$d fotoğraf daha yüklenmeleri bitince eklenecek</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d zaten albümde</item>
+        <item quantity="other">%1$d zaten albümde</item>
+    </plurals>
     <string name="sel_label_back_up">Yedekle</string>
     <string name="sel_label_download">Cihaza kaydet</string>
     <string name="sel_label_delete">Sil</string>

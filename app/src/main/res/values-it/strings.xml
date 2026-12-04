@@ -1833,6 +1833,11 @@
         <item quantity="many">Aggiunto all\'album. %1$d foto in più verranno aggiunte al termine del caricamento</item>
         <item quantity="other">Aggiunto all\'album. %1$d foto in più verranno aggiunte al termine del caricamento</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d già nell\'album</item>
+        <item quantity="many">%1$d già nell\'album</item>
+        <item quantity="other">%1$d già nell\'album</item>
+    </plurals>
     <string name="share_role_can_view_desc">Può vedere l\'album e le sue foto.</string>
     <string name="share_role_can_edit_desc">Può aggiungere e rimuovere foto.</string>
     <string name="sel_label_back_up">Salva</string>

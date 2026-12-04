@@ -1797,6 +1797,11 @@
         <item quantity="many">Ajouté à l\'album. %1$d autres photos seront ajoutées une fois leur envoi terminé</item>
         <item quantity="other">Ajouté à l\'album. %1$d autres photos seront ajoutées une fois leur envoi terminé</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d déjà dans l\'album</item>
+        <item quantity="many">%1$d déjà dans l\'album</item>
+        <item quantity="other">%1$d déjà dans l\'album</item>
+    </plurals>
     <string name="share_role_can_view_desc">Peut consulter l\'album et ses photos.</string>
     <string name="share_role_can_edit_desc">Peut ajouter et retirer des photos.</string>
     <string name="sel_label_back_up">Sauvegarder</string>

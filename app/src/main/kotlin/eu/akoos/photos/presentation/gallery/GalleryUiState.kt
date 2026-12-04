@@ -183,8 +183,15 @@ sealed class AddToAlbumState {
     data object Idle : AddToAlbumState()
     data object Working : AddToAlbumState()
     /** [cloudAdded] attached to a cloud album; [localMoved] queued to back up then join; [skipped]
-     *  the target couldn't accept. Surfaced as a partial-success snackbar for mixed selections. */
-    data class Done(val cloudAdded: Int, val localMoved: Int, val skipped: Int, val albumName: String) : AddToAlbumState()
+     *  the target couldn't accept; [already] the album held before. Surfaced as a partial-success
+     *  snackbar for mixed selections. */
+    data class Done(
+        val cloudAdded: Int,
+        val localMoved: Int,
+        val skipped: Int,
+        val albumName: String,
+        val already: Int = 0,
+    ) : AddToAlbumState()
     data class Failed(val message: String) : AddToAlbumState()
 }
 

@@ -74,11 +74,36 @@ class SdkAlbumOpsTest {
             failure("p3", "ProtonApiException"),
         )
         val done = mutableListOf<String>()
+        val already = mutableListOf<String>()
 
-        val refused = ops.addPhotos(userId, "v", "album", listOf("p1", "p2", "p3")) { done += it }
+        val refused = ops.addPhotos(userId, "v", "album", listOf("p1", "p2", "p3"), onAlready = { already += it }) { done += it }
 
         assertEquals(setOf("p3"), refused)
         assertEquals(listOf("p1", "p2"), done)
+        assertEquals(listOf("p2"), already)
+    }
+
+    @Test
+    fun `the server's already exists answer counts a photo as already in the album`() = runTest {
+        val serverAnswer = ProtonDriveSdkException(
+            "no",
+            error = ProtonSdkError(
+                message = "Photo already exists in the album.",
+                type = "ProtonApiException",
+                domain = ProtonSdkError.ErrorDomain.Api,
+                primaryCode = 2500L,
+            ),
+        )
+        every { client.addPhotosToAlbum(uid("album"), any()) } returns flowOf(
+            NodeResultPair.Success(uid("p1")),
+            NodeResultPair.Failure(uid("p2"), serverAnswer),
+        )
+        val already = mutableListOf<String>()
+
+        val refused = ops.addPhotos(userId, "v", "album", listOf("p1", "p2"), onAlready = { already += it })
+
+        assertEquals(emptySet<String>(), refused)
+        assertEquals(listOf("p2"), already)
     }
 
     @Test

@@ -262,11 +262,11 @@ class LocationDetailViewModel @Inject constructor(
     fun clearSelection() = sel.clearSelection()
     fun selectAll() = sel.selectAll(_uiState.value.items)
     fun shareSelected() = sel.shareSelected()
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) =
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) =
         sel.addSelectedToAlbum(albumLinkId, onResult)
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) = sel.createAlbumThenAddSelected(name, onResult)
     fun backUpSelected(onResult: (queued: Int) -> Unit) = sel.backUpSelected(onResult)
     fun downloadSelected(onResult: (succeeded: Int, failed: Int) -> Unit) = sel.downloadSelected(onResult)
@@ -394,7 +394,7 @@ class LocationDetailViewModel @Inject constructor(
         val joined = if (cloudLinkIds.isNotEmpty()) {
             val outcome = try {
                 val result = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                addToAlbumOutcome(cloudLinkIds.size, result.succeededLinkIds.size, result.failedLinkIds.size, threw = false)
+                addToAlbumOutcome(cloudLinkIds.size, result.newlyAdded, result.failedLinkIds.size, threw = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

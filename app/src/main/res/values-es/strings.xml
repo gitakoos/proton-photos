@@ -1834,6 +1834,11 @@
         <item quantity="many">Añadido al álbum. %1$d fotos más se añadirán cuando termine su subida</item>
         <item quantity="other">Añadido al álbum. %1$d fotos más se añadirán cuando termine su subida</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d ya estaba en el álbum</item>
+        <item quantity="many">%1$d ya estaban en el álbum</item>
+        <item quantity="other">%1$d ya estaban en el álbum</item>
+    </plurals>
     <string name="share_role_can_view_desc">Puede ver el álbum y sus fotos.</string>
     <string name="share_role_can_edit_desc">Puede añadir y quitar fotos.</string>
     <string name="sel_label_back_up">Respaldar</string>

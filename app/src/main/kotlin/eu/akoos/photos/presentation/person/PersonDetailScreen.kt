@@ -873,9 +873,9 @@ fun PersonDetailScreen(
             },
             onCloudAlbumSelected = { album ->
                 showAddToAlbumSheet = false
-                viewModel.addSelectedToAlbum(album.linkId) { joined, queued ->
+                viewModel.addSelectedToAlbum(album.linkId) { joined, queued, already ->
                     android.widget.Toast.makeText(
-                        context, addToAlbumResultText(context.resources, joined, queued, album.name),
+                        context, addToAlbumResultText(context.resources, joined, queued, album.name, already),
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -888,9 +888,9 @@ fun PersonDetailScreen(
             onDismiss = { showCreateAlbumInline = false },
             onCreate = { name ->
                 showCreateAlbumInline = false
-                viewModel.createAlbumThenAddSelected(name) { joined, queued, error ->
+                viewModel.createAlbumThenAddSelected(name) { joined, queued, already, error ->
                     android.widget.Toast.makeText(
-                        context, error ?: addToAlbumResultText(context.resources, joined, queued, name),
+                        context, error ?: addToAlbumResultText(context.resources, joined, queued, name, already),
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }

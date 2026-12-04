@@ -92,6 +92,9 @@ private const val TAG = "AlbumSvc"
 // ("This collection should contain 10 elements or less"), so both paths chunk to this size.
 private const val ALBUM_LINK_BATCH_MAX = 10
 
+/** Proton's per-link answer to an add-multiple entry the album already holds ("already exists"). */
+private const val ALBUM_PHOTO_ALREADY_THERE_CODE = 2500
+
 /** Drive's "this would destroy data" refusal, returned when deleting an album that holds the only
  *  copy of some photos. A plain HTTP status cannot be used to spot it: the response is a 422, which
  *  many unrelated validation failures also return. */
@@ -1561,23 +1564,31 @@ class AlbumService @Inject constructor(
         }
         // Photos the SDK already added before it failed; the app's own request takes the rest.
         val doneBySdk = LinkedHashSet<String>()
+        val alreadyBySdk = LinkedHashSet<String>()
         val result = sdkRouting.run(
             SdkRoute.ALBUMS,
             viaSdk = {
                 val volumeId = shareService.getVolumeId(userId)
-                val refused = sdkAlbumOps.addPhotos(userId, volumeId, albumLinkId, photoLinkIds) { doneBySdk += it }
+                val refused = sdkAlbumOps.addPhotos(
+                    userId, volumeId, albumLinkId, photoLinkIds, onAlready = { alreadyBySdk += it },
+                ) { doneBySdk += it }
                 DrivePhotoRepository.AddPhotosToAlbumResult(
                     photoLinkIds.filter { it !in refused },
                     photoLinkIds.filter { it in refused },
+                    alreadyBySdk.toList(),
                 )
             },
         ) {
             val rest = photoLinkIds.filterNot { it in doneBySdk }
             if (rest.isEmpty()) {
-                DrivePhotoRepository.AddPhotosToAlbumResult(doneBySdk.toList(), emptyList())
+                DrivePhotoRepository.AddPhotosToAlbumResult(doneBySdk.toList(), emptyList(), alreadyBySdk.toList())
             } else {
                 val own = addPhotosToAlbumOwnPath(userId, albumLinkId, rest)
-                DrivePhotoRepository.AddPhotosToAlbumResult(doneBySdk.toList() + own.succeededLinkIds, own.failedLinkIds)
+                DrivePhotoRepository.AddPhotosToAlbumResult(
+                    doneBySdk.toList() + own.succeededLinkIds,
+                    own.failedLinkIds,
+                    alreadyBySdk.toList() + own.alreadyLinkIds,
+                )
             }
         }
         if (doneBySdk.isNotEmpty()) {
@@ -1780,6 +1791,7 @@ class AlbumService @Inject constructor(
         //    Move every photo the backend rejected from `succeeded` into `failed` so
         //    the UI snackbar and downstream cache writes match reality.
         val rejectedByLink = mutableMapOf<String, String>() // linkId → error
+        val already = mutableListOf<String>()
         albumDataEntries.chunked(ALBUM_LINK_BATCH_MAX).forEach { chunk ->
             // An uncaught throw here would unwind the whole call, discarding chunks that already
             // landed so the caller reports nothing added while the album holds half the selection.
@@ -1801,9 +1813,10 @@ class AlbumService @Inject constructor(
                 return@forEach
             }
             for (entry in resp.responses) {
-                if (entry.response.code != 1000) {
-                    rejectedByLink[entry.linkId] =
-                        entry.response.error ?: "code=${entry.response.code}"
+                when (entry.response.code) {
+                    1000 -> Unit
+                    ALBUM_PHOTO_ALREADY_THERE_CODE -> already += entry.linkId
+                    else -> rejectedByLink[entry.linkId] = entry.response.error ?: "code=${entry.response.code}"
                 }
             }
         }
@@ -1832,7 +1845,7 @@ class AlbumService @Inject constructor(
             }.onFailure { Log.w(TAG, "addPhotosToAlbum: membership upsert failed: ${it.message}") }
         }
         invalidateMembershipCache()
-        return DrivePhotoRepository.AddPhotosToAlbumResult(succeeded, failed)
+        return DrivePhotoRepository.AddPhotosToAlbumResult(succeeded, failed, already)
     }
 
     /**

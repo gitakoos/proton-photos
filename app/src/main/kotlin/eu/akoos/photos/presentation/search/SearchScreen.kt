@@ -1657,8 +1657,8 @@ private fun BoxScope.SearchSelectionLayer(
             },
             onCloudAlbumSelected = { album ->
                 showAddToAlbumSheet = false
-                vm.addSelectedToAlbum(album.linkId) { joined, queued ->
-                    val msg = addToAlbumResultText(context.resources, joined, queued, album.name)
+                vm.addSelectedToAlbum(album.linkId) { joined, queued, already ->
+                    val msg = addToAlbumResultText(context.resources, joined, queued, album.name, already)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
             },
@@ -1686,8 +1686,8 @@ private fun BoxScope.SearchSelectionLayer(
             onDismiss = { showCreateAlbumInline = false },
             onCreate = { name ->
                 showCreateAlbumInline = false
-                vm.createAlbumThenAddSelected(name) { joined, queued, error ->
-                    val msg = error ?: addToAlbumResultText(context.resources, joined, queued, name)
+                vm.createAlbumThenAddSelected(name) { joined, queued, already, error ->
+                    val msg = error ?: addToAlbumResultText(context.resources, joined, queued, name, already)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
             },

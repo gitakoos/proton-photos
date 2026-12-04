@@ -1904,6 +1904,12 @@
         <item quantity="few">Dodano v album. Še %1$d fotografije bodo dodane, ko se nalaganje konča</item>
         <item quantity="other">Dodano v album. Še %1$d fotografij bo dodanih, ko se nalaganje konča</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">Že v albumu: %1$d</item>
+        <item quantity="two">Že v albumu: %1$d</item>
+        <item quantity="few">Že v albumu: %1$d</item>
+        <item quantity="other">Že v albumu: %1$d</item>
+    </plurals>
     <string name="share_role_can_view_desc">Lahko si ogleda album in njegove fotografije.</string>
     <string name="share_role_can_edit_desc">Lahko dodaja in odstranjuje fotografije.</string>
     <string name="sel_label_back_up">Varnostno kopirajte</string>

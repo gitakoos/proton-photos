@@ -103,6 +103,7 @@ import eu.akoos.photos.presentation.albums.AlbumsScreen
 import eu.akoos.photos.presentation.albums.PickerDoneButton
 import eu.akoos.photos.presentation.albums.deviceBucketOf
 import eu.akoos.photos.presentation.common.EmptyState
+import eu.akoos.photos.presentation.common.alreadyInAlbumText
 import eu.akoos.photos.presentation.common.PickHeader
 import eu.akoos.photos.presentation.common.rememberStripCollapse
 import eu.akoos.photos.presentation.common.ThemedSnackbarHost
@@ -226,7 +227,11 @@ fun GalleryPickScreen(
             is AddToAlbumState.Done -> {
                 // A local pick uploads first and only then joins the album, so closing with nothing yet
                 // visible would read as nothing happened.
-                if (addState.localMoved > 0) Toast.makeText(context, queuedMsg, Toast.LENGTH_LONG).show()
+                if (addState.localMoved > 0) {
+                    Toast.makeText(context, queuedMsg, Toast.LENGTH_LONG).show()
+                } else if (addState.cloudAdded == 0 && addState.already > 0) {
+                    Toast.makeText(context, alreadyInAlbumText(context.resources, addState.already), Toast.LENGTH_LONG).show()
+                }
                 viewModel.resetAddToAlbumState()
                 onAdded()
             }

@@ -194,11 +194,11 @@ class PersonDetailViewModel @Inject constructor(
     fun clearSelection() = sel.clearSelection()
     fun selectAllPhotos() = sel.selectAll(_uiState.value.items)
     fun shareSelected() = sel.shareSelected()
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) =
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) =
         sel.addSelectedToAlbum(albumLinkId, onResult)
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) = sel.createAlbumThenAddSelected(name, onResult)
     fun deleteSelected(freeUpSpace: Boolean, deleteFromCloud: Boolean) =
         sel.deleteSelected(freeUpSpace, deleteFromCloud)

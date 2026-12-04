@@ -244,10 +244,15 @@ interface DrivePhotoRepository {
         photoLinkIds: List<String>,
     ): AddPhotosToAlbumResult
 
+    /** [succeededLinkIds] are in the album now; [alreadyLinkIds] are those of them it held before the call. */
     data class AddPhotosToAlbumResult(
         val succeededLinkIds: List<String>,
         val failedLinkIds: List<String>,
-    )
+        val alreadyLinkIds: List<String> = emptyList(),
+    ) {
+        /** The photos this call put into the album, not counting those it already held. */
+        val newlyAdded: Int get() = succeededLinkIds.count { it !in alreadyLinkIds }
+    }
     /** Moves photos to the server-side trash. Returns the per-link outcome so callers can tell
      *  whether some links stayed on the cloud (and avoid reporting a full success). */
     suspend fun deleteFiles(

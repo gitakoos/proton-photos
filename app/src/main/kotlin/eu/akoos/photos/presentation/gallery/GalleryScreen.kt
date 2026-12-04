@@ -205,6 +205,7 @@ import eu.akoos.photos.presentation.common.AddToAlbumMessage
 import eu.akoos.photos.presentation.common.AlbumMembership
 import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.addToAlbumMessage
+import eu.akoos.photos.presentation.common.alreadyInAlbumText
 import eu.akoos.photos.presentation.common.albumMembershipState
 import eu.akoos.photos.presentation.common.anyLocalOnly
 import eu.akoos.photos.presentation.common.deleteConfirmRows
@@ -1132,7 +1133,7 @@ fun GalleryScreen(
                         addToAlbumState.skipped,
                         cloudAdded, addToAlbumState.albumName, addToAlbumState.skipped,
                     )
-                } else when (val outcome = addToAlbumMessage(cloudAdded, queued)) {
+                } else when (val outcome = addToAlbumMessage(cloudAdded, queued, addToAlbumState.already)) {
                     // Clean success — the drawer was enough, no extra message.
                     AddToAlbumMessage.Added -> null
                     // Queued photos only join after they upload, which the backup pill does not say,
@@ -1141,8 +1142,9 @@ fun GalleryScreen(
                         R.plurals.gallery_add_to_album_some_queued, outcome.uploading, outcome.uploading,
                     )
                     is AddToAlbumMessage.Uploading -> resources.getString(R.string.gallery_add_to_album_queued)
-                    // Edge case: nothing added and nothing queued but the op still "succeeded"
-                    // (e.g. the photos were already in the picked album). Surface a snackbar anyway.
+                    is AddToAlbumMessage.AlreadyInAlbum -> alreadyInAlbumText(resources, outcome.count)
+                    // Edge case: nothing added and nothing queued but the op still "succeeded".
+                    // Surface a snackbar anyway.
                     AddToAlbumMessage.NothingAdded ->
                         resources.getString(R.string.gallery_added_to_album, 0, addToAlbumState.albumName)
                 }

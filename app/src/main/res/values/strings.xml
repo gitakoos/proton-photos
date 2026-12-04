@@ -1146,6 +1146,10 @@
         <item quantity="one">Added to album. %1$d more photo will join once it finishes uploading</item>
         <item quantity="other">Added to album. %1$d more photos will join once they finish uploading</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d already in the album</item>
+        <item quantity="other">%1$d already in the album</item>
+    </plurals>
     <!-- Labels on the selection drawer's action rows. Each one names what the tap does, and the
          viewer's own menu draws the same rows from here, so one action reads the same everywhere. -->
     <string name="sel_label_back_up">Back up</string>

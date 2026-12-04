@@ -1818,6 +1818,10 @@
         <item quantity="one">Toegevoegd aan album. Nog %1$d foto wordt toegevoegd zodra het uploaden klaar is</item>
         <item quantity="other">Toegevoegd aan album. Nog %1$d foto\'s worden toegevoegd zodra het uploaden klaar is</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d al in het album</item>
+        <item quantity="other">%1$d al in het album</item>
+    </plurals>
     <string name="share_role_can_view_desc">Kan het album en de foto\'s bekijken.</string>
     <string name="share_role_can_edit_desc">Kan foto\'s toevoegen en verwijderen.</string>
     <string name="sel_label_back_up">Back-uppen</string>

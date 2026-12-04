@@ -1793,6 +1793,10 @@
         <item quantity="one">Hozzáadva az albumhoz. További %1$d fotó a feltöltés befejezése után kerül be</item>
         <item quantity="other">Hozzáadva az albumhoz. További %1$d fotó a feltöltés befejezése után kerül be</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d már benne van az albumban</item>
+        <item quantity="other">%1$d már benne van az albumban</item>
+    </plurals>
     <string name="share_role_can_view_desc">Megnézheti az albumot és a fotóit.</string>
     <string name="share_role_can_edit_desc">Hozzáadhat és eltávolíthat fotókat.</string>
     <string name="sel_label_back_up">Mentés</string>

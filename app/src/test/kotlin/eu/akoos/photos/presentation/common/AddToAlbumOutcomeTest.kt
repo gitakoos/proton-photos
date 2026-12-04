@@ -87,4 +87,21 @@ class AddToAlbumOutcomeTest {
     fun `nothing joined and nothing queued reads as nothing added`() {
         assertEquals(AddToAlbumMessage.NothingAdded, addToAlbumMessage(joined = 0, queued = 0))
     }
+
+    @Test
+    fun `photos the album already held are neither added nor failed`() {
+        val outcome = addToAlbumOutcome(requested = 3, succeededLinkIds = 1, failedLinkIds = 0, threw = false, already = 2)
+        assertEquals(AddToAlbumOutcome(added = 1, failed = 0, already = 2), outcome)
+        assertFalse(outcome.isPartialOrFullFailure)
+    }
+
+    @Test
+    fun `an add that found every photo already there says so`() {
+        assertEquals(AddToAlbumMessage.AlreadyInAlbum(count = 2), addToAlbumMessage(joined = 0, queued = 0, already = 2))
+    }
+
+    @Test
+    fun `an add that joined some photos reads as added even when others were already there`() {
+        assertEquals(AddToAlbumMessage.Added, addToAlbumMessage(joined = 1, queued = 0, already = 2))
+    }
 }
