@@ -58,6 +58,9 @@ import eu.akoos.photos.data.crypto.DriveCryptoHelper
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumShareLink
+import eu.akoos.photos.domain.entity.LinkRole
+import eu.akoos.photos.domain.entity.PhotoPublicLink
+import eu.akoos.photos.domain.entity.PublicLinkRules
 import eu.akoos.photos.domain.entity.PendingInvitation
 import eu.akoos.photos.domain.entity.ShareExternalInvitation
 import eu.akoos.photos.domain.entity.ShareInvitation
@@ -331,26 +334,41 @@ class AlbumSharingService @Inject constructor(
     }
 
     /**
-     * Reassembles the full openable public link for an existing/refetched share-URL item by
-     * re-deriving the #fragment: a random-password link's password lives in the fragment, which
-     * the bare PublicUrl omits, so we decrypt the stored password with the user's address key.
-     * Legacy links (Flags=0) and links with no stored password return the bare URL. Decrypt-only.
+     * Reassembles the full openable public link for an existing/refetched share-URL item. The
+     * generated half of the link password rides in the #fragment, which the bare PublicUrl omits,
+     * so the stored password is decrypted with the user's address key; a custom password never
+     * goes into the URL (see [PublicLinkRules.fragmentOf]). Decrypt-only.
      */
-    private suspend fun fullPublicLink(userId: UserId, dto: eu.akoos.photos.data.api.dto.ShareUrlDto): String {
+    private suspend fun fullPublicLink(userId: UserId, dto: eu.akoos.photos.data.api.dto.ShareUrlDto): String =
+        describePublicLink(userId, dto).url
+
+    private suspend fun describePublicLink(
+        userId: UserId,
+        dto: eu.akoos.photos.data.api.dto.ShareUrlDto,
+    ): PhotoPublicLink {
         val baseUrl = dto.publicUrl ?: "https://drive.proton.me/urls/${dto.token}"
+        val flags = dto.flags ?: 0L
+        val describe = { password: String? ->
+            val fragment = password?.let { PublicLinkRules.fragmentOf(flags, it) }
+            PhotoPublicLink(
+                url = if (fragment.isNullOrEmpty()) baseUrl else "$baseUrl#$fragment",
+                hasCustomPassword = PublicLinkRules.hasCustomPassword(flags),
+                expiresAt = PublicLinkRules.fromServerSeconds(dto.expirationTime),
+                role = LinkRole.fromPermissions(dto.permissions),
+                canUpdate = password != null && PublicLinkRules.generatedPartOf(flags, password) != null,
+            )
+        }
         val encryptedPassword = dto.encryptedUrlPassword
-        // Only Flags with the random-password bit (==2) carry a fragment; Flags==0 is legacy.
-        val isLegacy = (dto.flags ?: 0L) == 0L
-        if (isLegacy || encryptedPassword.isNullOrBlank()) return baseUrl
+        if (flags == 0L || encryptedPassword.isNullOrBlank()) return describe(null)
         val password = runCatching {
             cryptoHelper.decryptUrlPassword(userId, encryptedPassword)
         }.getOrElse { e ->
-            // Password from another address we can't open — fall back to the bare URL.
+            // Password from another address we cannot open: fall back to the bare URL.
             // The share token is a capability secret, so it stays out of the log line.
-            Log.w(TAG, "fullPublicLink: URL password decrypt failed — returning bare URL: ${e.message}")
-            return baseUrl
+            Log.w(TAG, "describePublicLink: URL password decrypt failed, returning bare URL: ${e.message}")
+            return describe(null)
         }
-        return "$baseUrl#$password"
+        return describe(password)
     }
 
     /**
@@ -433,7 +451,7 @@ class AlbumSharingService @Inject constructor(
      * shared by link (no share, or a share with no URL). Read-only — no share or URL is
      * created here.
      */
-    suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): PhotoPublicLink? = withContext(Dispatchers.IO) {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
         val photoLinkDetails = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(photoLinkId))[photoLinkId]
@@ -445,12 +463,12 @@ class AlbumSharingService @Inject constructor(
             }.shareUrls
         }.getOrDefault(emptyList())
         val first = urls.firstOrNull() ?: return@withContext null
-        fullPublicLink(userId, first)
+        describePublicLink(userId, first)
     }
 
     /**
      * Stops sharing a single photo by link: deletes every public URL on the share, then the
-     * share itself. Each step is wrapped independently; "already gone" is treated as success.
+     * share itself when nobody else is on it. Each step is wrapped independently; "already gone" is treated as success.
      * Only share metadata is removed — the photo's content blocks and revision are untouched.
      */
     suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String): Unit = withContext(Dispatchers.IO) {
@@ -483,7 +501,25 @@ class AlbumSharingService @Inject constructor(
             }
         }
 
-        // 2. Delete the share, wrapped independently from the URL deletes above.
+        // 2. Delete the share only when nobody else is on it: a photo shared with people (the
+        // desktop invites to a photo) keeps them when its link is switched off. A share whose
+        // people could not be read is kept too.
+        val members = runCatching {
+            semaphore.withPermit { manager.invoke { getShareMembers(shareId) }.valueOrThrow }.members
+        }
+        val invitations = runCatching {
+            semaphore.withPermit { manager.invoke { listShareInvitations(shareId) }.valueOrThrow }.invitations
+        }
+        val externalInvitations = runCatching {
+            semaphore.withPermit { manager.invoke { listExternalInvitations(shareId) }.valueOrThrow }.externalInvitations
+        }
+        val nobodyElse = members.getOrNull()?.isEmpty() == true &&
+            invitations.getOrNull()?.isEmpty() == true &&
+            externalInvitations.getOrNull()?.isEmpty() == true
+        if (!nobodyElse) {
+            Log.w(TAG, "revokePhotoShareLink: keeping share $shareId, it has people on it or they could not be read")
+            return@withContext
+        }
         runCatching {
             semaphore.withPermit {
                 manager.invoke { deleteShare(shareId) }.valueOrThrow
@@ -494,34 +530,46 @@ class AlbumSharingService @Inject constructor(
         }
     }
 
+    /** Sets ([password] non-blank) or clears the custom password on a photo's public link. */
+    suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): PhotoPublicLink =
+        updatePhotoLink(userId, photoLinkId, PhotoLinkChange.Password(password?.takeIf { it.isNotBlank() }))
+
+    /** Sets ([expiresAt] in epoch ms) or clears (null) the expiry of a photo's public link. */
+    suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?): PhotoPublicLink =
+        updatePhotoLink(userId, photoLinkId, PhotoLinkChange.Expiration(expiresAt))
+
+    private sealed interface PhotoLinkChange {
+        data class Password(val custom: String?) : PhotoLinkChange
+        data class Expiration(val expiresAt: Long?) : PhotoLinkChange
+    }
+
     /**
-     * Sets or clears the custom password on a single photo's public link, returning the new
-     * full link string. Blank/null [password] → random-password link (Flags=2) with the
-     * password in the #fragment; non-blank → custom-password link (Flags=1), bare URL (the
-     * recipient types it). The share session key is recovered via bootstrap and the SRP
-     * verifier/salts re-derived from the password. Only share metadata is touched.
+     * Changes one setting of a photo's public link. The PUT rewrites every setting at once (the
+     * Drive SDK's `updateURLAccess` payload), so the others are read off the link and sent back.
+     * The generated half of the password is kept, so the URL stays the same; a legacy link
+     * (no 12-character generated part) gets a new one, and with it a new URL. Only share
+     * metadata is touched.
      */
-    suspend fun setPhotoLinkPassword(
+    private suspend fun updatePhotoLink(
         userId: UserId,
         photoLinkId: String,
-        password: String?,
-    ): String = withContext(Dispatchers.IO) {
+        change: PhotoLinkChange,
+    ): PhotoPublicLink = withContext(Dispatchers.IO) {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
         val signingKey = cryptoHelper.getAddressSigningKey(userId)
 
         val photoLinkDetails = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(photoLinkId))[photoLinkId]
-            ?: error("Photo $photoLinkId not found while updating share-link password")
+            ?: error("Photo $photoLinkId not found while updating its public link")
         val shareId = photoLinkDetails.sharing?.shareId
-            ?: error("Photo $photoLinkId has no share — create a public link before setting a password")
+            ?: error("Photo $photoLinkId has no share; create a public link first")
         val shareUrl = runCatching {
             semaphore.withPermit { manager.invoke { getShareUrls(shareId) }.valueOrThrow }.shareUrls
         }.getOrDefault(emptyList()).firstOrNull()
-            ?: error("Share $shareId has no public URL — create a public link before setting a password")
+            ?: error("Share $shareId has no public URL; create a public link first")
         val shareUrlId = shareUrl.shareUrlId
             ?: error("Share URL on share $shareId is missing its ShareURLID")
 
-        // Recover the share's passphrase session key to re-wrap under the new salted URL password.
         val bootstrap = semaphore.withPermit {
             manager.invoke { getShareBootstrap(shareId) }.valueOrThrow
         }
@@ -529,21 +577,33 @@ class AlbumSharingService @Inject constructor(
             ?: error("Share $shareId has no Passphrase — cannot rebuild the URL password")
         val shareSessionKey = cryptoHelper.decryptSharePassphraseSessionKey(userId, passphraseArmored)
 
+        val oldFlags = shareUrl.flags ?: 0L
+        val oldPassword = shareUrl.encryptedUrlPassword?.takeIf { it.isNotBlank() }
+            ?.let { cryptoHelper.decryptUrlPassword(userId, it) }
+            .orEmpty()
+        // A legacy link is replaced rather than changed, as the Drive SDK does: it gets a new
+        // generated password, so a new URL, and keeps none of its old settings.
+        val kept = PublicLinkRules.generatedPartOf(oldFlags, oldPassword)
+        val generated = kept ?: cryptoHelper.generateRandomUrlPassword()
+        val custom = when (change) {
+            is PhotoLinkChange.Password -> change.custom
+            is PhotoLinkChange.Expiration -> if (kept != null) PublicLinkRules.customPartOf(oldFlags, oldPassword) else null
+        }
+        val expiresAt = when (change) {
+            is PhotoLinkChange.Expiration -> change.expiresAt
+            is PhotoLinkChange.Password -> if (kept != null) PublicLinkRules.fromServerSeconds(shareUrl.expirationTime) else null
+        }
+        val permissions = LinkRole.fromPermissions(shareUrl.permissions).permissions
+
         val sessionId = sessionProvider.getSessionId(userId)
         val modulus = authRepository.randomModulus(sessionId)
-
-        // Custom (1) when a password is given; random (2) when clearing it (a fresh password
-        // is minted so a previously-shared link's old fragment stops working).
-        val custom = !password.isNullOrBlank()
-        val effectivePassword = if (custom) password!! else cryptoHelper.generateRandomUrlPassword()
-        val flags = if (custom) 1L else 2L
         val pkg = cryptoHelper.buildShareUrlCryptoPackageFromPassword(
             addressPublicKeyArmored = signingKey.publicKeyArmored,
             shareSessionKey = shareSessionKey,
             modulus = modulus.modulus,
             modulusId = modulus.modulusId,
-            password = effectivePassword,
-            flags = flags,
+            password = generated + custom.orEmpty(),
+            flags = PublicLinkRules.flagsFor(custom),
         )
 
         val resp = semaphore.withPermit {
@@ -553,6 +613,9 @@ class AlbumSharingService @Inject constructor(
                     shareUrlId,
                     UpdateShareUrlRequest(
                         flags = pkg.flags,
+                        permissions = permissions,
+                        expirationTime = PublicLinkRules.toServerSeconds(expiresAt),
+                        maxAccesses = 0L,
                         sharePassphraseKeyPacket = pkg.sharePassphraseKeyPacketBase64,
                         encryptedUrlPassword = pkg.encryptedUrlPassword,
                         urlPasswordSalt = pkg.urlPasswordSalt,
@@ -566,8 +629,12 @@ class AlbumSharingService @Inject constructor(
         val baseUrl = resp.shareUrl?.publicUrl
             ?: shareUrl.publicUrl
             ?: "https://drive.proton.me/urls/${resp.shareUrl?.token ?: shareUrl.token}"
-        // Custom-password link → bare URL; random link → append the #fragment.
-        if (custom) baseUrl else "$baseUrl#${pkg.urlPassword}"
+        PhotoPublicLink(
+            url = "$baseUrl#$generated",
+            hasCustomPassword = custom != null,
+            expiresAt = expiresAt,
+            role = LinkRole.fromPermissions(permissions),
+        )
     }
 
     /**

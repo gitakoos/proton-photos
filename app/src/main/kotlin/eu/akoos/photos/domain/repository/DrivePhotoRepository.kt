@@ -349,23 +349,32 @@ interface DrivePhotoRepository {
      */
     suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String
 
-    /** Returns the existing public share-URL for a single photo, or null if it isn't shared. */
-    suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String?
+    /** Returns the existing public link of a single photo, or null if it isn't shared by link. */
+    suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): eu.akoos.photos.domain.entity.PhotoPublicLink?
 
     /**
      * Stops sharing a single photo by link: deletes the photo's share URL(s) and then the
-     * share itself. Tolerant of an already-unshared photo. Only share metadata is removed.
+     * share itself when nobody else is on it. Tolerant of an already-unshared photo. Only share metadata is removed.
      */
     suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String)
 
     /**
-     * Sets or clears the custom password on a photo's existing public link, returning the new
-     * full link string. A null/blank [password] clears it back to a random "anyone with the
-     * link" share (the returned URL carries the password in its `#fragment`); a non-blank
-     * [password] makes the link require that typed password (the returned URL is bare).
-     * Only share metadata is touched. The photo must already have a public link.
+     * Sets or clears the custom password on a photo's existing public link. A null/blank
+     * [password] clears it; a non-blank one must also be typed by whoever opens the link. The
+     * link's URL and its other settings stay. Only share metadata is touched.
      */
-    suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String
+    suspend fun setPhotoLinkPassword(
+        userId: UserId,
+        photoLinkId: String,
+        password: String?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
+
+    /** Sets ([expiresAt] in epoch ms) or clears (null) the expiry of a photo's existing public link. */
+    suspend fun setPhotoLinkExpiration(
+        userId: UserId,
+        photoLinkId: String,
+        expiresAt: Long?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
 
     /** Invites a Proton user (by email) to an album with the given permission bitmap
      *  (4 = viewer, 6 = editor); returns the share id the invitation lands on. */

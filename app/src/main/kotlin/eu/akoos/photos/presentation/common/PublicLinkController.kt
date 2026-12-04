@@ -25,6 +25,8 @@ package eu.akoos.photos.presentation.common
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.R
+import eu.akoos.photos.domain.entity.LinkRole
+import eu.akoos.photos.domain.entity.PhotoPublicLink
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.proton.core.accountmanager.domain.AccountManager
+import me.proton.core.domain.entity.UserId
 import javax.inject.Inject
 
 /**
@@ -92,15 +95,20 @@ class PublicLinkController @Inject constructor(
                 if (photoLinkId == linkId) _state.value = PublicLinkState.None
                 return@launch
             }
-            runCatching { cloudRepo.getPhotoShareLink(userId, linkId) }
-                .onSuccess { url ->
+            runCatching { cloudRepo.getPhotoPublicLink(userId, linkId) }
+                .onSuccess { link ->
                     // Drop the result if the user swiped/changed selection to another photo while
                     // we were fetching — the captured linkId is the source of truth.
                     if (photoLinkId != linkId) return@onSuccess
-                    _state.value = if (url != null) activeLinkState(url) else PublicLinkState.None
+                    _state.value = if (link != null) PublicLinkState.Active(link) else PublicLinkState.None
                 }
-                .onFailure {
-                    if (photoLinkId == linkId) _state.value = PublicLinkState.None
+                .onFailure { e ->
+                    if (photoLinkId != linkId) return@onFailure
+                    val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
+                    _state.value = PublicLinkState.Error(
+                        friendly ?: context.getString(R.string.share_link_update_failed),
+                        readFailed = true,
+                    )
                 }
         }
     }
@@ -108,6 +116,10 @@ class PublicLinkController @Inject constructor(
     /** Mint a public link for the photo the sheet is acting on. */
     fun create(scope: CoroutineScope) {
         val linkId = photoLinkId ?: return
+        if ((_state.value as? PublicLinkState.Error)?.readFailed == true) {
+            load(scope, linkId, setLoading = true)
+            return
+        }
         _state.value = PublicLinkState.Loading
         scope.launch {
             val userId = accountManager.getPrimaryUserId().first()
@@ -115,10 +127,10 @@ class PublicLinkController @Inject constructor(
                 _state.value = PublicLinkState.Error(context.getString(R.string.viewer_not_signed_in))
                 return@launch
             }
-            runCatching { cloudRepo.createPhotoShareLink(userId, linkId) }
-                .onSuccess { url ->
+            runCatching { createAndDescribe(userId, linkId) }
+                .onSuccess { link ->
                     if (photoLinkId != linkId) return@onSuccess
-                    _state.value = activeLinkState(url)
+                    _state.value = PublicLinkState.Active(link)
                 }
                 .onFailure { e ->
                     if (photoLinkId != linkId) return@onFailure
@@ -163,8 +175,8 @@ class PublicLinkController @Inject constructor(
                 return@launch
             }
             photoLinkId = linkId
-            runCatching { cloudRepo.createPhotoShareLink(userId, linkId) }
-                .onSuccess { url -> _state.value = activeLinkState(url) }
+            runCatching { createAndDescribe(userId, linkId) }
+                .onSuccess { link -> _state.value = PublicLinkState.Active(link) }
                 .onFailure { e ->
                     val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
                     _state.value = PublicLinkState.Error(friendly ?: context.getString(R.string.share_link_failed))
@@ -185,9 +197,9 @@ class PublicLinkController @Inject constructor(
             }
             runCatching { cloudRepo.revokePhotoShareLink(userId, linkId) }
                 .onSuccess {
-                    val still = runCatching { cloudRepo.getPhotoShareLink(userId, linkId) }.getOrNull()
+                    val still = runCatching { cloudRepo.getPhotoPublicLink(userId, linkId) }.getOrNull()
                     if (photoLinkId == linkId) {
-                        _state.value = if (still != null) activeLinkState(still) else PublicLinkState.None
+                        _state.value = if (still != null) PublicLinkState.Active(still) else PublicLinkState.None
                     }
                 }
                 .onFailure { e ->
@@ -200,9 +212,24 @@ class PublicLinkController @Inject constructor(
         }
     }
 
-    /** Set ([password] non-blank) or clear ([password] null/blank → random anyone-with-the-link)
-     *  the custom password on the photo's public link. No-op if no link exists yet. */
-    fun setPassword(scope: CoroutineScope, password: String?) {
+    /** Set ([password] non-blank) or clear ([password] null/blank) the custom password on the
+     *  photo's public link. No-op if no link exists yet. */
+    fun setPassword(scope: CoroutineScope, password: String?) =
+        update(scope, R.string.share_password_failed) { userId, linkId ->
+            cloudRepo.setPhotoLinkPassword(userId, linkId, password)
+        }
+
+    /** Set ([expiresAt] in epoch ms) or clear (null) the expiry of the photo's public link. */
+    fun setExpiry(scope: CoroutineScope, expiresAt: Long?) =
+        update(scope, R.string.share_link_update_failed) { userId, linkId ->
+            cloudRepo.setPhotoLinkExpiration(userId, linkId, expiresAt)
+        }
+
+    private fun update(
+        scope: CoroutineScope,
+        failedMessage: Int,
+        change: suspend (UserId, String) -> PhotoPublicLink,
+    ) {
         val linkId = photoLinkId ?: return
         _state.value = PublicLinkState.Loading
         scope.launch {
@@ -211,19 +238,29 @@ class PublicLinkController @Inject constructor(
                 _state.value = PublicLinkState.Error(context.getString(R.string.viewer_not_signed_in))
                 return@launch
             }
-            runCatching { cloudRepo.setPhotoLinkPassword(userId, linkId, password) }
-                .onSuccess { url ->
+            runCatching { change(userId, linkId) }
+                .onSuccess { link ->
                     if (photoLinkId != linkId) return@onSuccess
-                    _state.value = activeLinkState(url)
+                    _state.value = PublicLinkState.Active(link)
                 }
                 .onFailure { e ->
                     if (photoLinkId != linkId) return@onFailure
                     val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
-                    _state.value = PublicLinkState.Error(
-                        friendly ?: context.getString(R.string.share_password_failed),
-                    )
+                    val message = friendly ?: context.getString(failedMessage)
+                    // The link may still be there as it was: show it with the error, not as gone.
+                    val still = runCatching { cloudRepo.getPhotoPublicLink(userId, linkId) }.getOrNull()
+                    if (photoLinkId != linkId) return@onFailure
+                    _state.value = if (still != null) PublicLinkState.Active(still, message) else PublicLinkState.Error(message)
                 }
         }
+    }
+
+    /** Creates (or reuses) the link, then reads back its settings: a reused link may carry a
+     *  password or an expiry already. */
+    private suspend fun createAndDescribe(userId: UserId, linkId: String): PhotoPublicLink {
+        val url = cloudRepo.createPhotoShareLink(userId, linkId)
+        return runCatching { cloudRepo.getPhotoPublicLink(userId, linkId) }.getOrNull()
+            ?: PhotoPublicLink(url, hasCustomPassword = false, expiresAt = null, role = LinkRole.VIEWER)
     }
 
     /** The live public-link URL if one is currently active, for the screen's copy-to-clipboard. */
@@ -234,10 +271,4 @@ class PublicLinkController @Inject constructor(
         photoLinkId = null
         _state.value = PublicLinkState.None
     }
-
-    /** Build a [PublicLinkState.Active] for [url], inferring the password requirement from the
-     *  presence of a `#fragment` (random anyone-with-the-link URLs carry the password there; a
-     *  custom-password URL is bare and the recipient types it). */
-    private fun activeLinkState(url: String): PublicLinkState.Active =
-        PublicLinkState.Active(url = url, hasPassword = !url.contains('#'))
 }

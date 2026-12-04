@@ -97,7 +97,6 @@ import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.EmptyState
 import eu.akoos.photos.presentation.gallery.SharedFilter
 import eu.akoos.photos.presentation.viewer.ManagePublicLinkSheet
-import eu.akoos.photos.presentation.viewer.PublicLinkState
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.Bg0
@@ -372,17 +371,9 @@ fun SharedScreen(
     }
 
     if (showManageSheet) {
-        val mapped = when (val s = publicLinkState) {
-            is SharedViewModel.PublicLinkState.None -> PublicLinkState.None
-            is SharedViewModel.PublicLinkState.Loading -> PublicLinkState.Loading
-            is SharedViewModel.PublicLinkState.Active ->
-                PublicLinkState.Active(s.url, s.hasPassword)
-            is SharedViewModel.PublicLinkState.Error ->
-                PublicLinkState.Error(s.message)
-        }
         ManagePublicLinkSheet(
             sheetState = manageSheetState,
-            publicLinkState = mapped,
+            publicLinkState = publicLinkState,
             onDismiss = {
                 showManageSheet = false
                 viewModel.closeLinkManager()
@@ -398,6 +389,7 @@ fun SharedScreen(
                 viewModel.removeLink()
                 showManageSheet = false
             },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password ->
                 viewModel.setLinkPassword(password)
                 val msg = if (password.isNullOrBlank()) passwordRemovedMsg else passwordSetMsg

@@ -1830,6 +1830,7 @@ fun GalleryScreen(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password ->
                 viewModel.setLinkPassword(password)
                 val msg = if (password.isNullOrBlank()) passwordRemovedMsg else passwordSetMsg

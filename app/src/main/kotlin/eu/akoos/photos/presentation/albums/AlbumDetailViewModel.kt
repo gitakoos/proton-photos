@@ -2134,6 +2134,8 @@ class AlbumDetailViewModel @Inject constructor(
 
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 
     fun downloadAllPhotos() {

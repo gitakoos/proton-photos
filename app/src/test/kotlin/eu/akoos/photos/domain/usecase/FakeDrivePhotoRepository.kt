@@ -374,9 +374,12 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
     ): eu.akoos.photos.domain.entity.AlbumShareLink =
         eu.akoos.photos.domain.entity.AlbumShareLink(url = "", shareId = "")
     override suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String = ""
-    override suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? = null
+    override suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): eu.akoos.photos.domain.entity.PhotoPublicLink? = null
     override suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String) {}
-    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String = ""
+    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?) =
+        eu.akoos.photos.domain.entity.PhotoPublicLink("", password != null, null, eu.akoos.photos.domain.entity.LinkRole.VIEWER)
+    override suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?) =
+        eu.akoos.photos.domain.entity.PhotoPublicLink("", false, expiresAt, eu.akoos.photos.domain.entity.LinkRole.VIEWER)
     override suspend fun inviteToAlbum(userId: UserId, albumLinkId: String, email: String, permissions: Int): String = ""
     override suspend fun saveSharedAlbumToOwnLibrary(
         userId: UserId,

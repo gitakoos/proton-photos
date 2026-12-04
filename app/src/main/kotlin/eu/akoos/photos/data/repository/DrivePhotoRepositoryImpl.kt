@@ -366,14 +366,17 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String =
         albumSharingService.createPhotoShareLink(userId, photoLinkId)
 
-    override suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? =
-        albumSharingService.getPhotoShareLink(userId, photoLinkId)
+    override suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String) =
+        albumSharingService.getPhotoPublicLink(userId, photoLinkId)
 
     override suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String) =
         albumSharingService.revokePhotoShareLink(userId, photoLinkId)
 
-    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String =
+    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?) =
         albumSharingService.setPhotoLinkPassword(userId, photoLinkId, password)
+
+    override suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?) =
+        albumSharingService.setPhotoLinkExpiration(userId, photoLinkId, expiresAt)
 
     override suspend fun inviteToAlbum(
         userId: UserId,

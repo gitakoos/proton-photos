@@ -1345,6 +1345,7 @@ private fun DeviceFolderSelectionSheets(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password -> viewModel.setLinkPassword(password) },
         )
     }

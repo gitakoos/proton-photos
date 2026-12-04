@@ -2598,6 +2598,8 @@ class GalleryViewModel @Inject constructor(
      *  photo's public link. No-op if no link exists yet. */
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     /** The live public-link URL if one is currently active, for the screen's copy-to-clipboard. */
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 

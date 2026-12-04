@@ -2546,6 +2546,8 @@ class PhotoViewerViewModel @Inject constructor(
      *  custom password. No-op if no link exists yet. */
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     /** Cloud Drive linkId for a Synced/CloudOnly item, or null for LocalOnly. */
     private fun GalleryItem.cloudLinkIdOrNull(): String? = when (this) {
         is GalleryItem.Synced    -> cloud.linkId

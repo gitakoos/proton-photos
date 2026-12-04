@@ -1783,6 +1783,7 @@ private fun AlbumSelectionSheets(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password -> viewModel.setLinkPassword(password) },
         )
     }
