@@ -951,6 +951,7 @@
         <item quantity="other">Zmazať %d albumov?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Albumy budú zmazané a nedajú sa obnoviť. Fotky na vašej časovej osi zostanú.</string>
+    <string name="albums_bulk_delete_message_one">Album bude zmazaný a nedá sa obnoviť. Fotky na vašej časovej osi zostanú.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album zmazaný</item>
         <item quantity="few">%d albumy zmazané</item>
@@ -965,6 +966,7 @@
         <item quantity="other">Skryť %d albumov?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Albumy a ich fotky zmiznú z každého ďalšieho zobrazenia a otvoríte ich len zo Skrytých. Na Proton Drive sa nič nemení.</string>
+    <string name="albums_bulk_hide_message_one">Album a jeho fotky zmiznú z každého ďalšieho zobrazenia a otvoríte ho len zo Skrytých. Na Proton Drive sa nič nemení.</string>
     <string name="albums_bulk_hide_label">Skryť</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album skrytý</item>

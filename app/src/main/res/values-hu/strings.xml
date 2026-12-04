@@ -1483,6 +1483,7 @@
         <item quantity="other">Törlöd a kijelölt %d albumot?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Az albumok törlődnek, és nem állíthatók vissza. Az idővonaladon lévő fotók megmaradnak.</string>
+    <string name="albums_bulk_delete_message_one">Az album törlődik, és nem állítható vissza. Az idővonaladon lévő fotók megmaradnak.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album törölve</item>
         <item quantity="other">%d album törölve</item>
@@ -1493,6 +1494,7 @@
         <item quantity="other">Elrejted a kijelölt %d albumot?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Az albumok és a fotóik eltűnnek minden más nézetből, és csak a Rejtett helyről nyithatók meg. A Proton Drive-on semmi nem változik.</string>
+    <string name="albums_bulk_hide_message_one">Az album és a fotói eltűnnek minden más nézetből, és csak a Rejtett helyről nyitható meg. A Proton Drive-on semmi nem változik.</string>
     <string name="albums_bulk_hide_label">Elrejtés</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album elrejtve</item>

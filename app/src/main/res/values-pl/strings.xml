@@ -951,6 +951,7 @@
         <item quantity="other">Usunąć %d albumu?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Albumy zostaną usunięte i nie da się ich przywrócić. Zdjęcia na Twojej osi czasu zostają.</string>
+    <string name="albums_bulk_delete_message_one">Album zostanie usunięty i nie da się go przywrócić. Zdjęcia na Twojej osi czasu zostają.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">Usunięto %d album</item>
         <item quantity="few">Usunięto %d albumy</item>
@@ -965,6 +966,7 @@
         <item quantity="other">Ukryć %d albumu?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Albumy i ich zdjęcia znikną z każdego innego widoku, a otworzysz je tylko w Ukrytych. W Proton Drive nic się nie zmienia.</string>
+    <string name="albums_bulk_hide_message_one">Album i jego zdjęcia znikną z każdego innego widoku, a otworzysz go tylko w Ukrytych. W Proton Drive nic się nie zmienia.</string>
     <string name="albums_bulk_hide_label">Ukryj</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">Ukryto %d album</item>

@@ -1462,6 +1462,7 @@
         <item quantity="other">Supprimer %d albums ?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Les albums seront supprimés et ne pourront pas être restaurés. Les photos de votre fil sont conservées.</string>
+    <string name="albums_bulk_delete_message_one">L’album sera supprimé et ne pourra pas être restauré. Les photos de votre fil sont conservées.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album supprimé</item>
         <item quantity="other">%d albums supprimés</item>
@@ -1472,6 +1473,7 @@
         <item quantity="other">Masquer %d albums ?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Les albums et leurs photos quittent toutes les autres vues et ne s’ouvrent que depuis Masquées. Rien ne change sur Proton Drive.</string>
+    <string name="albums_bulk_hide_message_one">L’album et ses photos quittent toutes les autres vues et ne s’ouvrent que depuis Masquées. Rien ne change sur Proton Drive.</string>
     <string name="albums_bulk_hide_label">Masquer</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album masqué</item>

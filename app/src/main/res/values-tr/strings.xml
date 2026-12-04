@@ -1343,6 +1343,7 @@
         <item quantity="other">%d albüm silinsin mi?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Albümler silinecek ve geri yüklenemeyecek. Zaman çizelgendeki fotoğraflar korunur.</string>
+    <string name="albums_bulk_delete_message_one">Albüm silinecek ve geri yüklenemeyecek. Zaman çizelgendeki fotoğraflar korunur.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d albüm silindi</item>
         <item quantity="other">%d albüm silindi</item>
@@ -1353,6 +1354,7 @@
         <item quantity="other">%d albüm gizlensin mi?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Albümler ve fotoğrafları diğer tüm görünümlerden kalkar ve yalnızca Gizli bölümünden açılır. Proton Drive\'da hiçbir şey değişmez.</string>
+    <string name="albums_bulk_hide_message_one">Albüm ve fotoğrafları diğer tüm görünümlerden kalkar ve yalnızca Gizli bölümünden açılır. Proton Drive\'da hiçbir şey değişmez.</string>
     <string name="albums_bulk_hide_label">Gizle</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d albüm gizlendi</item>

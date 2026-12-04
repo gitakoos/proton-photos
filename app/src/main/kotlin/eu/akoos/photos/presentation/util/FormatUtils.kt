@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.presentation.util
 
+import android.text.format.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -56,16 +57,16 @@ fun formatVideoTime(ms: Long, withTenths: Boolean = false): String {
     }
 }
 
-/** "MMMM yyyy" bucket label for the timeline and album/folder month headers. Locale-aware so the
- *  month name reads in the reader's language; a caller passes [locale] only to pin it. Construction
+/** Month and year label for every month header, title and pill, in the reader's own order and month
+ *  form ("2026. december", "prosinec 2026"); a caller passes [locale] only to pin it. Construction
  *  only; each call site keeps its own instance because SimpleDateFormat is not thread-safe. */
 fun monthYearFormat(locale: Locale = Locale.getDefault()): SimpleDateFormat =
-    SimpleDateFormat("MMMM yyyy", locale)
+    SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale)
 
-/** "d MMMM yyyy" day-bucket label for the day-grouped timeline and scrubber. Locale-aware like
- *  monthYearFormat, [locale] included; construction only, never a shared instance. */
+/** Day label for the day-grouped timeline and scrubber, in the reader's own order like
+ *  [monthYearFormat] ("2026. december 15.", "15 December 2026"); construction only, never shared. */
 fun dayMonthYearFormat(locale: Locale = Locale.getDefault()): SimpleDateFormat =
-    SimpleDateFormat("d MMMM yyyy", locale)
+    SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "yMMMMd"), locale)
 
 /** "yyyy-MM-dd" day-key parser and formatter. Locale is pinned to US so the digits stay Latin on
  *  any device, and the zone is the device default to match how the keys are built. Construction

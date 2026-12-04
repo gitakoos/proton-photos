@@ -30,7 +30,7 @@ data class GalleryUiState(
     val isLoading: Boolean = true,
     val items: List<GalleryItem> = emptyList(),
     val filteredItems: List<GalleryItem> = emptyList(),
-    /** Month buckets of [filteredItems] ("MMMM yyyy" label → items, encounter order) precomputed
+    /** Month buckets of [filteredItems] ([monthYearFormat] label → items, encounter order) precomputed
      *  off the main thread in the ViewModel. The timeline grid iterates this directly instead of
      *  running SimpleDateFormat per item inside composition on every list re-emission. */
     val monthGroups: List<Pair<String, List<GalleryItem>>> = emptyList(),

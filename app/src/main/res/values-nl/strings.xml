@@ -1473,6 +1473,7 @@
         <item quantity="other">%d albums verwijderen?</item>
     </plurals>
     <string name="albums_bulk_delete_message">De albums worden verwijderd en kunnen niet worden hersteld. Foto\'s op je tijdlijn blijven staan.</string>
+    <string name="albums_bulk_delete_message_one">Het album wordt verwijderd en kan niet worden hersteld. Foto\'s op je tijdlijn blijven staan.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album verwijderd</item>
         <item quantity="other">%d albums verwijderd</item>
@@ -1483,6 +1484,7 @@
         <item quantity="other">%d albums verbergen?</item>
     </plurals>
     <string name="albums_bulk_hide_message">De albums en de foto’s erin verdwijnen uit elke andere weergave en openen alleen nog vanuit Verborgen. Op Proton Drive verandert niets.</string>
+    <string name="albums_bulk_hide_message_one">Het album en de foto’s erin verdwijnen uit elke andere weergave en openen alleen nog vanuit Verborgen. Op Proton Drive verandert niets.</string>
     <string name="albums_bulk_hide_label">Verbergen</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album verborgen</item>

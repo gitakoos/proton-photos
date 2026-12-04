@@ -142,7 +142,7 @@ private data class GallerySources(
 )
 
 /**
- * Bucket [items] into ("MMMM yyyy", items) pairs in first-seen order. Label format, locale and
+ * Bucket [items] into ([monthYearFormat] label, items) pairs in first-seen order. Label format, locale and
  * first-seen order are identical to a per-photo `format`, so the timeline is unchanged; see
  * [groupByLabel] for why each day is formatted only once.
  */

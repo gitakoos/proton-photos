@@ -112,6 +112,8 @@ import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.AppColors
+import eu.akoos.photos.presentation.util.dayMonthYearFormat
+import eu.akoos.photos.presentation.util.monthYearFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -318,13 +320,11 @@ internal fun PhotoGrid(
         TimelineGrouping.Day -> orderedDayGroups
         else -> {
             val dateFormat = remember(effectiveGrouping) {
-                val pattern = when (effectiveGrouping) {
-                    TimelineGrouping.None -> "yyyy"
-                    TimelineGrouping.Day -> "d MMMM yyyy"
-                    TimelineGrouping.Month -> "MMMM yyyy"
-                    TimelineGrouping.Year -> "yyyy"
+                when (effectiveGrouping) {
+                    TimelineGrouping.Day -> dayMonthYearFormat()
+                    TimelineGrouping.Month -> monthYearFormat()
+                    TimelineGrouping.None, TimelineGrouping.Year -> SimpleDateFormat("yyyy", Locale.getDefault())
                 }
-                SimpleDateFormat(pattern, Locale.getDefault())
             }
             // [orderedItems] is already reversed when the toggle is on, so grouping it yields reversed
             // group order and reversed within-group items with no extra handling here.

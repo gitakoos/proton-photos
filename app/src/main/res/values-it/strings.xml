@@ -1478,6 +1478,7 @@
         <item quantity="other">Eliminare %d album?</item>
     </plurals>
     <string name="albums_bulk_delete_message">Gli album verranno eliminati e non potranno essere ripristinati. Le foto nella tua sequenza restano.</string>
+    <string name="albums_bulk_delete_message_one">L’album verrà eliminato e non potrà essere ripristinato. Le foto nella tua sequenza restano.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album eliminato</item>
         <item quantity="many">%d album eliminati</item>
@@ -1490,6 +1491,7 @@
         <item quantity="other">Nascondere %d album?</item>
     </plurals>
     <string name="albums_bulk_hide_message">Gli album e le loro foto spariscono da ogni altra vista e si aprono solo da Nascoste. Su Proton Drive non cambia nulla.</string>
+    <string name="albums_bulk_hide_message_one">L’album e le sue foto spariscono da ogni altra vista e si aprono solo da Nascoste. Su Proton Drive non cambia nulla.</string>
     <string name="albums_bulk_hide_label">Nascondi</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album nascosto</item>

@@ -1121,7 +1121,7 @@ fun AlbumsScreen(
     when (val ask = bulkAsk) {
         is AlbumBulkAsk.Delete -> ConfirmDialog(
             title = pluralStringResource(R.plurals.albums_bulk_delete_title, ask.ids.size, ask.ids.size),
-            message = stringResource(R.string.albums_bulk_delete_message),
+            message = stringResource(if (ask.ids.size == 1) R.string.albums_bulk_delete_message_one else R.string.albums_bulk_delete_message),
             confirmLabel = stringResource(R.string.delete_button_permanently),
             dismissLabel = stringResource(R.string.cancel),
             onConfirm = { viewModel.deleteAlbums(ask.ids); bulkAsk = null },
@@ -1130,7 +1130,7 @@ fun AlbumsScreen(
         )
         is AlbumBulkAsk.Hide -> ConfirmDialog(
             title = pluralStringResource(R.plurals.albums_bulk_hide_title, ask.ids.size, ask.ids.size),
-            message = stringResource(R.string.albums_bulk_hide_message),
+            message = stringResource(if (ask.ids.size == 1) R.string.albums_bulk_hide_message_one else R.string.albums_bulk_hide_message),
             confirmLabel = stringResource(R.string.albums_bulk_hide_label),
             dismissLabel = stringResource(R.string.cancel),
             onConfirm = { viewModel.hideAlbums(ask.ids); bulkAsk = null },

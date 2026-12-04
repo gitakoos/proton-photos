@@ -1411,6 +1411,7 @@
         <item quantity="other">Delete %d albums?</item>
     </plurals>
     <string name="albums_bulk_delete_message">The albums will be deleted and cannot be restored. Photos in your timeline are kept.</string>
+    <string name="albums_bulk_delete_message_one">The album will be deleted and cannot be restored. Photos in your timeline are kept.</string>
     <plurals name="albums_bulk_deleted">
         <item quantity="one">%d album deleted</item>
         <item quantity="other">%d albums deleted</item>
@@ -1421,6 +1422,7 @@
         <item quantity="other">Hide %d albums?</item>
     </plurals>
     <string name="albums_bulk_hide_message">The albums and their photos leave every other view and open only from Hidden. Nothing changes on Proton Drive.</string>
+    <string name="albums_bulk_hide_message_one">The album and its photos leave every other view and open only from Hidden. Nothing changes on Proton Drive.</string>
     <string name="albums_bulk_hide_label">Hide</string>
     <plurals name="albums_bulk_hidden">
         <item quantity="one">%d album hidden</item>
