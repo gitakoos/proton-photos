@@ -552,14 +552,16 @@ class SemanticIndexingScheduler @Inject constructor(
                             while (active() && !abandonCap.reached()) {
                                 // Gate the walk on the physical/power tier only, not interaction, matching
                                 // the face walk: the scan runs serialized on background threads, so viewing
-                                // a screen never freezes it. Poll so a pause or sign-out still stops the walk
-                                // promptly and the model stays loaded across a short park.
+                                // a screen never freezes it; a scroll only holds the next photo until the list
+                                // is still. Poll so a pause or sign-out still stops the walk promptly and the
+                                // model stays loaded across a short park.
                                 var verdict = deviceHealth.mlVerdict()
                                 while (active() && !verdict.backgroundWorkAllowed) {
                                     SemanticDiagnostics.recordPark(verdict.reason)
                                     deviceHealth.awaitMlWorkAllowed()
                                     verdict = deviceHealth.mlVerdict()
                                 }
+                                deviceHealth.awaitScrollQuiet()
                                 if (!active()) break
                                 val i = cursor.getAndIncrement()
                                 if (i >= queue.size) break
@@ -834,8 +836,19 @@ class SemanticIndexingScheduler @Inject constructor(
                 return@withContext
             }
             val frame = SharedFrame(source, users = (if (work.embed) 1 else 0) + (if (read) 1 else 0))
-            val embedded = if (work.embed) embedFrame(frame, ml) else null
-            val text = if (read) readFrame(frame, requireNotNull(reader)) else null
+            // Workers queue for the model holding a loaded photo, so each run waits out a scroll on its own.
+            val embedded = if (work.embed) {
+                deviceHealth.awaitScrollQuiet()
+                embedFrame(frame, ml)
+            } else {
+                null
+            }
+            val text = if (read) {
+                deviceHealth.awaitScrollQuiet()
+                readFrame(frame, requireNotNull(reader))
+            } else {
+                null
+            }
 
             if (embedded is EmbedResult.Vector) writeRow(account, photoKey, packEmbedding(embedded.values), embeddedThisPass)
             // A reader that has not finished a single read this pass may be what is broken, not the photo, so

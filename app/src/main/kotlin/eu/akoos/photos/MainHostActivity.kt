@@ -905,7 +905,12 @@ class MainHostActivity : AppCompatActivity() {
     // is actively using the app, then resumes shortly after they stop.
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         deviceHealth.markInteraction()
+        if (ev != null && touchMoved.moved(ev)) deviceHealth.markScrollMove()
         return super.dispatchTouchEvent(ev)
+    }
+
+    private val touchMoved by lazy {
+        eu.akoos.photos.util.TouchMoveDetector(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat())
     }
 
     override fun onStart() {

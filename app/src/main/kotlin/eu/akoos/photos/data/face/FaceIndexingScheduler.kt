@@ -1125,7 +1125,8 @@ class FaceIndexingScheduler @Inject constructor(
                             while (passLive()) {
                                 // The face scan runs serialized on background threads, so it no longer
                                 // stands down for touch input: gate the walk on the physical/power tier
-                                // only, so watching the face screen never freezes the scan. It still
+                                // only, so watching the face screen never freezes the scan; a scroll only
+                                // holds the next photo until the list is still. It still
                                 // stands down for low battery / heat / power-save. Poll so a pause or
                                 // sign-out still stops the walk promptly and the models stay loaded across
                                 // a short park rather than reloading. One verdict snapshot per check keeps
@@ -1138,6 +1139,7 @@ class FaceIndexingScheduler @Inject constructor(
                                     deviceHealth.awaitMlWorkAllowed()
                                     verdict = deviceHealth.mlVerdict()
                                 }
+                                deviceHealth.awaitScrollQuiet()
                                 if (!passLive()) break
                                 val i = cursor.getAndIncrement()
                                 if (i >= queue.size) break
@@ -2314,6 +2316,8 @@ class FaceIndexingScheduler @Inject constructor(
             var inferMs = 0L
             var mlFailure: Throwable? = null
             var openFailure: Throwable? = null
+            // A walk's workers queue for the models holding a loaded photo, so each run waits out a scroll on its own.
+            if (tally != null) deviceHealth.awaitScrollQuiet()
             try {
                 mlLock.withLock {
                     // A walk photo that waited here while the process abandoned its cap of pairs opens no
