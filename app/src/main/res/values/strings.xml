@@ -3169,4 +3169,5 @@
     <string name="details_media_type_unknown">Unknown</string>
     <string name="details_uid" translatable="false">UID</string>
     <string name="details_sha1" translatable="false">SHA1</string>
+    <string name="hidden_copy_not_kept_hidden">The new copy could not be kept hidden; the original is kept</string>
 </resources>

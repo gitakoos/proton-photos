@@ -3047,4 +3047,5 @@
     <string name="details_save_failed">Ayrıntılar kaydedilemedi</string>
     <string name="details_saved">1 dosya indirildi.</string>
     <string name="details_media_type_unknown">Bilinmiyor</string>
+    <string name="hidden_copy_not_kept_hidden">Yeni kopya gizli tutulamadı; orijinal korunuyor</string>
 </resources>

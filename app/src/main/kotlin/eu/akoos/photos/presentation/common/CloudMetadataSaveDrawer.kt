@@ -149,6 +149,12 @@ fun CloudMetadataSaveDrawer(
                             ),
                         color = appColors.fgDim, fontSize = 14.sp,
                     )
+                    if (ui.notHidden > 0) {
+                        Text(
+                            stringResource(R.string.hidden_copy_not_kept_hidden),
+                            color = appColors.fgDim, fontSize = 14.sp,
+                        )
+                    }
                     PrimaryButton(
                         stringResource(R.string.metadata_editor_done),
                         onDismiss,

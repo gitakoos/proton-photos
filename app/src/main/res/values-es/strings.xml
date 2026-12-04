@@ -3176,4 +3176,5 @@
     <string name="details_save_failed">No se pudieron guardar los detalles</string>
     <string name="details_saved">1 archivo descargado.</string>
     <string name="details_media_type_unknown">Desconocido</string>
+    <string name="hidden_copy_not_kept_hidden">No se pudo mantener oculta la nueva copia; se conserva el original</string>
 </resources>

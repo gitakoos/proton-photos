@@ -61,6 +61,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.common.GlassBackdrop
+import eu.akoos.photos.presentation.common.HiddenKind
+import eu.akoos.photos.presentation.common.HiddenPhotoActions
 import eu.akoos.photos.presentation.common.LocalGlassBackdrop
 import eu.akoos.photos.presentation.common.glassPanel
 import eu.akoos.photos.presentation.common.glassSource
@@ -716,8 +718,19 @@ fun PhotoViewerScreen(
     val isVaultedItem = remember(gatedItem) {
         PhotoViewerVaultGate.vaultUriOf(gatedItem, viewModel::isVaultUri) != null
     }
-    val outbound = remember(gatedItem, isVaultedItem) {
-        PhotoViewerVaultGate.outboundActions(gatedItem, isVaultedItem)
+    // Hidden here is read off the item and the screen the viewer came from, never off the per-page
+    // check, which lags a page behind and would offer Edit or Share for a moment on a hidden photo.
+    val hiddenLinks by viewModel.hiddenLinks.collectAsStateWithLifecycle()
+    val hiddenKind = remember(gatedItem, isVaultedItem, hiddenLinks, hiddenCloudLinkIds, secure, sourceAlbumLinkId) {
+        HiddenPhotoActions.kindOf(
+            item = gatedItem,
+            vaulted = isVaultedItem,
+            hiddenLinkIds = hiddenLinks.photoIds + hiddenCloudLinkIds,
+            inHiddenArea = secure || (sourceAlbumLinkId != null && sourceAlbumLinkId in hiddenLinks.albumIds),
+        )
+    }
+    val outbound = remember(gatedItem, hiddenKind) {
+        PhotoViewerVaultGate.outboundActions(gatedItem, hiddenKind)
     }
 
     LaunchedEffect(Unit) { viewModel.loadAlbums() }
@@ -1288,7 +1301,7 @@ fun PhotoViewerScreen(
     var pendingPersonCover by remember { mutableStateOf<GalleryItem?>(null) }
     // Compress on Drive for the photo on screen, when it lives only on Drive and is the user's own.
     val compressItem = items.getOrNull(pagerState.settledPage)
-        ?.takeIf { !isReadOnlyAlbum && !trashMode && !secure && (it as? GalleryItem.CloudOnly)?.cloud?.linkId !in hiddenCloudLinkIds }
+        ?.takeIf { !isReadOnlyAlbum && !trashMode && outbound.compress }
     val compressAction = eu.akoos.photos.presentation.common.rememberCloudCompressAction(
         listOfNotNull(compressItem), isSignedIn,
     )
@@ -2226,7 +2239,7 @@ fun PhotoViewerScreen(
             val settledItem = items.getOrNull(pagerState.settledPage)
             val canShare = settledItem != null && outbound.anyShareRoute
             val canFavorite = settledItem != null && !isReadOnlyAlbum
-            val canEdit = settledItem != null && isEditableMedia(settledItem) && !isReadOnlyAlbum
+            val canEdit = settledItem != null && isEditableMedia(settledItem) && !isReadOnlyAlbum && outbound.edit
             val canDelete = settledItem != null && !isReadOnlyAlbum
             val onDrive = settledItem is GalleryItem.CloudOnly || settledItem is GalleryItem.Synced
             // A photo in an album someone shared goes into this user's own Drive from here: the album's own
@@ -2541,7 +2554,7 @@ fun PhotoViewerScreen(
                                         viewModel.toggleFavorite(settledItem)
                                     },
                                 )
-                                if (isEditableMedia(settledItem)) {
+                                if (isEditableMedia(settledItem) && outbound.edit) {
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(stringResource(R.string.cd_viewer_edit), color = FgPrimary) },
                                         leadingIcon = { Icon(Icons.Default.Tune, null,
@@ -2561,11 +2574,7 @@ fun PhotoViewerScreen(
                                     readOnlyAlbum = isReadOnlyAlbum,
                                     secure = secure,
                                     vaulted = isVaultedItem,
-                                    hidden = isHidden || when (val s = settledItem) {
-                                        is GalleryItem.CloudOnly -> s.cloud.linkId in hiddenCloudLinkIds
-                                        is GalleryItem.Synced -> s.cloud.linkId in hiddenCloudLinkIds
-                                        else -> false
-                                    },
+                                    hidden = isHidden || !outbound.faces,
                                 )
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
@@ -2602,8 +2611,7 @@ fun PhotoViewerScreen(
                                 else -> null
                             }
                             if (addLabelsAction != null && !trashMode && !isReadOnlyAlbum && !secure &&
-                                !isVaultedItem && !isHidden &&
-                                (menuLinkId == null || menuLinkId !in hiddenCloudLinkIds)
+                                !isHidden && outbound.labels
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(addLabelsAction.label, color = FgPrimary) },
@@ -2715,7 +2723,7 @@ fun PhotoViewerScreen(
                                     if (!isReadOnlyAlbum && s.cloud.mimeType.startsWith("video/")) s else null
                                 null -> null
                             }
-                            if (gifVideo != null) {
+                            if (gifVideo != null && outbound.makeGif) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_make_gif),
                                         color = FgPrimary) },
@@ -2758,8 +2766,8 @@ fun PhotoViewerScreen(
                             // Move to folder: a device photo is relocated into another DCIM folder, and the
                             // Drive albums of mirrored folders follow a backed-up one. Q+ only (the relocation
                             // uses MediaStore), and only for an item with a device file (LocalOnly / Synced);
-                            // a cloud-only photo has none.
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            // a cloud-only photo has none, and a vaulted one's file is the vault's, in no folder.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isVaultedItem &&
                                 (settledItem is GalleryItem.LocalOnly || settledItem is GalleryItem.Synced)
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
@@ -3316,7 +3324,7 @@ fun PhotoViewerScreen(
             is GalleryItem.Synced -> item.cloud.linkId
             else -> null
         }
-        val detailsPrivate = secure || isVaultedItem || isHidden ||
+        val detailsPrivate = secure || hiddenKind != HiddenKind.NONE || isHidden ||
             (detailsLinkId != null && detailsLinkId in hiddenCloudLinkIds)
         val showPeopleBox = !trashMode && !detailsPrivate && peopleVisible &&
             peopleBelongTo(peopleInPhotoKey, item)
@@ -3454,6 +3462,7 @@ fun PhotoViewerScreen(
                             onConfirm = { newName, replaceOriginal ->
                                 viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
                             },
+                            copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
                         )
                     }
                 },
@@ -3537,6 +3546,7 @@ fun PhotoViewerScreen(
                 onConfirm = { newName, replaceOriginal ->
                     viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
                 },
+                copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
             )
         }
     }

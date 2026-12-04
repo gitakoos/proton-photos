@@ -125,6 +125,38 @@ internal fun createdAlbumRow(album: Album, nowMs: Long): CloudAlbumEntity =
     CloudAlbumEntity.fromDomain(album.copy(lastActivityTimeMs = album.lastActivityTimeMs ?: nowMs), nowMs)
 
 /**
+ * Runs the owned album [listing] and makes the album cache match it.
+ *
+ * A listing that throws, cancelled or partial included, leaves the cache as it was. One that completes,
+ * empty included, is the whole answer: its albums are written and every other owned row is dropped,
+ * except a row written since [listingStartedMs], which is an album created here while the listing ran.
+ */
+internal suspend fun refreshOwnedAlbumCache(
+    dao: CloudAlbumDao,
+    listingStartedMs: Long,
+    nowMs: () -> Long = System::currentTimeMillis,
+    listing: suspend () -> List<Album>,
+): List<Album> {
+    val albums = listing()
+    try {
+        val now = nowMs()
+        dao.upsertAll(albums.map { CloudAlbumEntity.fromDomain(it, now) })
+        dao.deleteOwnedFetchedBefore(minOf(listingStartedMs, now))
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w(TAG, "loadAlbums: cache persist failed (${e.message}), in-memory result still returned")
+    }
+    return albums
+}
+
+/** The anchor of the next album page, or null after the last; a page that says more without an anchor throws. */
+internal fun nextAlbumPageAnchor(more: Boolean, anchorId: String?): String? = when {
+    !more -> null
+    anchorId.isNullOrEmpty() -> error("album listing: the server reported more pages without an anchor")
+    else -> anchorId
+}
+
+/**
  * Whether an album still owes a membership walk.
  *
  * [reportedPhotoCount] is Drive's own count for the album. The owned listing always carries it; the
@@ -395,7 +427,7 @@ class AlbumService @Inject constructor(
                 manager.invoke { getAlbums(volumeId, anchorId) }.valueOrThrow
             }
             response.albums.mapTo(albumStubs) { it.toListedAlbum() }
-            anchorId = if (response.more) response.anchorId else null
+            anchorId = nextAlbumPageAnchor(response.more, response.anchorId)
         } while (anchorId != null)
         return albumStubs
     }
@@ -407,6 +439,12 @@ class AlbumService @Inject constructor(
      * own link reads on either path. Any SDK failure lists the albums through the app's own listing.
      */
     suspend fun loadAlbums(userId: UserId): List<Album> = withContext(Dispatchers.IO) {
+        refreshOwnedAlbumCache(cloudAlbumDao, listingStartedMs = System.currentTimeMillis()) { listOwnedAlbums(userId) }
+            // Pinned so the large-library cache trim never evicts the album covers.
+            .also { albums -> thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId }) }
+    }
+
+    private suspend fun listOwnedAlbums(userId: UserId): List<Album> {
         val volumeId = shareService.getVolumeId(userId)
         val shareId = shareService.getShareId(userId, volumeId)
         // The Photos share key chain is built lazily — on a cold cache the first
@@ -599,30 +637,7 @@ class AlbumService @Inject constructor(
             }
         }
 
-        // Persist for offline / cold-launch instant paint. Best-effort: a Room write failure
-        // here must not poison the in-memory result the caller already has. The cache is a
-        // performance optimisation, not the source of truth — re-fetch wins on the next refresh.
-        runCatching {
-            val now = System.currentTimeMillis()
-            val entities = albums.map { CloudAlbumEntity.fromDomain(it, now) }
-            cloudAlbumDao.upsertAll(entities)
-            // Drop rows for albums the server no longer reports, so deletions made on Drive
-            // Web don't linger in the local grid after the next successful refresh.
-            // An empty list is not evidence that the user has none: a refresh whose feeds all
-            // failed reports the same empty result, and SQLite reads `NOT IN ()` as true for every
-            // row, so the prune would clear the whole cache on a bad network. Pruning only against
-            // a non-empty answer costs a stale row until the next refresh that actually read
-            // something, which is the cheaper of the two mistakes.
-            if (albums.isNotEmpty()) cloudAlbumDao.deleteWhereNotIn(albums.map { it.linkId })
-        }.onFailure { e ->
-            Log.w(TAG, "loadAlbums: cache persist failed (${e.message}) — in-memory result still returned")
-        }
-
-        // Pin + warm the album cover thumbnails so the large-library cache trim never evicts them
-        // and the Albums grid doesn't fall back to blank covers once the cold tail starts churning.
-        thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId })
-
-        albums
+        return albums
     }
 
     /**

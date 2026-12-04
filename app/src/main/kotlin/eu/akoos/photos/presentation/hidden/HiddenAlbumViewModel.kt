@@ -30,16 +30,20 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -48,6 +52,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import eu.akoos.photos.data.hidden.HiddenCloudPhotos
+import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.common.FavoriteActionState
+import eu.akoos.photos.presentation.common.FavoriteWriter
+import eu.akoos.photos.presentation.common.favoriteTurnsOn
+import eu.akoos.photos.presentation.common.message
+import eu.akoos.photos.presentation.common.withFavoriteSettled
 import eu.akoos.photos.domain.entity.SyncStatus
 import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
@@ -96,6 +106,13 @@ internal fun looseDeviceCopies(hiddenIds: Set<String>, rows: List<SyncStateLite>
             .mapNotNull { it.cloudFileId }
             .toSet()
     }
+
+sealed interface HiddenRenameState {
+    data object Idle : HiddenRenameState
+    data object Working : HiddenRenameState
+    data object Done : HiddenRenameState
+    data class Failed(val message: String) : HiddenRenameState
+}
 
 data class HiddenAlbumUiState(
     val isAuthenticated: Boolean = false,
@@ -158,6 +175,28 @@ data class HiddenAlbumUiState(
  */
 internal fun hiddenPasswordTipDue(signedIn: Boolean, passwordSet: Boolean): Boolean = signedIn && !passwordSet
 
+/**
+ * The hidden album cards, read from the live album cache rather than a list loaded once: a delete
+ * from any screen drops the album's cache row, and [refresh] (the network listing) prunes the rows
+ * of albums deleted on another device, so a deleted album leaves the Hidden page at once. A failed
+ * refresh keeps the cached cards.
+ */
+internal fun hiddenAlbumCards(
+    cachedAlbums: Flow<List<Album>>,
+    hiddenIds: Flow<Set<String>>,
+    refresh: suspend () -> Unit,
+): Flow<List<Album>> = channelFlow {
+    launch {
+        try {
+            refresh()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+    }
+    combine(cachedAlbums, hiddenIds) { albums, ids -> albums.filter { it.linkId in ids } }
+        .collect { send(it) }
+}
+
 @HiltViewModel
 class HiddenAlbumViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -171,10 +210,38 @@ class HiddenAlbumViewModel @Inject constructor(
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     vaultPasswordStore: VaultPasswordStore,
     private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
+    private val favoriteWriter: FavoriteWriter,
+    private val hiddenVaultEditor: eu.akoos.photos.data.hidden.HiddenVaultEditor,
+    private val hiddenCloudCarry: eu.akoos.photos.data.hidden.HiddenCloudCarry,
+    private val cloudTrashService: eu.akoos.photos.data.repository.drive.CloudTrashService,
+    private val galleryDownloads: eu.akoos.photos.presentation.common.GalleryDownloads,
+    private val offlineStore: eu.akoos.photos.data.offline.OfflineStorageManager,
+    private val deletePhoto: eu.akoos.photos.domain.usecase.DeletePhotoUseCase,
+    private val invalidateStrippedLocations: eu.akoos.photos.domain.usecase.InvalidateStrippedLocationsUseCase,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HiddenAlbumUiState())
     val uiState: StateFlow<HiddenAlbumUiState> = _uiState.asStateFlow()
+
+    /** The device-side favourite set, which a vaulted photo's heart lives in; a Drive photo's is its tag. */
+    val favoriteIds: StateFlow<Set<String>> =
+        favoriteWriter.favoriteIds.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    private val _favoriteState = MutableStateFlow<FavoriteActionState>(FavoriteActionState.Idle)
+    val favoriteState: StateFlow<FavoriteActionState> = _favoriteState.asStateFlow()
+
+    /** The Drive photos kept on this phone for offline viewing; the Offline row turns on the selection's state in it. */
+    val offlinePinIds: StateFlow<Set<String>> = context.settingsDataStore.data
+        .map { it[SettingsKeys.OFFLINE_PIN_IDS].orEmpty() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    private val _renameState = MutableStateFlow<HiddenRenameState>(HiddenRenameState.Idle)
+    val renameState: StateFlow<HiddenRenameState> = _renameState.asStateFlow()
+
+    /** A line for the snackbar once a selection action settles. */
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     /** Whether the screen suggests setting a Hidden password, per [hiddenPasswordTipDue]. False until both
      *  answers are in, so the line never flashes up before a set password has been read. */
@@ -324,31 +391,16 @@ class HiddenAlbumViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Cloud album cards with covers, loaded the way the Albums grid loads them: an instant cache
-     * read first so the section paints offline, then a network refresh when online. Loaded here
-     * only to resolve which hidden ids map to real albums, so a failure just keeps the cache.
-     */
-    private fun albumsSource(): Flow<List<Album>> = flow {
-        val cached = runCatching { driveRepo.loadAlbumsCached() }.getOrNull().orEmpty()
-        if (cached.isNotEmpty()) emit(cached)
-        if (!networkObserver.isOnline.value) {
-            if (cached.isEmpty()) emit(emptyList())
-            return@flow
-        }
-        val userId = accountManager.getPrimaryUserId().first()
-        if (userId == null) {
-            if (cached.isEmpty()) emit(emptyList())
-            return@flow
-        }
-        val fresh = runCatching { driveRepo.loadAlbums(userId) }.getOrNull()
-        if (fresh != null) emit(fresh) else if (cached.isEmpty()) emit(emptyList())
+    /** The network album listing, which rewrites the album cache the Hidden cards are read from. */
+    private suspend fun refreshAlbumCache() {
+        if (!networkObserver.isOnline.value) return
+        val userId = accountManager.getPrimaryUserId().first() ?: return
+        driveRepo.loadAlbums(userId)
     }
 
     /**
-     * Resolve the hidden cloud-album ids into full [Album] cards and keep the list live. Combines
-     * the album source with the [SettingsKeys.HIDDEN_ALBUM_IDS] flow, so unhiding an album (the id
-     * leaves the set) drops its card on the next emission without a manual reload.
+     * Resolve the hidden cloud-album ids into full [Album] cards and keep the list live, per
+     * [hiddenAlbumCards]: unhiding an album or deleting it anywhere drops its card without a reload.
      */
     private fun observeHiddenAlbums() {
         albumsJob?.cancel()
@@ -356,9 +408,7 @@ class HiddenAlbumViewModel @Inject constructor(
             val hiddenIdsFlow = context.settingsDataStore.data
                 .map { it[SettingsKeys.HIDDEN_ALBUM_IDS] ?: emptySet() }
                 .distinctUntilChanged()
-            combine(albumsSource(), hiddenIdsFlow) { albums, hiddenIds ->
-                albums.filter { it.linkId in hiddenIds }
-            }
+            hiddenAlbumCards(driveRepo.observeAlbumsCached(), hiddenIdsFlow, ::refreshAlbumCache)
                 .catch { emit(emptyList()) }
                 .collect { hidden ->
                     _uiState.value = _uiState.value.copy(hiddenAlbums = hidden)
@@ -586,6 +636,44 @@ class HiddenAlbumViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(selectedUris = emptySet(), selectedCloudLinkIds = emptySet())
     }
 
+    /**
+     * Puts the selected photos into the state [favoriteTurnsOn] picks, as every other selection does. The
+     * selection stays, so the button flipping is the confirmation. The hidden Drive photos are a one-shot
+     * resolve, so the tags the write settled are restated here for the next press to read.
+     */
+    fun toggleFavorite(items: List<GalleryItem>) {
+        if (items.isEmpty() || _favoriteState.value !is FavoriteActionState.Idle) return
+        val turnOn = favoriteTurnsOn(items, favoriteIds.value)
+        viewModelScope.launch {
+            _favoriteState.value = FavoriteActionState.Working(0, items.size)
+            val settledIds = HashSet<String>(items.size)
+            val outcome = try {
+                favoriteWriter.write(
+                    items = items,
+                    favorite = turnOn,
+                    onProgress = { done -> _favoriteState.value = FavoriteActionState.Working(done, items.size) },
+                    onSettled = { settledIds += it.stableId },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            } finally {
+                if (settledIds.isNotEmpty()) {
+                    _uiState.update { state ->
+                        state.copy(
+                            hiddenCloudPhotos = state.hiddenCloudPhotos.map { photo ->
+                                (withFavoriteSettled(GalleryItem.CloudOnly(photo), settledIds, turnOn) as GalleryItem.CloudOnly).cloud
+                            },
+                        )
+                    }
+                }
+                _favoriteState.value = FavoriteActionState.Idle
+            } ?: return@launch
+            outcome.message()?.let { message -> _uiState.update { it.copy(error = message.resolve(context)) } }
+        }
+    }
+
     /** Select every photo the grid lists, across both groups, or clear the selection when it already
      *  holds them all. The same one control the other grids put in their selection header. */
     fun toggleSelectAll() {
@@ -629,6 +717,152 @@ class HiddenAlbumViewModel @Inject constructor(
      * front so the grid stops offering actions on photos already on their way out, and a photo that
      * would not go says so with a count.
      */
+    /**
+     * Renames one hidden photo, keeping it hidden either way: "Rename original" renames it where it is,
+     * "Save as copy" makes a second hidden photo, in the vault for a vaulted one and on Drive for a Drive
+     * one, hidden by link or in the same hidden album as the original is.
+     */
+    fun rename(item: GalleryItem, newName: String, replaceOriginal: Boolean) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            _renameState.value = HiddenRenameState.Failed(context.getString(R.string.viewer_name_empty))
+            return
+        }
+        viewModelScope.launch {
+            _renameState.value = HiddenRenameState.Working
+            val result = runCatching {
+                when (item) {
+                    is GalleryItem.LocalOnly -> {
+                        val renamed =
+                            if (replaceOriginal) hiddenVaultEditor.rename(item.local.uri, trimmed)
+                            else hiddenVaultEditor.copy(item.local.uri, trimmed)
+                        renamed ?: error(
+                            context.getString(
+                                if (replaceOriginal) R.string.viewer_rename_name_taken else R.string.viewer_rename_failed,
+                            ),
+                        )
+                    }
+                    is GalleryItem.CloudOnly -> {
+                        val userId = accountManager.getPrimaryUserId().first()
+                            ?: error(context.getString(R.string.viewer_not_signed_in))
+                        if (replaceOriginal) {
+                            cloudTrashService.renameCloudPhoto(userId, item.cloud, trimmed)
+                        } else {
+                            copyHidden(userId, item.cloud, trimmed)
+                        }
+                    }
+                    is GalleryItem.Synced -> {
+                        if (replaceOriginal) error(context.getString(R.string.viewer_rename_failed))
+                        val userId = accountManager.getPrimaryUserId().first()
+                            ?: error(context.getString(R.string.viewer_not_signed_in))
+                        copyHidden(userId, item.cloud, trimmed)
+                    }
+                }
+            }
+            _renameState.value = result.fold(
+                onSuccess = { clearSelection(); HiddenRenameState.Done },
+                onFailure = { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (e is eu.akoos.photos.data.hidden.CopyNotHiddenException) HiddenRenameState.Failed(e.message.orEmpty())
+                    else HiddenRenameState.Failed(e.message?.let(::sanitizeErrorMessage) ?: context.getString(R.string.viewer_rename_failed))
+                },
+            )
+        }
+    }
+
+    private suspend fun copyHidden(userId: UserId, photo: CloudPhoto, name: String) {
+        val copy = driveRepo.copyCloudPhotoAs(userId, photo, name)
+        hiddenCloudCarry.carryToCopy(photo.linkId, copy, { driveRepo.deleteFiles(userId, listOf(it)) }) { albumId ->
+            copy in driveRepo.addPhotosToAlbum(userId, albumId, listOf(copy)).succeededLinkIds
+        }
+    }
+
+    fun resetRenameState() {
+        _renameState.value = HiddenRenameState.Idle
+    }
+
+    /**
+     * Keeps the selected Drive photos on this phone for offline viewing, or lets them go once every one
+     * of them is kept already. The offline copy is the app's own, and the Offline page lists only what
+     * the timeline shows, so a hidden photo stays out of it.
+     */
+    fun toggleOffline(photos: List<CloudPhoto>) {
+        if (photos.isEmpty()) return
+        val pinned = offlinePinIds.value
+        viewModelScope.launch {
+            if (photos.all { it.linkId in pinned }) {
+                val linkIds = photos.map { it.linkId }.toSet()
+                context.settingsDataStore.edit { prefs ->
+                    prefs[SettingsKeys.OFFLINE_PIN_IDS] = prefs[SettingsKeys.OFFLINE_PIN_IDS].orEmpty() - linkIds
+                }
+                linkIds.forEach { offlineStore.delete(it) }
+                _messages.tryEmit(context.getString(R.string.offline_removed))
+            } else {
+                galleryDownloads.pinOffline(photos.filter { it.linkId !in pinned })
+                _messages.tryEmit(context.getString(R.string.download_started_background))
+            }
+            clearSelection()
+        }
+    }
+
+    /** Saves the selected Drive photos to the device, as the viewer's Save to device does. */
+    fun saveToDevice(photos: List<CloudPhoto>) {
+        if (photos.isEmpty()) return
+        val batch = galleryDownloads.saveToDevice(photos.map { GalleryItem.CloudOnly(it) })
+        clearSelection()
+        viewModelScope.launch {
+            val reason = when (val outcome = batch.await()) {
+                is eu.akoos.photos.presentation.common.GalleryDownloads.Outcome.Finished ->
+                    if (outcome.progress.failed > 0) context.getString(R.string.viewer_unknown_error) else null
+                is eu.akoos.photos.presentation.common.GalleryDownloads.Outcome.Failed ->
+                    outcome.reason?.takeIf { it.isNotBlank() }?.let(::sanitizeErrorMessage)
+                        ?: context.getString(R.string.viewer_unknown_error)
+                eu.akoos.photos.presentation.common.GalleryDownloads.Outcome.NotSignedIn, null -> null
+            }
+            reason?.let { _messages.tryEmit(context.getString(R.string.viewer_save_to_device_failed, it)) }
+        }
+    }
+
+    /** Strips the chosen metadata from the selected vaulted photos; the vault seals each file back. */
+    fun stripVaulted(uris: List<String>, config: eu.akoos.photos.util.MetadataStripConfig) {
+        if (uris.isEmpty() || config.isNoOp) return
+        clearSelection()
+        viewModelScope.launch {
+            val stripped = mutableListOf<String>()
+            val failed = withContext(Dispatchers.IO) {
+                uris.count { uri ->
+                    when (eu.akoos.photos.util.ExifHelper.stripFieldsInPlace(context, uri, config)) {
+                        is eu.akoos.photos.util.StripResult.Stripped -> { stripped += uri; false }
+                        else -> true
+                    }
+                }
+            }
+            invalidateStrippedLocations(config, stripped)
+            _messages.tryEmit(
+                if (failed > 0) context.getString(R.string.gallery_stripped_with_skipped, stripped.size, failed)
+                else context.getString(R.string.gallery_stripped_metadata, stripped.size),
+            )
+        }
+    }
+
+    /**
+     * Moves the selected Drive photos to the Drive trash, as a delete does anywhere else. Their links stay in
+     * the hidden set, so a photo restored from the trash comes back hidden.
+     */
+    fun trashCloud(photos: List<CloudPhoto>) {
+        if (photos.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first()
+            val result = deletePhoto(
+                userId, photos.map { GalleryItem.CloudOnly(it) }, freeUpSpace = false, deleteFromCloud = true,
+            )
+            if (result is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.CloudDeleteFailed) {
+                _messages.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
+            }
+        }
+    }
+
     fun deleteSelectedVaulted() {
         val uris = _uiState.value.selectedUris
         if (uris.isEmpty()) return

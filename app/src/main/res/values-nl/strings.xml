@@ -3154,4 +3154,5 @@
     <string name="details_save_failed">De details konden niet worden opgeslagen</string>
     <string name="details_saved">1 bestand gedownload.</string>
     <string name="details_media_type_unknown">Onbekend</string>
+    <string name="hidden_copy_not_kept_hidden">De nieuwe kopie kon niet verborgen blijven; het origineel blijft bewaard</string>
 </resources>

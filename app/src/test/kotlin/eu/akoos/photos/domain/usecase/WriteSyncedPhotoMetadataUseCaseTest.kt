@@ -24,6 +24,9 @@ package eu.akoos.photos.domain.usecase
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import eu.akoos.photos.data.hidden.CopyNotHiddenException
+import eu.akoos.photos.data.hidden.HiddenCloudCarry
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -88,7 +91,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         rewriter = FakeExifRewriter()
         useCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, rewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         )
     }
 
@@ -301,6 +304,49 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         assertEquals(SyncStatus.SYNCED, row.status)
         assertEquals("orig", row.cloudFileId)
         assertFalse(row.queued)
+    }
+
+    @Test
+    fun `a duplicate left by a failed album re-add is handed to the hide carry with that album`() = runTest {
+        val hidden: HiddenCloudCarry = mockk(relaxed = true)
+        val withHidden = WriteSyncedPhotoMetadataUseCase(
+            context, cloud, accountManager, sync, rewriter,
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden),
+        )
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        cloud.albumIdsByPhoto = mapOf("orig" to setOf("albumA"))
+        val deviceUri = "content://media/9"
+        registerContent(deviceUri, "y".toByteArray())
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash"))
+        cloud.failAddPhotosOnce = true
+
+        withHidden(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)
+
+        val copy = cloud.uploadedLinkIds.single()
+        coVerify { hidden.carryMissed("orig", copy, listOf("albumA")) }
+    }
+
+    @Test
+    fun `a copy that cannot be kept hidden keeps the original on Drive and the device row on it`() = runTest {
+        val hidden: HiddenCloudCarry = mockk(relaxed = true)
+        coEvery { hidden.carry(any(), any()) } throws CopyNotHiddenException("not hidden")
+        val withHidden = WriteSyncedPhotoMetadataUseCase(
+            context, cloud, accountManager, sync, rewriter,
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden),
+        )
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        val deviceUri = "content://media/91"
+        registerContent(deviceUri, "h".toByteArray())
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash"))
+
+        val result = withHidden(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)
+
+        val copy = cloud.uploadedLinkIds.single()
+        assertEquals(WriteSyncedPhotoMetadataUseCase.Result.Failed("not hidden", copyLinkId = copy, copyNotHidden = true), result)
+        assertFalse(cloud.callLog.contains("DELETE"))
+        assertEquals("orig", sync.getByUri(deviceUri)!!.cloudFileId)
     }
 
     @Test
@@ -534,7 +580,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         )
         val videoUseCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, videoRewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         )
 
         val result = videoUseCase(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)

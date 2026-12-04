@@ -3290,4 +3290,5 @@
     <string name="details_save_failed">Podrobnosti sa nepodarilo uložiť</string>
     <string name="details_saved">Stiahnutý 1 súbor.</string>
     <string name="details_media_type_unknown">Neznámy</string>
+    <string name="hidden_copy_not_kept_hidden">Novú kópiu sa nepodarilo ponechať skrytú; originál zostáva</string>
 </resources>

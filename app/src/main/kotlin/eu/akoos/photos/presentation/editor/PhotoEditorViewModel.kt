@@ -2693,7 +2693,11 @@ class PhotoEditorViewModel @Inject constructor(
                 }
                 if (source is EditorSource.Local && effectiveMode == SaveMode.Overwrite) {
                     runCatching {
-                        insertLocalCopy(bitmap, source, quality, useOriginalName = true)
+                        // A vaulted photo's fallback copy stays in the vault, as its Copy save does.
+                        if (hiddenStorage.isHiddenUri(source.uri))
+                            insertVaultCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = originalCaptureMs)
+                        else
+                            insertLocalCopy(bitmap, source, quality, useOriginalName = true)
                     }.fold(
                         onSuccess = { uri ->
                             // Same mirror-to-local strip as the normal Copy path: the overwrite fell back to

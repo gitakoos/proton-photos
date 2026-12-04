@@ -3178,4 +3178,5 @@
     <string name="details_save_failed">Impossibile salvare i dettagli</string>
     <string name="details_saved">1 file scaricato.</string>
     <string name="details_media_type_unknown">Sconosciuto</string>
+    <string name="hidden_copy_not_kept_hidden">Non è stato possibile mantenere nascosta la nuova copia; l\'originale viene conservato</string>
 </resources>

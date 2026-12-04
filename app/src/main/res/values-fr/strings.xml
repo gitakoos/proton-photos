@@ -3133,4 +3133,5 @@
     <string name="details_save_failed">Impossible d’enregistrer les détails</string>
     <string name="details_saved">1 fichier téléchargé.</string>
     <string name="details_media_type_unknown">Inconnu</string>
+    <string name="hidden_copy_not_kept_hidden">La nouvelle copie n\'a pas pu rester masquée ; l\'original est conservé</string>
 </resources>

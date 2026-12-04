@@ -3129,4 +3129,5 @@
     <string name="details_save_failed">A részleteket nem sikerült menteni</string>
     <string name="details_saved">1 fájl letöltve.</string>
     <string name="details_media_type_unknown">Ismeretlen</string>
+    <string name="hidden_copy_not_kept_hidden">Az új másolatot nem sikerült rejtve tartani, az eredeti megmarad</string>
 </resources>

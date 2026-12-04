@@ -80,7 +80,8 @@ class CloudMetadataSaveController @Inject constructor(
      *  either never started or dismissed. */
     sealed interface SaveUi {
         data class Running(val done: Int, val total: Int, val failed: Int, val phase: CloudSavePhase) : SaveUi
-        data class Done(val updated: Int, val failed: Int) : SaveUi
+        /** [notHidden] counts the failed photos whose copy could not be kept hidden. */
+        data class Done(val updated: Int, val failed: Int, val notHidden: Int = 0) : SaveUi
     }
 
     // Flipped by dismiss()/cancel() so a batch the user sent to the background never reappears when it
@@ -137,6 +138,7 @@ class CloudMetadataSaveController @Inject constructor(
                 else SaveUi.Done(
                     updated = localUpdated + info.outputData.getInt(MetadataEditWorker.KEY_RESULT_UPDATED, 0),
                     failed = info.outputData.getInt(MetadataEditWorker.KEY_RESULT_FAILED, 0),
+                    notHidden = info.outputData.getInt(MetadataEditWorker.KEY_RESULT_NOT_HIDDEN, 0),
                 )
             // A failed run carries no counts, so the outstanding queue is reported as failed, best-effort.
             WorkInfo.State.FAILED ->

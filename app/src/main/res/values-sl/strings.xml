@@ -3283,4 +3283,5 @@
     <string name="details_save_failed">Podrobnosti ni bilo mogoče shraniti</string>
     <string name="details_saved">Prenesena 1 datoteka.</string>
     <string name="details_media_type_unknown">Neznano</string>
+    <string name="hidden_copy_not_kept_hidden">Nove kopije ni bilo mogoče ohraniti skrite; izvirnik ostane</string>
 </resources>

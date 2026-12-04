@@ -3283,4 +3283,5 @@
     <string name="details_save_failed">Nie udało się zapisać szczegółów</string>
     <string name="details_saved">Pobrano 1 plik.</string>
     <string name="details_media_type_unknown">Nieznany</string>
+    <string name="hidden_copy_not_kept_hidden">Nie udało się zachować nowej kopii jako ukrytej; oryginał zostaje zachowany</string>
 </resources>

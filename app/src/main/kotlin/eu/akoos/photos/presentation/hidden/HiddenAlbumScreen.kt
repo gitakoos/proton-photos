@@ -60,6 +60,13 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.PrivacyTip
+import eu.akoos.photos.presentation.gallery.MetadataStripPickerDialog
+import eu.akoos.photos.presentation.viewer.RenameDialog
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Visibility
@@ -84,6 +91,12 @@ import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.common.ReturnToViewerPhoto
 import eu.akoos.photos.presentation.common.SecureScreenEffect
 import eu.akoos.photos.presentation.common.SelectionAction
+import eu.akoos.photos.presentation.common.HiddenKind
+import eu.akoos.photos.presentation.common.HiddenPhotoActions
+import eu.akoos.photos.presentation.common.PhotoAction
+import eu.akoos.photos.presentation.common.anyMetadataEditable
+import eu.akoos.photos.presentation.common.favoriteSelectionAction
+import eu.akoos.photos.presentation.common.favoriteTurnsOn
 import eu.akoos.photos.presentation.common.SelectionCheckPop
 import eu.akoos.photos.presentation.common.SelectionDrawer
 import eu.akoos.photos.presentation.common.floatingHeaderContentTopPadding
@@ -143,9 +156,19 @@ fun HiddenAlbumScreen(
     onCloudPhotoClick: (items: List<GalleryItem>, index: Int) -> Unit = { _, _ -> },
     onOpenAlbum: (Album) -> Unit = {},
     onOpenFolder: (bucketName: String) -> Unit = {},
+    /** Opens the date and place editor on the selected photos, which keeps each of them hidden. */
+    onEditMetadata: (List<GalleryItem>) -> Unit = {},
     viewModel: HiddenAlbumViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val favoriteState by viewModel.favoriteState.collectAsStateWithLifecycle()
+    val offlinePinIds by viewModel.offlinePinIds.collectAsStateWithLifecycle()
+    val renameState by viewModel.renameState.collectAsStateWithLifecycle()
+    var renameTarget by remember { mutableStateOf<GalleryItem?>(null) }
+    var showStripPicker by remember { mutableStateOf(false) }
+    var pendingCloudTrash by remember { mutableStateOf<List<CloudPhoto>>(emptyList()) }
+    var showCloudTrashConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -167,6 +190,16 @@ fun HiddenAlbumScreen(
     // silently passed.
     val deviceHasNoLock = remember {
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { snackbarHostState.showSnackbar(it) }
+    }
+    LaunchedEffect(renameState) {
+        if (renameState is HiddenRenameState.Done) {
+            renameTarget = null
+            viewModel.resetRenameState()
+        }
     }
 
     LaunchedEffect(state.error) {
@@ -705,6 +738,77 @@ fun HiddenAlbumScreen(
                         onClick = { viewModel.toggleSelectAll() },
                     )
                 )
+                // What a hidden photo keeps, by the rule the viewer applies: nothing here makes a
+                // visible copy of it or sends it where Hidden does not reach.
+                if (offeredToAll(selectedItems, PhotoAction.FAVORITE)) {
+                    add(
+                        favoriteSelectionAction(
+                            turnsOn = remember(selectedItems, favoriteIds) { favoriteTurnsOn(selectedItems, favoriteIds) },
+                            state = favoriteState,
+                            onClick = { viewModel.toggleFavorite(selectedItems) },
+                        )
+                    )
+                }
+                val metadataItems = selectedItems.filter {
+                    HiddenPhotoActions.offered(PhotoAction.EDIT_METADATA, hiddenKindOf(it))
+                }
+                if (anyMetadataEditable(metadataItems)) {
+                    add(
+                        SelectionAction(
+                            icon = Icons.Default.EditNote,
+                            label = stringResource(R.string.metadata_editor_edit_metadata),
+                            onClick = {
+                                onEditMetadata(metadataItems)
+                                viewModel.clearSelection()
+                            },
+                        )
+                    )
+                }
+                val selectedCloud = selectedItems.mapNotNull { (it as? GalleryItem.CloudOnly)?.cloud }
+                // Strip needs the file itself, so it is offered on vaulted photos alone, as it is on
+                // device photos everywhere else.
+                if (selectedCloud.isEmpty() && selectedItems.isNotEmpty() &&
+                    offeredToAll(selectedItems, PhotoAction.STRIP_METADATA)
+                ) {
+                    add(
+                        SelectionAction(
+                            icon = Icons.Default.PrivacyTip,
+                            label = stringResource(R.string.gallery_strip_metadata),
+                            onClick = { showStripPicker = true },
+                        )
+                    )
+                }
+                if (selectedItems.size == 1 && offeredToAll(selectedItems, PhotoAction.RENAME)) {
+                    add(
+                        SelectionAction(
+                            icon = Icons.Default.DriveFileRenameOutline,
+                            label = stringResource(R.string.rename_sheet_title),
+                            onClick = { renameTarget = selectedItems.single() },
+                        )
+                    )
+                }
+                val cloudItems = selectedItems.filterIsInstance<GalleryItem.CloudOnly>()
+                if (selectedCloud.isNotEmpty() && offeredToAll(cloudItems, PhotoAction.OFFLINE)) {
+                    val allOffline = selectedCloud.all { it.linkId in offlinePinIds }
+                    add(
+                        SelectionAction(
+                            icon = Icons.Default.OfflinePin,
+                            label = stringResource(
+                                if (allOffline) R.string.offline_remove else R.string.offline_make_available,
+                            ),
+                            onClick = { viewModel.toggleOffline(selectedCloud) },
+                        )
+                    )
+                }
+                if (selectedCloud.isNotEmpty() && offeredToAll(cloudItems, PhotoAction.SAVE_TO_DEVICE)) {
+                    add(
+                        SelectionAction(
+                            icon = Icons.Default.FileDownload,
+                            label = stringResource(R.string.sel_label_download),
+                            onClick = { viewModel.saveToDevice(selectedCloud) },
+                        )
+                    )
+                }
                 // Put the selection back where it came from, in the wording every other surface's
                 // reveal row carries.
                 add(
@@ -714,15 +818,19 @@ fun HiddenAlbumScreen(
                         onClick = { viewModel.unhideSelected() },
                     )
                 )
-                // Delete acts on the device tiles alone: a hidden cloud photo is a filter over a
-                // file that is still on Drive, so there is nothing here to destroy for it.
-                if (state.selectedUris.isNotEmpty()) {
+                // A vaulted photo is deleted for good, a hidden Drive photo goes to the Drive trash and
+                // comes back hidden from there. Each kind confirms in its own words, the vault first.
+                if (selectedItems.isNotEmpty() && offeredToAll(selectedItems, PhotoAction.DELETE)) {
                     add(
                         SelectionAction(
                             icon = Icons.Default.DeleteOutline,
                             label = stringResource(R.string.sel_label_delete),
                             tint = ErrorColor,
-                            onClick = { showDeleteConfirm = true },
+                            onClick = {
+                                pendingCloudTrash = selectedCloud
+                                if (state.selectedUris.isNotEmpty()) showDeleteConfirm = true
+                                else showCloudTrashConfirm = true
+                            },
                         )
                     )
                 }
@@ -758,8 +866,53 @@ fun HiddenAlbumScreen(
                     onConfirm = {
                         showDeleteConfirm = false
                         viewModel.deleteSelectedVaulted()
+                        if (pendingCloudTrash.isNotEmpty()) showCloudTrashConfirm = true
                     },
                     onDismiss = { showDeleteConfirm = false },
+                )
+            }
+            if (showCloudTrashConfirm && pendingCloudTrash.isNotEmpty()) {
+                ConfirmSheet(
+                    title = stringResource(R.string.delete_multi_drive_trash),
+                    message = stringResource(R.string.delete_multi_drive_trash_desc),
+                    confirmLabel = stringResource(R.string.delete_multi_drive_trash),
+                    dismissLabel = stringResource(R.string.cancel),
+                    onConfirm = {
+                        showCloudTrashConfirm = false
+                        viewModel.trashCloud(pendingCloudTrash)
+                        pendingCloudTrash = emptyList()
+                    },
+                    onDismiss = {
+                        showCloudTrashConfirm = false
+                        pendingCloudTrash = emptyList()
+                    },
+                )
+            }
+            if (showStripPicker) {
+                MetadataStripPickerDialog(
+                    onConfirm = { config ->
+                        showStripPicker = false
+                        viewModel.stripVaulted(state.selectedUris.toList(), config)
+                    },
+                    onDismiss = { showStripPicker = false },
+                )
+            }
+            renameTarget?.let { target ->
+                RenameDialog(
+                    currentName = when (target) {
+                        is GalleryItem.LocalOnly -> target.local.displayName
+                        is GalleryItem.CloudOnly -> target.cloud.displayName
+                        is GalleryItem.Synced -> target.cloud.displayName
+                    },
+                    isCloud = target is GalleryItem.CloudOnly,
+                    isVaulted = target is GalleryItem.LocalOnly,
+                    isWorking = renameState is HiddenRenameState.Working,
+                    errorMessage = (renameState as? HiddenRenameState.Failed)?.message,
+                    onDismiss = {
+                        renameTarget = null
+                        viewModel.resetRenameState()
+                    },
+                    onConfirm = { name, replaceOriginal -> viewModel.rename(target, name, replaceOriginal) },
                 )
             }
         }
@@ -1060,3 +1213,10 @@ private fun showBiometricPrompt(
         prompt.authenticate(builder.build())
     }.onFailure { onError() }
 }
+
+/** Every photo on this page is hidden: a device tile is a vault file, a Drive tile is hidden by its link. */
+private fun hiddenKindOf(item: GalleryItem): HiddenKind =
+    if (item is GalleryItem.LocalOnly) HiddenKind.VAULT else HiddenKind.CLOUD
+
+private fun offeredToAll(items: List<GalleryItem>, action: PhotoAction): Boolean =
+    items.all { HiddenPhotoActions.offered(action, hiddenKindOf(it)) }

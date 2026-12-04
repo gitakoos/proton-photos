@@ -2008,6 +2008,10 @@ fun NavGraph(
                     viewerSecure = true
                     navController.navigate(Screen.Viewer.route)
                 },
+                onEditMetadata = { selection ->
+                    metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
+                    navController.navigate(Screen.MetadataEditor.route)
+                },
             )
         }
 

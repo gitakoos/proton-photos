@@ -242,6 +242,9 @@ internal fun viewerOffersPeopleInPhoto(
     hidden: Boolean,
 ): Boolean = faceFeaturesOn && !readOnlyAlbum && !secure && !vaulted && !hidden
 
+/** The Drive photos hidden one by one and the albums hidden whole, by link. */
+data class HiddenLinks(val photoIds: Set<String> = emptySet(), val albumIds: Set<String> = emptySet())
+
 /**
  * Whether a face with [personId] is shown as a chip of its own, named on its own: one in the Unsorted bucket
  * ([otherId]), or one no grouping has placed yet, such as a face just taken off a person.
@@ -298,6 +301,7 @@ class PhotoViewerViewModel @Inject constructor(
     private val hiddenVaultJournal: HiddenVaultJournal,
     private val hiddenVaultRestorer: HiddenVaultRestorer,
     private val hiddenVaultEditor: eu.akoos.photos.data.hidden.HiddenVaultEditor,
+    private val hiddenCloudCarry: eu.akoos.photos.data.hidden.HiddenCloudCarry,
     private val offlineStore: OfflineStorageManager,
     private val syncStateSnapshot: SyncStateSnapshot,
     private val localMediaRepo: LocalMediaRepository,
@@ -552,6 +556,13 @@ class PhotoViewerViewModel @Inject constructor(
 
     private val _isHidden = MutableStateFlow(false)
     val isHidden: StateFlow<Boolean> = _isHidden.asStateFlow()
+
+    /** The Drive photos and albums hidden on this phone, live, so the actions follow a hide made while the viewer is open. */
+    val hiddenLinks: StateFlow<HiddenLinks> = context.settingsDataStore.data
+        .map { HiddenLinks(it[SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS].orEmpty(), it[SettingsKeys.HIDDEN_ALBUM_IDS].orEmpty()) }
+        .distinctUntilChanged()
+        .catch { emit(HiddenLinks()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HiddenLinks())
 
     private val _isFavorite = MutableStateFlow(false)
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
@@ -1937,7 +1948,13 @@ class PhotoViewerViewModel @Inject constructor(
             val result = runCatching {
                 when (item) {
                     is GalleryItem.LocalOnly -> renameLocal(item.local.uri, trimmed, replaceOriginal)
-                    is GalleryItem.Synced    -> renameLocal(item.local.uri, trimmed, replaceOriginal)
+                    is GalleryItem.Synced    ->
+                        if (!replaceOriginal &&
+                            eu.akoos.photos.presentation.common.HiddenPhotoActions.copiesOnDrive(
+                                item, driveHidden = hiddenCloudCarry.isHidden(item.cloud.linkId),
+                            )
+                        ) renameCloud(item.cloud, trimmed, replaceOriginal, sourceAlbumLinkId)
+                        else renameLocal(item.local.uri, trimmed, replaceOriginal)
                     is GalleryItem.CloudOnly -> renameCloud(item.cloud, trimmed, replaceOriginal, sourceAlbumLinkId)
                 }
             }
@@ -1956,6 +1973,8 @@ class PhotoViewerViewModel @Inject constructor(
                         RenameState.NeedsPermission(
                             MediaStore.createWriteRequest(context.contentResolver, listOf(Uri.parse(uri))),
                         )
+                    } else if (e is eu.akoos.photos.data.hidden.CopyNotHiddenException) {
+                        RenameState.Failed(e.message.orEmpty())
                     } else {
                         RenameState.Failed(e.message?.let { eu.akoos.photos.util.sanitizeErrorMessage(it) } ?: context.getString(R.string.viewer_rename_failed))
                     }
@@ -2083,8 +2102,12 @@ class PhotoViewerViewModel @Inject constructor(
             return
         }
         val newLinkId = cloudRepo.copyCloudPhotoAs(userId, photo, newName)
+        // A copy of a hidden photo is a second hidden photo, as a vaulted one's copy is.
+        val hiddenAlbums = hiddenCloudCarry.carryToCopy(photo.linkId, newLinkId, { cloudRepo.deleteFiles(userId, listOf(it)) }) { albumId ->
+            newLinkId in cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)).succeededLinkIds
+        }
         // Keep the new linkId in the same album the source was in (best-effort).
-        sourceAlbumLinkId?.let { albumId ->
+        sourceAlbumLinkId?.takeIf { it !in hiddenAlbums }?.let { albumId ->
             runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)) }
         }
     }

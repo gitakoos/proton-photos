@@ -34,6 +34,7 @@ import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.util.isTransientApiError
+import eu.akoos.photos.data.hidden.CopyNotHiddenException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -79,8 +80,15 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
         /** [transient] marks a failure a retry could plausibly clear (network blip, 429/5xx) so the
          *  caller can hold the edit for another attempt rather than discard it. False by default: a
          *  failure not built from a classified network error stays permanent. [copyLinkId] is the
-         *  corrected copy already on Drive that the device file is not paired with, null when there is none. */
-        data class Failed(val reason: String, val transient: Boolean = false, val copyLinkId: String? = null) : Result
+         *  corrected copy already on Drive that the device file is not paired with, null when there is none.
+         *  [copyNotHidden] says the copy of a hidden photo could not be kept hidden, [reason] then being the
+         *  line shown to the user. */
+        data class Failed(
+            val reason: String,
+            val transient: Boolean = false,
+            val copyLinkId: String? = null,
+            val copyNotHidden: Boolean = false,
+        ) : Result
     }
 
     suspend operator fun invoke(
@@ -135,6 +143,10 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             val albumIds = map[oldLinkId].orEmpty()
             val alreadyJoined = map[resumeUploadedLinkId].orEmpty()
             val toAdd = albumIds - alreadyJoined
+            val resumeCopyToDrop = resumeUploadedLinkId.takeIf { resumeExisting.cloudFileId != it }
+            notHidden { carryOver.hideCopy(oldLinkId, resumeUploadedLinkId) }?.let { reason ->
+                return@withContext Result.Failed(reason, copyLinkId = resumeCopyToDrop, copyNotHidden = true)
+            }
 
             onPhase?.invoke(CloudSavePhase.FINISHING)
             val failedAlbums = mutableListOf<String>()
@@ -155,6 +167,9 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
                 if (!joined) failedAlbums.add(albumId)
             }
             if (failedAlbums.isNotEmpty()) {
+                notHidden { carryOver.keepCopyHidden(oldLinkId, resumeUploadedLinkId, failedAlbums) }?.let { reason ->
+                    return@withContext Result.Failed(reason, copyLinkId = resumeCopyToDrop, copyNotHidden = true)
+                }
                 return@withContext Result.Failed(
                     "re-add failed for ${failedAlbums.size} of ${albumIds.size} album(s); original kept",
                     transient = anyTransientAlbumMiss,
@@ -319,6 +334,10 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             // and trash, so a process kill from here on resumes from the recorded link (the simpler
             // resume branch above) instead of re-uploading a second copy.
             onUploaded?.invoke(newLinkId)
+            notHidden { carryOver.hideCopy(oldLinkId, newLinkId) }?.let { reason ->
+                restore()
+                return@withContext Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
+            }
 
             // 8. Re-add the new link to EVERY album the original was in. A re-add counts only when the
             //    server confirms the join; any miss restores the row and leaves the original in place (a
@@ -344,6 +363,9 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             }
             if (failedAlbums.isNotEmpty()) {
                 restore()
+                notHidden { carryOver.keepCopyHidden(oldLinkId, newLinkId, failedAlbums) }?.let { reason ->
+                    return@withContext Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
+                }
                 return@withContext Result.Failed(
                     "re-add failed for ${failedAlbums.size} of ${albumIds.size} album(s); original kept",
                     transient = anyTransientAlbumMiss,
@@ -399,6 +421,15 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             return@withContext Result.Failed(e.message ?: "synced metadata write failed", transient = isTransientApiError(e))
         }
     }
+
+    /** The line to show when [hide] could not keep the copy hidden, null when it did. */
+    private suspend fun notHidden(hide: suspend () -> Unit): String? =
+        try {
+            hide()
+            null
+        } catch (e: CopyNotHiddenException) {
+            e.message.orEmpty()
+        }
 
     /**
      * Bare SHA-1 hex of the content behind [uri], or null when it is unreadable this pass. Mirrors
