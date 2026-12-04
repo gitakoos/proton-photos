@@ -3344,6 +3344,7 @@ fun PhotoViewerScreen(
         val folderUri = detailsDeviceUri(item)
         LaunchedEffect(folderUri, showFolderBox) { viewModel.loadDetailsFolders(folderUri.takeIf { showFolderBox }) }
         val detailsFolders by viewModel.detailsFolders.collectAsStateWithLifecycle()
+        val detailsLoading by viewModel.detailsLoading.collectAsStateWithLifecycle()
         val shownFolder = folderUri?.takeIf { showFolderBox }?.let { uri ->
             detailsShownFolder(uri, detailsDeviceBucket(item), detailsFolders)
         }
@@ -3369,6 +3370,7 @@ fun PhotoViewerScreen(
                 cloudVideoMeta = cloudVideoMeta,
                 isStripping = isStrippingMetadata,
                 cloudSizeFallback = cloudFullResSize,
+                detailsLoading = detailsLoading,
                 photoTags = photoTags,
                 hasCloudCopy = item is GalleryItem.LocalOnly && item.local.uri in pairedVaultUris,
                 onToggleTag = { tagId, add -> item?.let { viewModel.setPhotoTag(it, tagId, add) } },

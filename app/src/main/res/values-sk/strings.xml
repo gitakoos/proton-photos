@@ -3270,4 +3270,24 @@
     <string name="settings_change_not_saved">Zmenu nastavení sa nepodarilo uložiť. Skúste to o chvíľu znova.</string>
     <string name="sign_out_not_started">Odhlásenie sa nepodarilo spustiť. Skúste to o chvíľu znova.</string>
     <string name="sign_out_failed">Odhlásenie sa nepodarilo, účet zostáva prihlásený. Skúste to znova.</string>
+    <string name="details_signature_verified">Digitálny podpis overený. Tento súbor bol bezpečne nahraný používateľom: %1$s.</string>
+    <string name="details_signature_anonymous">anonymný používateľ</string>
+    <string name="details_signature_unverified">Digitálny podpis sa nepodarilo overiť: %1$s.</string>
+    <string name="details_signature_part_key">kľúč</string>
+    <string name="details_signature_part_name">názov</string>
+    <string name="details_signature_part_content">obsah</string>
+    <string name="details_created_by">Vytvorené používateľom</string>
+    <string name="details_media_type">Typ média</string>
+    <string name="details_advanced">Rozšírené podrobnosti</string>
+    <string name="details_size_bytes">Veľkosť v bajtoch</string>
+    <string name="details_original_size_bytes">Pôvodná veľkosť v bajtoch</string>
+    <string name="details_easy_switch">Importované cez Easy Switch</string>
+    <string name="details_yes">Áno</string>
+    <string name="details_no">Nie</string>
+    <string name="details_download">Stiahnuť podrobnosti</string>
+    <string name="details_full_data">Úplné údaje</string>
+    <string name="details_no_sensitive">Bez citlivých údajov</string>
+    <string name="details_save_failed">Podrobnosti sa nepodarilo uložiť</string>
+    <string name="details_saved">Stiahnutý 1 súbor.</string>
+    <string name="details_media_type_unknown">Neznámy</string>
 </resources>

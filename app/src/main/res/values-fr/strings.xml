@@ -3113,4 +3113,24 @@
     <string name="settings_change_not_saved">Une modification des réglages n\'a pas pu être enregistrée. Réessayez dans un instant.</string>
     <string name="sign_out_not_started">La déconnexion n\'a pas pu démarrer. Réessayez dans un instant.</string>
     <string name="sign_out_failed">Déconnexion impossible, la session reste ouverte. Réessayez.</string>
+    <string name="details_signature_verified">Signature numérique vérifiée. Ce fichier a été importé en toute sécurité par %1$s.</string>
+    <string name="details_signature_anonymous">un utilisateur anonyme</string>
+    <string name="details_signature_unverified">La signature numérique n’a pas pu être vérifiée : %1$s.</string>
+    <string name="details_signature_part_key">clé</string>
+    <string name="details_signature_part_name">nom</string>
+    <string name="details_signature_part_content">contenu</string>
+    <string name="details_created_by">Créé par</string>
+    <string name="details_media_type">Type de média</string>
+    <string name="details_advanced">Détails avancés</string>
+    <string name="details_size_bytes">Taille en octets</string>
+    <string name="details_original_size_bytes">Taille d’origine en octets</string>
+    <string name="details_easy_switch">Importé par Easy Switch</string>
+    <string name="details_yes">Oui</string>
+    <string name="details_no">Non</string>
+    <string name="details_download">Télécharger les détails</string>
+    <string name="details_full_data">Données complètes</string>
+    <string name="details_no_sensitive">Sans données sensibles</string>
+    <string name="details_save_failed">Impossible d’enregistrer les détails</string>
+    <string name="details_saved">1 fichier téléchargé.</string>
+    <string name="details_media_type_unknown">Inconnu</string>
 </resources>

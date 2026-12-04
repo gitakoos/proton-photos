@@ -3134,4 +3134,24 @@
     <string name="settings_change_not_saved">Een wijziging in de instellingen kon niet worden opgeslagen. Probeer het zo meteen opnieuw.</string>
     <string name="sign_out_not_started">Het afmelden kon niet worden gestart. Probeer het zo meteen opnieuw.</string>
     <string name="sign_out_failed">Afmelden mislukt. Je bent nog steeds aangemeld. Probeer het opnieuw.</string>
+    <string name="details_signature_verified">Digitale handtekening geverifieerd. Dit bestand is veilig geüpload door %1$s.</string>
+    <string name="details_signature_anonymous">een anonieme gebruiker</string>
+    <string name="details_signature_unverified">De digitale handtekening kon niet worden geverifieerd: %1$s.</string>
+    <string name="details_signature_part_key">sleutel</string>
+    <string name="details_signature_part_name">naam</string>
+    <string name="details_signature_part_content">inhoud</string>
+    <string name="details_created_by">Gemaakt door</string>
+    <string name="details_media_type">Mediatype</string>
+    <string name="details_advanced">Geavanceerde details</string>
+    <string name="details_size_bytes">Grootte in bytes</string>
+    <string name="details_original_size_bytes">Oorspronkelijke grootte in bytes</string>
+    <string name="details_easy_switch">Geïmporteerd door Easy Switch</string>
+    <string name="details_yes">Ja</string>
+    <string name="details_no">Nee</string>
+    <string name="details_download">Details downloaden</string>
+    <string name="details_full_data">Alle gegevens</string>
+    <string name="details_no_sensitive">Zonder gevoelige gegevens</string>
+    <string name="details_save_failed">De details konden niet worden opgeslagen</string>
+    <string name="details_saved">1 bestand gedownload.</string>
+    <string name="details_media_type_unknown">Onbekend</string>
 </resources>

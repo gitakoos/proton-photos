@@ -3156,4 +3156,24 @@
     <string name="settings_change_not_saved">No se ha podido guardar un cambio de los ajustes. Vuelve a intentarlo en un momento.</string>
     <string name="sign_out_not_started">No se ha podido iniciar el cierre de sesión. Vuelve a intentarlo en un momento.</string>
     <string name="sign_out_failed">No se ha podido cerrar la sesión. Sigues con la sesión iniciada. Vuelve a intentarlo.</string>
+    <string name="details_signature_verified">Firma digital verificada. Este archivo lo subió de forma segura %1$s.</string>
+    <string name="details_signature_anonymous">un usuario anónimo</string>
+    <string name="details_signature_unverified">No se pudo verificar la firma digital: %1$s.</string>
+    <string name="details_signature_part_key">clave</string>
+    <string name="details_signature_part_name">nombre</string>
+    <string name="details_signature_part_content">contenido</string>
+    <string name="details_created_by">Creado por</string>
+    <string name="details_media_type">Tipo de medio</string>
+    <string name="details_advanced">Detalles avanzados</string>
+    <string name="details_size_bytes">Tamaño en bytes</string>
+    <string name="details_original_size_bytes">Tamaño original en bytes</string>
+    <string name="details_easy_switch">Importado con Easy Switch</string>
+    <string name="details_yes">Sí</string>
+    <string name="details_no">No</string>
+    <string name="details_download">Descargar detalles</string>
+    <string name="details_full_data">Datos completos</string>
+    <string name="details_no_sensitive">Sin datos sensibles</string>
+    <string name="details_save_failed">No se pudieron guardar los detalles</string>
+    <string name="details_saved">1 archivo descargado.</string>
+    <string name="details_media_type_unknown">Desconocido</string>
 </resources>

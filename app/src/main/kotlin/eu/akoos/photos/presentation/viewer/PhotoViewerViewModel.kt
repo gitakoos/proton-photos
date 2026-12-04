@@ -505,6 +505,15 @@ class PhotoViewerViewModel @Inject constructor(
     private val _cloudVideoMeta = MutableStateFlow<CloudVideoMeta?>(null)
     val cloudVideoMeta: StateFlow<CloudVideoMeta?> = _cloudVideoMeta.asStateFlow()
 
+    private val _detailsLoading = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** The details inputs still loading, counted by [detailsLoadToken], so the details page holds their rows. */
+    val detailsLoading: StateFlow<Map<String, Int>> = _detailsLoading.asStateFlow()
+
+    private fun detailsLoadStarted(input: DetailsInput, key: String): String =
+        detailsLoadToken(input, key).also { token -> _detailsLoading.update { startedLoad(it, token) } }
+
+    private fun detailsLoadEnded(token: String) = _detailsLoading.update { endedLoad(it, token) }
+
     /** True when auto full-res was skipped (Wi-Fi-only setting + metered network); the screen then
      *  shows a "Connect to Wi-Fi for full quality" hint. */
     private val _fullResBlockedByMetered = MutableStateFlow(false)
@@ -1183,18 +1192,20 @@ class PhotoViewerViewModel @Inject constructor(
     /** Reads through [originalUriForExif] so a device photo's GPS survives the Android 10+ redaction
      *  and the details sheet can show the coordinates the file actually carries. */
     fun loadMetadata(uri: String) {
+        val token = detailsLoadStarted(DetailsInput.FILE, uri)
         viewModelScope.launch(Dispatchers.IO) {
             _metadata.value = ExifHelper.readMetadata(context, originalUriForExif(context, uri))
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     /** [loadMetadata] for a cloud photo's downloaded or pinned file, leaving out a place its Drive attributes
      *  were saved without on purpose, the same rule the map follows. */
     private fun loadCloudMetadata(userId: me.proton.core.domain.entity.UserId, photo: CloudPhoto, uri: String) {
+        val token = detailsLoadStarted(DetailsInput.FILE, photo.linkId)
         viewModelScope.launch(Dispatchers.IO) {
             val meta = ExifHelper.readMetadata(context, uri)
             _metadata.value = placeShownFromFile(meta) { cloudRepo.fileMayFillPlace(userId, photo) }
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     private fun clearMetadata() {
@@ -1219,6 +1230,7 @@ class PhotoViewerViewModel @Inject constructor(
     fun loadDetailsPlace(item: GalleryItem) {
         _detailsPlace.value = null
         _detailsGps.value = null
+        val token = detailsLoadStarted(DetailsInput.PLACE, detailsKey(item))
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()?.id
             val latLng = when (item) {
@@ -1234,7 +1246,7 @@ class PhotoViewerViewModel @Inject constructor(
             if (latLng != null) {
                 _detailsPlace.value = OfflineGeocoder.reverseGeocodeDetailed(context, latLng.first, latLng.second)
             }
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     /** Fallback coordinates for the place name: the GPS already read from the viewed photo's own
@@ -2192,6 +2204,7 @@ class PhotoViewerViewModel @Inject constructor(
             }
         }
         if (cloudLinkId == null) return
+        val token = detailsLoadStarted(DetailsInput.ALBUMS, detailsKey(item))
         viewModelScope.launch {
             // The stored albums and memberships answer at once; the walk of every album below is
             // the complete answer and replaces this one when it arrives.
@@ -2208,7 +2221,7 @@ class PhotoViewerViewModel @Inject constructor(
             val ids = byPhoto[cloudLinkId].orEmpty()
             val names = albumNamesFor(ids, _albums.value.ifEmpty { cloudRepo.loadAlbumsCached() })
             _detailsAlbums.value = DetailsAlbums(localFolder = localFolder, cloudAlbums = names, albumIds = ids)
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     /** Moves the details sheet's album state for [albumLinkId] after an add or a removal, so its Albums box
@@ -2602,6 +2615,7 @@ class PhotoViewerViewModel @Inject constructor(
             _state.value = ViewerState.Loading(itemKey)
         }
 
+        val fileToken = detailsLoadStarted(DetailsInput.FILE, itemKey)
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 if (thumbUrl == null) _state.value = ViewerState.Error(context.getString(R.string.viewer_not_logged_in))
@@ -2678,7 +2692,7 @@ class PhotoViewerViewModel @Inject constructor(
                     // else keep showing thumbnail silently
                 },
             )
-        }
+        }.invokeOnCompletion { detailsLoadEnded(fileToken) }
     }
 }
 

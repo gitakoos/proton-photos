@@ -3109,4 +3109,24 @@
     <string name="settings_change_not_saved">Egy beállításmódosítást nem sikerült menteni. Próbáld újra egy kicsit később.</string>
     <string name="sign_out_not_started">A kijelentkezést nem sikerült elindítani. Próbáld újra egy kicsit később.</string>
     <string name="sign_out_failed">A kijelentkezés nem sikerült, továbbra is be vagy jelentkezve. Próbáld újra.</string>
+    <string name="details_signature_verified">Digitális aláírás ellenőrizve. Ezt a fájlt %1$s töltötte fel biztonságosan.</string>
+    <string name="details_signature_anonymous">egy névtelen felhasználó</string>
+    <string name="details_signature_unverified">A digitális aláírás nem ellenőrizhető: %1$s.</string>
+    <string name="details_signature_part_key">kulcs</string>
+    <string name="details_signature_part_name">név</string>
+    <string name="details_signature_part_content">tartalom</string>
+    <string name="details_created_by">Létrehozta</string>
+    <string name="details_media_type">Médiatípus</string>
+    <string name="details_advanced">További részletek</string>
+    <string name="details_size_bytes">Méret bájtban</string>
+    <string name="details_original_size_bytes">Eredeti méret bájtban</string>
+    <string name="details_easy_switch">Easy Switch importálta</string>
+    <string name="details_yes">Igen</string>
+    <string name="details_no">Nem</string>
+    <string name="details_download">Részletek letöltése</string>
+    <string name="details_full_data">Minden adat</string>
+    <string name="details_no_sensitive">Érzékeny adatok nélkül</string>
+    <string name="details_save_failed">A részleteket nem sikerült menteni</string>
+    <string name="details_saved">1 fájl letöltve.</string>
+    <string name="details_media_type_unknown">Ismeretlen</string>
 </resources>

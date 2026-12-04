@@ -3263,4 +3263,24 @@
     <string name="settings_change_not_saved">Nie udało się zapisać zmiany ustawień. Spróbuj ponownie za chwilę.</string>
     <string name="sign_out_not_started">Nie udało się rozpocząć wylogowania. Spróbuj ponownie za chwilę.</string>
     <string name="sign_out_failed">Nie udało się wylogować, sesja pozostaje aktywna. Spróbuj ponownie.</string>
+    <string name="details_signature_verified">Podpis cyfrowy zweryfikowany. Ten plik został bezpiecznie przesłany przez: %1$s.</string>
+    <string name="details_signature_anonymous">anonimowy użytkownik</string>
+    <string name="details_signature_unverified">Nie udało się zweryfikować podpisu cyfrowego: %1$s.</string>
+    <string name="details_signature_part_key">klucz</string>
+    <string name="details_signature_part_name">nazwa</string>
+    <string name="details_signature_part_content">zawartość</string>
+    <string name="details_created_by">Utworzono przez</string>
+    <string name="details_media_type">Typ multimediów</string>
+    <string name="details_advanced">Szczegóły zaawansowane</string>
+    <string name="details_size_bytes">Rozmiar w bajtach</string>
+    <string name="details_original_size_bytes">Rozmiar oryginalny w bajtach</string>
+    <string name="details_easy_switch">Zaimportowano przez Easy Switch</string>
+    <string name="details_yes">Tak</string>
+    <string name="details_no">Nie</string>
+    <string name="details_download">Pobierz szczegóły</string>
+    <string name="details_full_data">Pełne dane</string>
+    <string name="details_no_sensitive">Bez danych wrażliwych</string>
+    <string name="details_save_failed">Nie udało się zapisać szczegółów</string>
+    <string name="details_saved">Pobrano 1 plik.</string>
+    <string name="details_media_type_unknown">Nieznany</string>
 </resources>

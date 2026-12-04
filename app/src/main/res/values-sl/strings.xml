@@ -3263,4 +3263,24 @@
     <string name="settings_change_not_saved">Spremembe nastavitev ni bilo mogoče shraniti. Poskusite znova čez trenutek.</string>
     <string name="sign_out_not_started">Odjave ni bilo mogoče začeti. Poskusite znova čez trenutek.</string>
     <string name="sign_out_failed">Odjava ni uspela, račun ostaja prijavljen. Poskusite znova.</string>
+    <string name="details_signature_verified">Digitalni podpis preverjen. To datoteko je varno naložil uporabnik: %1$s.</string>
+    <string name="details_signature_anonymous">anonimni uporabnik</string>
+    <string name="details_signature_unverified">Digitalnega podpisa ni bilo mogoče preveriti: %1$s.</string>
+    <string name="details_signature_part_key">ključ</string>
+    <string name="details_signature_part_name">ime</string>
+    <string name="details_signature_part_content">vsebina</string>
+    <string name="details_created_by">Ustvaril</string>
+    <string name="details_media_type">Vrsta medija</string>
+    <string name="details_advanced">Napredne podrobnosti</string>
+    <string name="details_size_bytes">Velikost v bajtih</string>
+    <string name="details_original_size_bytes">Izvirna velikost v bajtih</string>
+    <string name="details_easy_switch">Uvoženo z Easy Switch</string>
+    <string name="details_yes">Da</string>
+    <string name="details_no">Ne</string>
+    <string name="details_download">Prenesi podrobnosti</string>
+    <string name="details_full_data">Vsi podatki</string>
+    <string name="details_no_sensitive">Brez občutljivih podatkov</string>
+    <string name="details_save_failed">Podrobnosti ni bilo mogoče shraniti</string>
+    <string name="details_saved">Prenesena 1 datoteka.</string>
+    <string name="details_media_type_unknown">Neznano</string>
 </resources>

@@ -3110,4 +3110,24 @@
     <string name="settings_change_not_saved">Eine Änderung der Einstellungen konnte nicht gespeichert werden. Versuche es gleich noch einmal.</string>
     <string name="sign_out_not_started">Die Abmeldung konnte nicht gestartet werden. Versuche es gleich noch einmal.</string>
     <string name="sign_out_failed">Abmelden fehlgeschlagen. Du bist weiterhin angemeldet. Versuche es noch einmal.</string>
+    <string name="details_signature_verified">Digitale Signatur verifiziert. Diese Datei wurde sicher von %1$s hochgeladen.</string>
+    <string name="details_signature_anonymous">einem anonymen Benutzer</string>
+    <string name="details_signature_unverified">Die digitale Signatur konnte nicht verifiziert werden: %1$s.</string>
+    <string name="details_signature_part_key">Schlüssel</string>
+    <string name="details_signature_part_name">Name</string>
+    <string name="details_signature_part_content">Inhalt</string>
+    <string name="details_created_by">Erstellt von</string>
+    <string name="details_media_type">Medientyp</string>
+    <string name="details_advanced">Erweiterte Details</string>
+    <string name="details_size_bytes">Größe in Bytes</string>
+    <string name="details_original_size_bytes">Originalgröße in Bytes</string>
+    <string name="details_easy_switch">Von Easy Switch importiert</string>
+    <string name="details_yes">Ja</string>
+    <string name="details_no">Nein</string>
+    <string name="details_download">Details herunterladen</string>
+    <string name="details_full_data">Alle Daten</string>
+    <string name="details_no_sensitive">Ohne sensible Daten</string>
+    <string name="details_save_failed">Die Details konnten nicht gespeichert werden</string>
+    <string name="details_saved">1 Datei heruntergeladen.</string>
+    <string name="details_media_type_unknown">Unbekannt</string>
 </resources>

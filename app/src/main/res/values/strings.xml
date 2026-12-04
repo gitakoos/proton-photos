@@ -3147,4 +3147,26 @@
     <string name="settings_change_not_saved">A settings change could not be saved. Try again in a moment.</string>
     <string name="sign_out_not_started">Signing out could not be started. Try again in a moment.</string>
     <string name="sign_out_failed">Could not sign out. You are still signed in. Try again.</string>
+    <string name="details_signature_verified">Digital signature verified. This file was securely uploaded by %1$s.</string>
+    <string name="details_signature_anonymous">an anonymous user</string>
+    <string name="details_signature_unverified">The digital signature could not be verified: %1$s.</string>
+    <string name="details_signature_part_key">key</string>
+    <string name="details_signature_part_name">name</string>
+    <string name="details_signature_part_content">content</string>
+    <string name="details_created_by">Created by</string>
+    <string name="details_media_type">Media type</string>
+    <string name="details_advanced">Advanced details</string>
+    <string name="details_size_bytes">Size in bytes</string>
+    <string name="details_original_size_bytes">Original size in bytes</string>
+    <string name="details_easy_switch">Imported by Easy Switch</string>
+    <string name="details_yes">Yes</string>
+    <string name="details_no">No</string>
+    <string name="details_download">Download details</string>
+    <string name="details_full_data">Full data</string>
+    <string name="details_no_sensitive">No sensitive data</string>
+    <string name="details_save_failed">Could not save the details</string>
+    <string name="details_saved">1 file downloaded.</string>
+    <string name="details_media_type_unknown">Unknown</string>
+    <string name="details_uid" translatable="false">UID</string>
+    <string name="details_sha1" translatable="false">SHA1</string>
 </resources>

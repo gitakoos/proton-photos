@@ -97,6 +97,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.data.details.mediaTypeShown
+import eu.akoos.photos.data.details.shownAddress
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.common.cardFill
 import eu.akoos.photos.presentation.common.sheetPageTransition
@@ -145,6 +147,8 @@ internal fun PhotoMetadataSheet(
     /** Resolved full-res byte count, used for the size when [CloudPhoto.sizeBytes] is 0 (the server
      *  batch API returns null size for some video uploads). Null until the download lands. */
     cloudSizeFallback: Long? = null,
+    /** The viewer's details loads still running, by [detailsLoadToken]; their rows hold their place meanwhile. */
+    detailsLoading: Map<String, Int> = emptyMap(),
     onStripFields: (MetadataStripConfig) -> Unit,
     pages: List<DetailsPage>,
     onPagesChange: (List<DetailsPage>) -> Unit,
@@ -203,6 +207,8 @@ internal fun PhotoMetadataSheet(
     val mimeType = localMedia?.mimeType ?: cloud?.mimeType ?: ""
     val isVideo = mimeType.startsWith("video/")
     val fileName = localMedia?.displayName ?: cloud?.displayName ?: ""
+    // A file stored as plain bytes is named by its extension instead.
+    val shownType = mediaTypeShown(mimeType, null, fileName).orEmpty()
     // The sanitized capture time the timeline sorts and groups by, so the sheet shows the same moment
     // every list does for a photo.
     val dateMs = item.captureTimeMs
@@ -235,7 +241,7 @@ internal fun PhotoMetadataSheet(
                     dateMs = dateMs,
                     fileName = fileName,
                     facts = listOfNotNull(
-                        formatOf(mimeType).takeIf { it.isNotBlank() },
+                        formatOf(shownType).takeIf { it.isNotBlank() },
                         if (resW != null && resH != null) megapixelsText(resW, resH) else null,
                         if (resW != null && resH != null) "$resW × $resH" else null,
                         durationMs?.let { eu.akoos.photos.presentation.util.formatVideoTime(it) },
@@ -324,12 +330,21 @@ internal fun PhotoMetadataSheet(
 
             DetailsPage.All -> DetailsPageFrame {
                 DetailsPageHeader(stringResource(R.string.viewer_meta_all_details), onBack = back)
+                val drive = driveDetails(cloud)
+                if (cloud != null) DetailsSignatureBanner(drive)
+                val pending = detailsLoadingFor(detailsLoading, key) +
+                    listOfNotNull(DetailsInput.DRIVE.takeIf { drive is DriveDetailsState.Loading })
+                val seen = remember(key) { HashSet<DetailsInput>() }.apply { addAll(pending) }
+                val shownRows = remember(key) { HashSet<String>() }
                 DetailsAllSections(
+                    rows = DetailsRows(pending, seen.toSet(), shownRows),
+                    onDrive = cloud != null,
                     exif = exif,
                     dateMs = dateMs,
                     place = place,
                     shown = shown,
-                    mimeType = mimeType,
+                    placeFound = resolvedGps != null,
+                    mimeType = shownType,
                     isVideo = isVideo,
                     resW = resW,
                     resH = resH,
@@ -340,6 +355,10 @@ internal fun PhotoMetadataSheet(
                     folder = folder,
                     cloudAlbums = cloudAlbums,
                     source = source,
+                    createdBy = (drive as? DriveDetailsState.Loaded)?.facts?.keyAuthor?.shownAddress(),
+                    mediaType = mediaTypeShown(mimeType, (drive as? DriveDetailsState.Loaded)?.facts?.mediaType, fileName),
+                    mediaTypeSource = DetailsInput.DRIVE.takeIf { shownType.isBlank() },
+                    advanced = { DetailsAdvancedSection(drive, fileName) },
                 )
                 if (privateItems.isNotEmpty()) {
                     DetailsDangerButton(
@@ -371,19 +390,27 @@ internal enum class DetailsPage(val depth: Int) {
 }
 
 /** The file a details page belongs to, stable across the item a write refreshes. */
-private fun detailsKey(item: GalleryItem): String = when (item) {
+internal fun detailsKey(item: GalleryItem): String = when (item) {
     is GalleryItem.LocalOnly -> item.local.uri
     is GalleryItem.Synced -> item.local.uri
     is GalleryItem.CloudOnly -> item.cloud.linkId
 }
 
-/** Every field the file carries, read only, grouped; empty groups are left out. */
+/**
+ * Every field the file carries, read only, grouped; empty groups are left out. A row still loading holds its
+ * place as a skeleton ([rows]), so the page settles once instead of growing row by row.
+ */
 @Composable
 private fun DetailsAllSections(
+    rows: DetailsRows,
+    /** Whether the photo is on Drive, so its albums and signer are still to come while they load. */
+    onDrive: Boolean,
     exif: PhotoMetadata?,
     dateMs: Long,
     place: String?,
     shown: ShownCoordinates,
+    /** Whether the place lookup found a fix itself; without one the coordinates are the file's own. */
+    placeFound: Boolean,
     mimeType: String,
     isVideo: Boolean,
     resW: Int?,
@@ -395,103 +422,140 @@ private fun DetailsAllSections(
     folder: String?,
     cloudAlbums: List<String>,
     source: String,
+    /** The address that made the photo's key on Drive; null leaves the row out. */
+    createdBy: String?,
+    /** The media type as stated, the device's or else Drive's, or else the one the name stands for. */
+    mediaType: String?,
+    /** Where [mediaType] comes from when the device has none. */
+    mediaTypeSource: DetailsInput?,
+    /** The Advanced details, under the file's own facts. */
+    advanced: @Composable () -> Unit,
 ) {
+    val file = DetailsInput.FILE
+    val fileRead = file !in rows.pending
     // The raw EXIF pair earns a row only where it disagrees with the capture moment the app works with,
     // which keeps an untouched photo down to a single timestamp.
     val exifTaken = exif?.dateTimeOriginal?.takeIf { exifDiffersFrom(it, dateMs) }
     val exifModified = exif?.let { meta ->
         meta.dateTime?.takeIf { it != meta.dateTimeOriginal && exifDiffersFrom(it, dateMs) }
     }
-    MetadataSection(stringResource(R.string.viewer_meta_section_datetime)) {
-        MetaRow(stringResource(R.string.viewer_meta_row_date), formatMsWithTime(dateMs))
-        exifTaken?.let { MetaRow(stringResource(R.string.viewer_meta_row_taken), formatExifDateTime(it)) }
-        exifModified?.let { MetaRow(stringResource(R.string.viewer_meta_row_modified), formatExifDateTime(it)) }
-    }
-    if (place != null || shown.latitude != null || exif?.gpsAltitude != null) {
-        MetadataSection(stringResource(R.string.viewer_meta_section_location)) {
-            place?.let { MetaRow(stringResource(R.string.viewer_meta_row_place), it) }
-            shown.latitude?.let { MetaRow(stringResource(R.string.viewer_meta_row_latitude), "%.6f°".format(it)) }
-            shown.longitude?.let { MetaRow(stringResource(R.string.viewer_meta_row_longitude), "%.6f°".format(it)) }
-            // Altitude has no cloud counterpart: the stored fix is a latitude and longitude pair.
-            exif?.gpsAltitude?.let { MetaRow(stringResource(R.string.viewer_meta_row_altitude), "%.1f m".format(it)) }
-        }
-    }
-    if (exif != null && (
-            exif.make != null || exif.model != null || exif.lensModel != null ||
-                exif.focalLength != null || exif.aperture != null || exif.exposureTime != null ||
-                exif.isoSpeed != null || exif.flash != null || exif.whiteBalance != null
-            )
-    ) {
-        MetadataSection(stringResource(R.string.viewer_meta_section_camera)) {
-            exif.make?.let { MetaRow(stringResource(R.string.viewer_meta_row_make), it) }
-            exif.model?.let { MetaRow(stringResource(R.string.viewer_meta_row_model), it) }
-            exif.lensModel?.let { MetaRow(stringResource(R.string.viewer_meta_row_lens), it) }
-            exif.focalLength?.let { MetaRow(stringResource(R.string.viewer_meta_row_focal_length), "${it}mm") }
-            exif.aperture?.let { MetaRow(stringResource(R.string.viewer_meta_row_aperture), "f/$it") }
-            exif.exposureTime?.let { MetaRow(stringResource(R.string.viewer_meta_row_exposure), it) }
-            exif.isoSpeed?.let { MetaRow(stringResource(R.string.viewer_meta_row_iso), it) }
-            exif.flash?.let {
-                MetaRow(
-                    stringResource(R.string.viewer_meta_row_flash),
-                    if (it and 0x01 != 0) stringResource(R.string.viewer_meta_flash_fired)
-                    else stringResource(R.string.viewer_meta_flash_none),
-                )
-            }
-            exif.whiteBalance?.let {
-                MetaRow(
-                    stringResource(R.string.viewer_meta_row_white_balance),
-                    if (it == 0) stringResource(R.string.viewer_meta_wb_auto)
-                    else stringResource(R.string.viewer_meta_wb_manual),
-                )
-            }
-        }
-    }
+    val dateRows = listOf(
+        stringResource(R.string.viewer_meta_row_date) to DetailsCell.Shown(formatMsWithTime(dateMs)),
+        rowOf(rows, R.string.viewer_meta_row_taken, exifTaken?.let { formatExifDateTime(it) }, file),
+        rowOf(rows, R.string.viewer_meta_row_modified, exifModified?.let { formatExifDateTime(it) }, file),
+    )
+    val coordinates = coordinateSource(placeFound, rows.pending)
+    val locationRows = listOf(
+        rowOf(rows, R.string.viewer_meta_row_place, place, DetailsInput.PLACE, expected = true),
+        rowOf(rows, R.string.viewer_meta_row_latitude, shown.latitude?.let { "%.6f°".format(it) }, coordinates, expected = true),
+        rowOf(rows, R.string.viewer_meta_row_longitude, shown.longitude?.let { "%.6f°".format(it) }, coordinates, expected = true),
+        // Altitude has no cloud counterpart: the stored fix is a latitude and longitude pair.
+        rowOf(rows, R.string.viewer_meta_row_altitude, exif?.gpsAltitude?.let { "%.1f m".format(it) }, file),
+    )
+    val photo = !isVideo
+    val cameraRows = listOf(
+        rowOf(rows, R.string.viewer_meta_row_make, exif?.make, file, expected = photo),
+        rowOf(rows, R.string.viewer_meta_row_model, exif?.model, file, expected = photo),
+        rowOf(rows, R.string.viewer_meta_row_lens, exif?.lensModel, file),
+        rowOf(rows, R.string.viewer_meta_row_focal_length, exif?.focalLength?.let { "${it}mm" }, file, expected = photo),
+        rowOf(rows, R.string.viewer_meta_row_aperture, exif?.aperture?.let { "f/$it" }, file, expected = photo),
+        rowOf(rows, R.string.viewer_meta_row_exposure, exif?.exposureTime, file, expected = photo),
+        rowOf(rows, R.string.viewer_meta_row_iso, exif?.isoSpeed, file, expected = photo),
+        rowOf(
+            rows, R.string.viewer_meta_row_flash,
+            exif?.flash?.let {
+                if (it and 0x01 != 0) stringResource(R.string.viewer_meta_flash_fired)
+                else stringResource(R.string.viewer_meta_flash_none)
+            },
+            file,
+        ),
+        rowOf(
+            rows, R.string.viewer_meta_row_white_balance,
+            exif?.whiteBalance?.let {
+                if (it == 0) stringResource(R.string.viewer_meta_wb_auto) else stringResource(R.string.viewer_meta_wb_manual)
+            },
+            file,
+        ),
+    )
     // Resolution merges the device, EXIF and cloud-video readings of the same width and height, so it is
-    // the one geometry row and the raw EXIF dimensions stay out.
-    if (resW != null || isVideo || exif?.orientation in TURNED_ORIENTATIONS) {
-        MetadataSection(stringResource(R.string.viewer_meta_section_image)) {
-            MetaRow(stringResource(R.string.viewer_meta_row_resolution), if (resW != null && resH != null) resolutionText(resW, resH) else "—")
-            if (isVideo) {
-                MetaRow(
-                    stringResource(R.string.viewer_meta_row_duration),
-                    videoDurationMs?.let { eu.akoos.photos.presentation.util.formatVideoTime(it) } ?: "—",
-                )
-            }
-            // Only a turned photo says so: upright is every photo's default.
-            val orientRes = when (exif?.orientation) {
-                3 -> R.string.viewer_meta_orientation_180
-                6 -> R.string.viewer_meta_orientation_90_cw
-                8 -> R.string.viewer_meta_orientation_90_ccw
-                else -> null
-            }
-            orientRes?.let { MetaRow(stringResource(R.string.viewer_meta_row_orientation), stringResource(it)) }
-        }
+    // the one geometry row and the raw EXIF dimensions stay out. A video or a turned photo keeps the row
+    // with a dash once its file has been read without one.
+    val turned = exif?.orientation in TURNED_ORIENTATIONS
+    val resolution = if (resW != null && resH != null) resolutionText(resW, resH) else NO_VALUE.takeIf { (isVideo || turned) && fileRead }
+    // Only a turned photo says so: upright is every photo's default.
+    val orientRes = when (exif?.orientation) {
+        3 -> R.string.viewer_meta_orientation_180
+        6 -> R.string.viewer_meta_orientation_90_cw
+        8 -> R.string.viewer_meta_orientation_90_ccw
+        else -> null
     }
-    MetadataSection(stringResource(R.string.viewer_meta_section_file_info)) {
-        MetaRow(stringResource(R.string.viewer_meta_row_file), fileName)
-        // A compressed or stripped upload differs from the phone's copy, so name both sizes.
-        if (sizeBytes > 0 && driveSizeBytes > 0 && formatBytes(driveSizeBytes) != formatBytes(sizeBytes)) {
-            MetaRow(stringResource(R.string.viewer_meta_row_size_device), formatBytes(sizeBytes))
-            MetaRow(stringResource(R.string.viewer_meta_row_size_drive), formatBytes(driveSizeBytes))
+    val imageRows = listOf(
+        rowOf(rows, R.string.viewer_meta_row_resolution, resolution, file, expected = true),
+        rowOf(
+            rows, R.string.viewer_meta_row_duration,
+            if (!isVideo) null else videoDurationMs?.let { eu.akoos.photos.presentation.util.formatVideoTime(it) } ?: NO_VALUE.takeIf { fileRead },
+            file, expected = isVideo,
+        ),
+        rowOf(rows, R.string.viewer_meta_row_orientation, orientRes?.let { stringResource(it) }, file),
+    )
+    // A compressed or stripped upload differs from the phone's copy, so name both sizes.
+    val twoSizes = sizeBytes > 0 && driveSizeBytes > 0 && formatBytes(driveSizeBytes) != formatBytes(sizeBytes)
+    val fileRows = buildList {
+        add(stringResource(R.string.viewer_meta_row_file) to DetailsCell.Shown(fileName))
+        if (twoSizes) {
+            add(stringResource(R.string.viewer_meta_row_size_device) to DetailsCell.Shown(formatBytes(sizeBytes)))
+            add(stringResource(R.string.viewer_meta_row_size_drive) to DetailsCell.Shown(formatBytes(driveSizeBytes)))
         } else {
-            MetaRow(stringResource(R.string.viewer_meta_row_size), if (sizeBytes > 0) formatBytes(sizeBytes) else "-")
+            // A cloud file Drive gave no size for gets it from its download.
+            val size = if (sizeBytes > 0) formatBytes(sizeBytes) else "-".takeIf { fileRead }
+            add(rowOf(rows, R.string.viewer_meta_row_size, size, file, expected = true))
         }
-        MetaRow(stringResource(R.string.viewer_meta_row_type), formatOf(mimeType))
-        folder?.let { MetaRow(stringResource(R.string.viewer_meta_row_local_folder), it) }
-        cloudAlbums.takeIf { it.isNotEmpty() }?.let {
-            MetaRow(stringResource(R.string.viewer_meta_row_cloud_albums), it.joinToString(", "))
-        }
-        MetaRow(stringResource(R.string.viewer_meta_row_source), source)
+        add(stringResource(R.string.viewer_meta_row_type) to DetailsCell.Shown(formatOf(mimeType)))
+        val unknownType = stringResource(R.string.details_media_type_unknown).takeIf { mediaTypeSource == null || mediaTypeSource !in rows.pending }
+        add(rowOf(rows, R.string.details_media_type, mediaType ?: unknownType, mediaTypeSource, expected = onDrive))
+        folder?.let { add(stringResource(R.string.viewer_meta_row_local_folder) to DetailsCell.Shown(it)) }
+        add(rowOf(rows, R.string.viewer_meta_row_cloud_albums, cloudAlbums.takeIf { it.isNotEmpty() }?.joinToString(", "), DetailsInput.ALBUMS, expected = onDrive))
+        add(stringResource(R.string.viewer_meta_row_source) to DetailsCell.Shown(source))
     }
-    if (exif != null &&
-        (exif.description != null || exif.software != null || exif.artist != null || exif.copyright != null)
-    ) {
-        MetadataSection(stringResource(R.string.viewer_meta_section_software)) {
-            exif.description?.let { MetaRow(stringResource(R.string.viewer_meta_row_description), it) }
-            exif.software?.let { MetaRow(stringResource(R.string.viewer_meta_row_software), it) }
-            exif.artist?.let { MetaRow(stringResource(R.string.viewer_meta_row_artist), it) }
-            exif.copyright?.let { MetaRow(stringResource(R.string.viewer_meta_row_copyright), it) }
-        }
+    val createdByRow = rowOf(rows, R.string.details_created_by, createdBy, DetailsInput.DRIVE, expected = onDrive)
+    val softwareRows = listOf(
+        rowOf(rows, R.string.viewer_meta_row_description, exif?.description, file),
+        rowOf(rows, R.string.viewer_meta_row_software, exif?.software, file),
+        rowOf(rows, R.string.viewer_meta_row_artist, exif?.artist, file),
+        rowOf(rows, R.string.viewer_meta_row_copyright, exif?.copyright, file),
+    )
+
+    MetaCellSection(R.string.viewer_meta_section_datetime, dateRows)
+    MetaCellSection(R.string.viewer_meta_section_location, locationRows)
+    MetaCellSection(R.string.viewer_meta_section_camera, cameraRows)
+    MetaCellSection(R.string.viewer_meta_section_image, imageRows)
+    MetadataSection(stringResource(R.string.viewer_meta_section_file_info)) {
+        fileRows.forEach { (label, cell) -> MetaCellRow(label, cell) }
+        MetaCellRow(createdByRow.first, createdByRow.second, wrap = true)
+    }
+    advanced()
+    MetaCellSection(R.string.viewer_meta_section_software, softwareRows)
+}
+
+/** The labelled row of [value], placed by [rows]. */
+@Composable
+private fun rowOf(
+    rows: DetailsRows,
+    labelRes: Int,
+    value: String?,
+    source: DetailsInput?,
+    expected: Boolean = false,
+): Pair<String, DetailsCell?> {
+    val label = stringResource(labelRes)
+    return label to rows.cell(label, value, source, expected)
+}
+
+/** A section of labelled rows, left out while none of them shows. */
+@Composable
+private fun MetaCellSection(titleRes: Int, cells: List<Pair<String, DetailsCell?>>) {
+    if (cells.none { it.second != null }) return
+    MetadataSection(stringResource(titleRes)) {
+        cells.forEach { (label, cell) -> MetaCellRow(label, cell) }
     }
 }
 
@@ -1063,3 +1127,5 @@ private fun exifDiffersFrom(raw: String, ms: Long): Boolean {
     val parsed = parseExifDateTimeMs(raw) ?: return true
     return Math.floorDiv(parsed, 60_000L) != Math.floorDiv(ms, 60_000L)
 }
+
+private const val NO_VALUE = "\u2014"

@@ -3269,4 +3269,24 @@
     <string name="settings_change_not_saved">Změnu nastavení se nepodařilo uložit. Zkuste to za chvíli znovu.</string>
     <string name="sign_out_not_started">Odhlášení se nepodařilo zahájit. Zkuste to za chvíli znovu.</string>
     <string name="sign_out_failed">Odhlášení se nezdařilo, účet zůstává přihlášený. Zkuste to znovu.</string>
+    <string name="details_signature_verified">Digitální podpis ověřen. Tento soubor byl bezpečně nahrán uživatelem: %1$s.</string>
+    <string name="details_signature_anonymous">anonymní uživatel</string>
+    <string name="details_signature_unverified">Digitální podpis se nepodařilo ověřit: %1$s.</string>
+    <string name="details_signature_part_key">klíč</string>
+    <string name="details_signature_part_name">název</string>
+    <string name="details_signature_part_content">obsah</string>
+    <string name="details_created_by">Vytvořeno uživatelem</string>
+    <string name="details_media_type">Typ média</string>
+    <string name="details_advanced">Pokročilé podrobnosti</string>
+    <string name="details_size_bytes">Velikost v bajtech</string>
+    <string name="details_original_size_bytes">Původní velikost v bajtech</string>
+    <string name="details_easy_switch">Importováno přes Easy Switch</string>
+    <string name="details_yes">Ano</string>
+    <string name="details_no">Ne</string>
+    <string name="details_download">Stáhnout podrobnosti</string>
+    <string name="details_full_data">Úplná data</string>
+    <string name="details_no_sensitive">Bez citlivých údajů</string>
+    <string name="details_save_failed">Podrobnosti se nepodařilo uložit</string>
+    <string name="details_saved">Stažen 1 soubor.</string>
+    <string name="details_media_type_unknown">Neznámý</string>
 </resources>

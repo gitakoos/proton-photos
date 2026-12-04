@@ -3027,4 +3027,24 @@
     <string name="settings_change_not_saved">Bir ayar değişikliği kaydedilemedi. Biraz sonra yeniden dene.</string>
     <string name="sign_out_not_started">Oturum kapatma başlatılamadı. Biraz sonra yeniden dene.</string>
     <string name="sign_out_failed">Oturum kapatılamadı. Hâlâ oturumun açık. Yeniden dene.</string>
+    <string name="details_signature_verified">Dijital imza doğrulandı. Bu dosya %1$s tarafından güvenli şekilde yüklendi.</string>
+    <string name="details_signature_anonymous">anonim bir kullanıcı</string>
+    <string name="details_signature_unverified">Dijital imza doğrulanamadı: %1$s.</string>
+    <string name="details_signature_part_key">anahtar</string>
+    <string name="details_signature_part_name">ad</string>
+    <string name="details_signature_part_content">içerik</string>
+    <string name="details_created_by">Oluşturan</string>
+    <string name="details_media_type">Medya türü</string>
+    <string name="details_advanced">Gelişmiş ayrıntılar</string>
+    <string name="details_size_bytes">Bayt cinsinden boyut</string>
+    <string name="details_original_size_bytes">Bayt cinsinden orijinal boyut</string>
+    <string name="details_easy_switch">Easy Switch ile içe aktarıldı</string>
+    <string name="details_yes">Evet</string>
+    <string name="details_no">Hayır</string>
+    <string name="details_download">Ayrıntıları indir</string>
+    <string name="details_full_data">Tüm veriler</string>
+    <string name="details_no_sensitive">Hassas veriler olmadan</string>
+    <string name="details_save_failed">Ayrıntılar kaydedilemedi</string>
+    <string name="details_saved">1 dosya indirildi.</string>
+    <string name="details_media_type_unknown">Bilinmiyor</string>
 </resources>
