@@ -1086,6 +1086,10 @@
     <string name="calendar_title">Calendario</string>
     <string name="calendar_search_placeholder">Cerca per mese, anno o descrizione</string>
     <string name="calendar_search_cd">Cerca nel calendario</string>
+    <string name="calendar_layout_month">Mese per mese</string>
+    <string name="calendar_layout_scroll">Tutti i mesi in un elenco</string>
+    <string name="calendar_prev_month">Mese precedente</string>
+    <string name="calendar_next_month">Mese successivo</string>
     <string name="day_detail_description_hint">Aggiungi una nota su questo giorno</string>
     <string name="day_detail_edit_description_title">Modifica descrizione</string>
     <string name="day_detail_save">Salva</string>

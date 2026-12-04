@@ -244,6 +244,9 @@ class AlbumsViewModel @Inject constructor(
     private var loadJob: kotlinx.coroutines.Job? = null
     private var membershipPrefetchJob: kotlinx.coroutines.Job? = null
 
+    private val _bulkOutcome = MutableSharedFlow<AlbumBulkOutcome>(extraBufferCapacity = 4)
+    val bulkOutcome: SharedFlow<AlbumBulkOutcome> = _bulkOutcome.asSharedFlow()
+
     init {
         observeSortMode()
         observeViewChoices()
@@ -746,9 +749,6 @@ class AlbumsViewModel @Inject constructor(
 
     fun dismissDeleteWouldLosePhotos() =
         _uiState.update { it.copy(deleteWouldLosePhotosFor = null) }
-
-    private val _bulkOutcome = MutableSharedFlow<AlbumBulkOutcome>(extraBufferCapacity = 4)
-    val bulkOutcome: SharedFlow<AlbumBulkOutcome> = _bulkOutcome.asSharedFlow()
 
     /**
      * Deletes the albums one request each, as [deleteAlbum] does. Asked first without

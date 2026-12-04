@@ -1830,6 +1830,10 @@
     <string name="calendar_title">Calendar</string>
     <string name="calendar_search_placeholder">Search by month, year, or description</string>
     <string name="calendar_search_cd">Search calendar</string>
+    <string name="calendar_layout_month">Month by month</string>
+    <string name="calendar_layout_scroll">All months in one scroll</string>
+    <string name="calendar_prev_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
     <string name="day_detail_description_hint">Add a note about this day</string>
     <string name="day_detail_edit_description_title">Edit description</string>
     <string name="day_detail_save">Save</string>

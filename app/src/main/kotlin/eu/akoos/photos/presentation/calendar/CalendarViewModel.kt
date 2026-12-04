@@ -25,6 +25,7 @@
 package eu.akoos.photos.presentation.calendar
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -37,7 +38,9 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +94,21 @@ class CalendarViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(CalendarUiState())
     val uiState: StateFlow<CalendarUiState> = _uiState.asStateFlow()
+
+    /** The chosen layout, null until the stored choice has been read so the screen never opens on the wrong one. */
+    val layout: StateFlow<CalendarLayout?> = context.settingsDataStore.data
+        .map { CalendarLayout.fromStored(it[SettingsKeys.CALENDAR_LAYOUT]) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The month looked at, kept across a layout switch, a rotation and a visit to a day; null opens each layout on its default. */
+    var focusedMonth: CalendarMonth? = null
+
+    fun setLayout(layout: CalendarLayout) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.CALENDAR_LAYOUT] = layout.stored }
+        }
+    }
 
     // Tracks the resolved primary userId so search queries don't have to re-await it.
     @Volatile private var primaryUserId: String? = null
@@ -290,86 +308,31 @@ class CalendarViewModel @Inject constructor(
         }
 
         val metaByDate = metas.associateBy { it.date }
-        val cal = Calendar.getInstance()
-
-        // Group items by yyyy-MM-dd, then find the oldest capture so the month walk below knows how
-        // far back to render, covering months between two with photos that contain none themselves.
         val itemsByDate = groupItemsByDay(
             items,
             captureTimeMs = { it.captureTimeMs },
             isoDate = { ISO_DATE.get()!!.format(Date(it)) },
         )
-
-        var minMillis = Long.MAX_VALUE
-        for (item in items) {
-            val ms = item.captureTimeMs
-            if (ms <= 0L) continue
-            if (ms < minMillis) minMillis = ms
-        }
-
-        if (minMillis == Long.MAX_VALUE) {
-            val curYear = Calendar.getInstance().get(Calendar.YEAR)
-            val curMonth = Calendar.getInstance().get(Calendar.MONTH) + 1
-            return listOf(MonthBucket(curYear, curMonth, emptyMap()))
-        }
-
-        // Walk every month between min and max — descending so the most recent shows up
-        // at the TOP of the Calendar. The upper bound is the CURRENT month so the user's
-        // most-recent-photo month is the first entry they see, not the December of that
-        // year filled with empty grids. The lower bound rounds to January of the oldest
-        // year so months without photos still appear in the listing in between (a year
-        // with one photo in March still renders Jan/Feb/Apr…/Dec as empty grids). This
-        // keeps the calendar continuous rather than a jagged "only months with content"
-        // list.
-        val months = mutableListOf<MonthBucket>()
-        cal.timeInMillis = System.currentTimeMillis()
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-
-        val minCal = Calendar.getInstance().apply {
-            timeInMillis = minMillis
-            set(Calendar.MONTH, Calendar.JANUARY)
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        // Hard cap on months (~10 years) so a single misdated photo from 1970 doesn't
-        // make us render 700 empty grids and OOM the screen.
-        val MAX_MONTHS = 240
-        var safety = 0
-        while (cal.timeInMillis >= minCal.timeInMillis && safety++ < MAX_MONTHS) {
-            val year = cal.get(Calendar.YEAR)
-            val month = cal.get(Calendar.MONTH) + 1
-            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-
+        val now = Calendar.getInstance()
+        val thisMonth = CalendarMonth(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1)
+        // Every month from this one back to January of the oldest year with photos, so months
+        // without photos in between still show as empty grids.
+        val oldestYear = itemsByDate.keys.minOrNull()?.take(4)?.toIntOrNull()
+        val datesByMonth = itemsByDate.keys.groupBy { it.take(7) }
+        return calendarMonths(thisMonth, oldestYear).map { m ->
             val days = mutableMapOf<Int, DayBucket>()
-            for (day in 1..daysInMonth) {
-                val date = formatDate(year, month, day)
-                val dayItems = itemsByDate[date]
-                if (dayItems.isNullOrEmpty()) continue
-                val sorted = dayItems.sortedBy { it.captureTimeMs }
+            for (date in datesByMonth[formatDate(m.year, m.month, 1).take(7)].orEmpty()) {
+                val sorted = itemsByDate.getValue(date).sortedBy { it.captureTimeMs }
                 val meta = metaByDate[date]
-                val coverItem = resolveCover(sorted, meta?.coverPhotoUri)
-                days[day] = DayBucket(
+                days[date.substring(8, 10).toInt()] = DayBucket(
                     date = date,
                     items = sorted,
-                    coverItem = coverItem,
+                    coverItem = resolveCover(sorted, meta?.coverPhotoUri),
                     locationText = meta?.locationText,
                 )
             }
-            months += MonthBucket(year = year, month = month, days = days)
-
-            // Step one calendar month back.
-            cal.add(Calendar.MONTH, -1)
+            MonthBucket(year = m.year, month = m.month, days = days)
         }
-
-        return months
     }
 
     private fun resolveCover(

@@ -121,6 +121,11 @@ object SettingsKeys {
     /** The People page's own cards per row (2, 3 or 4) while [PEOPLE_FOLLOW_ALBUMS] is off. Absent = 2. */
     val PEOPLE_GRID_COLUMNS = intPreferencesKey("people_grid_columns")
 
+    /** How the Calendar is laid out, a CalendarLayout stored value ("month" or "scroll"). Absent =
+     *  "month". A view preference of the phone, like the Albums ones; not in the settings sync, as the
+     *  desktop keeps its own. */
+    val CALENDAR_LAYOUT = stringPreferencesKey("calendar_layout")
+
     /** Direction the photos inside an album are listed in, an AlbumPhotoSortMode ordinal
      *  (0 = NewestFirst, 1 = OldestFirst). Absent = NewestFirst, the order albums have always
      *  opened on. One global choice every album shares: a per-album key would grow with the

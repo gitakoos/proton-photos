@@ -1739,6 +1739,10 @@
     <string name="calendar_title">Takvim</string>
     <string name="calendar_search_placeholder">Ay, yıl veya açıklamaya göre ara</string>
     <string name="calendar_search_cd">Takvimde ara</string>
+    <string name="calendar_layout_month">Ay ay</string>
+    <string name="calendar_layout_scroll">Tüm aylar tek listede</string>
+    <string name="calendar_prev_month">Önceki ay</string>
+    <string name="calendar_next_month">Sonraki ay</string>
     <string name="day_detail_description_hint">Bu gün hakkında bir not ekle</string>
     <string name="day_detail_edit_description_title">Açıklamayı düzenle</string>
     <string name="day_detail_save">Kaydet</string>

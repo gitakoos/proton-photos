@@ -1285,6 +1285,10 @@
     <string name="calendar_title">Koledar</string>
     <string name="calendar_search_placeholder">Iskanje po mesecu, letu ali opisu</string>
     <string name="calendar_search_cd">Preiščite koledar</string>
+    <string name="calendar_layout_month">Po mesecih</string>
+    <string name="calendar_layout_scroll">Vsi meseci drug pod drugim</string>
+    <string name="calendar_prev_month">Prejšnji mesec</string>
+    <string name="calendar_next_month">Naslednji mesec</string>
     <string name="day_detail_description_hint">Dodajte opombo o tem dnevu</string>
     <string name="day_detail_edit_description_title">Uredite opis</string>
     <string name="day_detail_save">Shranite</string>

@@ -1023,20 +1023,7 @@ private fun BoxScope.ScrollDateLabelStaggered(
             .padding(top = topPadding)
             .wrapContentSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        ScrollLabelPill(label)
     }
 }
 
@@ -1125,20 +1112,26 @@ internal fun BoxScope.ScrollDateLabel(
             .padding(top = topPadding)
             .wrapContentSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        ScrollLabelPill(label)
+    }
+}
+
+/** The dark pill a scrolling list shows its date or month in, over any photo. */
+@Composable
+internal fun ScrollLabelPill(label: String) {
+    Box(
+        modifier = Modifier
+            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

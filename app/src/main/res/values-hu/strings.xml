@@ -1095,6 +1095,10 @@
     <string name="calendar_title">Naptár</string>
     <string name="calendar_search_placeholder">Keresés hónap, év vagy leírás szerint</string>
     <string name="calendar_search_cd">Keresés a naptárban</string>
+    <string name="calendar_layout_month">Hónaponként</string>
+    <string name="calendar_layout_scroll">Minden hónap egy görgetésben</string>
+    <string name="calendar_prev_month">Előző hónap</string>
+    <string name="calendar_next_month">Következő hónap</string>
     <string name="day_detail_description_hint">Írj egy jegyzetet ehhez a naphoz</string>
     <string name="day_detail_edit_description_title">Leírás szerkesztése</string>
     <string name="day_detail_save">Mentés</string>

@@ -1081,6 +1081,10 @@
     <string name="calendar_title">Kalender</string>
     <string name="calendar_search_placeholder">Zoeken op maand, jaar of beschrijving</string>
     <string name="calendar_search_cd">Kalender doorzoeken</string>
+    <string name="calendar_layout_month">Per maand</string>
+    <string name="calendar_layout_scroll">Alle maanden onder elkaar</string>
+    <string name="calendar_prev_month">Vorige maand</string>
+    <string name="calendar_next_month">Volgende maand</string>
     <string name="day_detail_description_hint">Een notitie over deze dag toevoegen</string>
     <string name="day_detail_edit_description_title">Beschrijving bewerken</string>
     <string name="day_detail_save">Opslaan</string>

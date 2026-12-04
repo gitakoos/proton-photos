@@ -1284,6 +1284,10 @@
     <string name="calendar_title">Kalendář</string>
     <string name="calendar_search_placeholder">Hledat podle měsíce, roku nebo popisu</string>
     <string name="calendar_search_cd">Prohledat kalendář</string>
+    <string name="calendar_layout_month">Po měsících</string>
+    <string name="calendar_layout_scroll">Všechny měsíce pod sebou</string>
+    <string name="calendar_prev_month">Předchozí měsíc</string>
+    <string name="calendar_next_month">Další měsíc</string>
     <string name="day_detail_description_hint">Přidat poznámku k tomuto dni</string>
     <string name="day_detail_edit_description_title">Upravit popis</string>
     <string name="day_detail_save">Uložit</string>
