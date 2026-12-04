@@ -3135,4 +3135,9 @@
     <string name="details_saved">1 Datei heruntergeladen.</string>
     <string name="details_media_type_unknown">Unbekannt</string>
     <string name="hidden_copy_not_kept_hidden">Die neue Kopie konnte nicht ausgeblendet bleiben; das Original bleibt erhalten</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d Datei übersprungen: kein Foto oder Video</item>
+        <item quantity="other">%1$d Dateien übersprungen: kein Foto oder Video</item>
+    </plurals>
+    <string name="import_nothing_found">Dort wurden keine Fotos oder Videos gefunden, daher wurde nichts hochgeladen.</string>
 </resources>

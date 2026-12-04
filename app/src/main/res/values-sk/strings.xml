@@ -3297,4 +3297,11 @@
     <string name="details_saved">Stiahnutý 1 súbor.</string>
     <string name="details_media_type_unknown">Neznámy</string>
     <string name="hidden_copy_not_kept_hidden">Novú kópiu sa nepodarilo ponechať skrytú; originál zostáva</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d súbor vynechaný: nie je to fotka ani video</item>
+        <item quantity="few">%1$d súbory vynechané: nie sú to fotky ani videá</item>
+        <item quantity="many">%1$d súboru vynechaného: nie sú to fotky ani videá</item>
+        <item quantity="other">%1$d súborov vynechaných: nie sú to fotky ani videá</item>
+    </plurals>
+    <string name="import_nothing_found">Nenašli sa tam žiadne fotky ani videá, takže sa nič nenahralo.</string>
 </resources>

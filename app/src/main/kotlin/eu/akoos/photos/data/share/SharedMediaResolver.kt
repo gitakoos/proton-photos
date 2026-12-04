@@ -32,6 +32,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.IntentCompat
+import eu.akoos.photos.util.MediaTypes
 import eu.akoos.photos.util.ProtonPhotosStorage
 
 /**
@@ -46,16 +47,23 @@ class SharedMediaResolver(private val resolver: ContentResolver, private val own
 
     /**
      * The MediaStore uri of each shared item, in order and without repeats, how many were saved to the
-     * phone on the way, and how many could not be read as a photo or video. [typeHint] is the share's
-     * own MIME type, used when the sending app does not report one per item.
+     * phone on the way, how many are not a photo or video the app takes, and how many could not be read.
+     * [typeHint] is the share's own MIME type, used when the sending app does not report one per item.
      */
     fun resolve(shared: List<Uri>, typeHint: String?): Resolved {
         val found = LinkedHashSet<String>()
         var saved = 0
         var unreadable = 0
+        var notMedia = 0
         for (uri in shared) {
             if (!readableShare(uri.scheme, uri.authority, ownPackage)) {
                 unreadable++
+                continue
+            }
+            val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: typeHint?.takeUnless { '*' in it }
+            val name = runCatching { displayName(uri) }.getOrNull()
+            if (!isSharedMedia(name, mime) { runCatching { head(uri) }.getOrNull() }) {
+                notMedia++
                 continue
             }
             val match = runCatching { direct(uri) ?: byNameAndSize(uri) }.getOrNull()
@@ -66,7 +74,18 @@ class SharedMediaResolver(private val resolver: ContentResolver, private val own
                 else -> unreadable++
             }
         }
-        return Resolved(found.toList(), saved, unreadable)
+        return Resolved(found.toList(), saved, unreadable, notMedia)
+    }
+
+    private fun head(uri: Uri): ByteArray? = resolver.openInputStream(uri)?.use { input ->
+        val head = ByteArray(MediaTypes.SIGNATURE_BYTES)
+        var read = 0
+        while (read < head.size) {
+            val n = input.read(head, read, head.size - read)
+            if (n < 0) break
+            read += n
+        }
+        head.copyOf(read)
     }
 
     private fun saveToPhone(uri: Uri, typeHint: String?): String? {
@@ -134,7 +153,19 @@ class SharedMediaResolver(private val resolver: ContentResolver, private val own
         return null
     }
 
-    data class Resolved(val uris: List<String>, val saved: Int, val unreadable: Int)
+    data class Resolved(val uris: List<String>, val saved: Int, val unreadable: Int, val notMedia: Int)
+}
+
+/**
+ * Whether a shared item named [name] of type [mime] is a photo or video the app takes, as the device scan
+ * and the desktop decide it: a type of the table, and for a name other files share, first bytes that fit,
+ * read by [head] only then. An item that reports neither a name nor a type is left to the read to judge.
+ */
+internal fun isSharedMedia(name: String?, mime: String?, head: () -> ByteArray?): Boolean {
+    if (name == null && mime == null) return true
+    if (!MediaTypes.isTableType(name.orEmpty(), mime.orEmpty())) return false
+    if (name == null || !MediaTypes.needsContentCheck(name)) return true
+    return head()?.let { MediaTypes.contentFits(name, it) } ?: false
 }
 
 /**

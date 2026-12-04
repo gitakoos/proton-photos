@@ -85,6 +85,13 @@ class PlainStillScanTest {
     }
 
     @Test
+    fun `an extension Android types as another kind of file is filed apart from the photos`() {
+        assertFalse(filedAsPhoto("application/x-director"))
+        assertFalse(filedAsPhoto(null))
+        assertTrue(filedAsPhoto("image/x-sony-arw"))
+    }
+
+    @Test
     fun `the extensions are looked for in a stable order`() {
         assertEquals(listOf("cr3", "srw"), unclassifiedStillExtensions { it != "srw" && it != "cr3" })
     }

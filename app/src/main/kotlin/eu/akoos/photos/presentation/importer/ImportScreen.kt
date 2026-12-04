@@ -289,15 +289,30 @@ fun ImportScreen(
                     ImportSourceButtons(onPickZip = launchPicker, onPickFolder = launchFolderPicker)
                 }
 
+                is ImportUiState.NothingFound -> {
+                    SettingsCard {
+                        Text(
+                            text = stringResource(R.string.import_nothing_found),
+                            color = colors.fgPrimary,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    ImportSourceButtons(onPickZip = launchPicker, onPickFolder = launchFolderPicker)
+                }
+
                 // Review is handled above, outside the scaffold.
                 is ImportUiState.Review -> Unit
             }
         }
 
-        // Done and Failed are terminal cards: the back gesture returns to the import home (Idle) rather
+        // Done, Failed and NothingFound are terminal cards: the back gesture returns to the import home (Idle) rather
         // than popping to Settings, matching the on-screen button, so a finished run never strands the
         // user. Disabled in the other states so Idle's back still leaves the screen.
-        BackHandler(enabled = state is ImportUiState.Done || state is ImportUiState.Failed) {
+        BackHandler(
+            enabled = state is ImportUiState.Done || state is ImportUiState.Failed || state is ImportUiState.NothingFound,
+        ) {
             viewModel.reset()
         }
 

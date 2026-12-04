@@ -3296,4 +3296,11 @@
     <string name="details_saved">Stažen 1 soubor.</string>
     <string name="details_media_type_unknown">Neznámý</string>
     <string name="hidden_copy_not_kept_hidden">Novou kopii se nepodařilo ponechat skrytou; originál zůstává</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d soubor přeskočen: není to fotka ani video</item>
+        <item quantity="few">%1$d soubory přeskočeny: nejsou to fotky ani videa</item>
+        <item quantity="many">%1$d souboru přeskočeno: nejsou to fotky ani videa</item>
+        <item quantity="other">%1$d souborů přeskočeno: nejsou to fotky ani videa</item>
+    </plurals>
+    <string name="import_nothing_found">Nenašly se tam žádné fotky ani videa, takže se nic nenahrálo.</string>
 </resources>

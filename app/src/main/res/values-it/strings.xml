@@ -3184,4 +3184,9 @@
     <string name="details_saved">1 file scaricato.</string>
     <string name="details_media_type_unknown">Sconosciuto</string>
     <string name="hidden_copy_not_kept_hidden">Non è stato possibile mantenere nascosta la nuova copia; l\'originale viene conservato</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d file saltato: non è una foto o un video</item>
+        <item quantity="other">%1$d file saltati: non sono foto o video</item>
+    </plurals>
+    <string name="import_nothing_found">Lì non sono state trovate foto o video, quindi non è stato caricato nulla.</string>
 </resources>

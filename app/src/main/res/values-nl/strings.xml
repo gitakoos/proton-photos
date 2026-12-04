@@ -3159,4 +3159,9 @@
     <string name="details_saved">1 bestand gedownload.</string>
     <string name="details_media_type_unknown">Onbekend</string>
     <string name="hidden_copy_not_kept_hidden">De nieuwe kopie kon niet verborgen blijven; het origineel blijft bewaard</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d bestand overgeslagen: geen foto of video</item>
+        <item quantity="other">%1$d bestanden overgeslagen: geen foto of video</item>
+    </plurals>
+    <string name="import_nothing_found">Daar zijn geen foto\'s of video\'s gevonden, dus er is niets geüpload.</string>
 </resources>

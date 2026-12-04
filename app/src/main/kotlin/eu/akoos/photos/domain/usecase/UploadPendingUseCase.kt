@@ -955,6 +955,16 @@ class UploadPendingUseCase @Inject constructor(
                 finishedCount.incrementAndGet()
                 return
             }
+            // A queued file of a type the app does not take (a PSD the media index lists) is dropped as a
+            // deleted one is: the device scan never lists it.
+            if (!state.localUri.startsWith("file:") &&
+                !eu.akoos.photos.util.MediaTypes.isTableType(rawLocalItem.displayName, rawLocalItem.mimeType)
+            ) {
+                Log.w(UPLOAD_TAG, "Queued file is not a photo or video the app takes, dropping it: ${state.localUri}")
+                syncStateRepo.deleteLocalOnlyByUris(listOf(state.localUri))
+                finishedCount.incrementAndGet()
+                return
+            }
             // Skip items whose folder is no longer in the backup selection. Read the selection LIVE
             // (not the snapshot captured when the batch began) so unchecking a folder mid-sync stops
             // its not-yet-started uploads, not just the next batch. Items already past this point

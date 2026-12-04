@@ -118,4 +118,23 @@ class RawImportContentTest {
 
         assertEquals(input, ImportEntries.mediaStream("IMG_1.jpg", input))
     }
+
+    @Test
+    fun `a ts holding an MPEG transport stream is handed over whole`() {
+        val stream = ByteArray(400).also { it[0] = 0x47; it[188] = 0x47; it[376] = 0x47 }
+
+        assertArrayEquals(stream, ImportEntries.mediaStream("clip.ts", ByteArrayInputStream(stream))?.readBytes())
+    }
+
+    @Test
+    fun `a ts holding TypeScript source is not media`() {
+        val source = "export const a = 1;".repeat(30).toByteArray()
+
+        assertNull(ImportEntries.mediaStream("app.ts", ByteArrayInputStream(source)))
+    }
+
+    @Test
+    fun `a name that is only an extension is not media`() {
+        assertNull(ImportEntries.mediaStream(".jpg", ByteArrayInputStream(photo)))
+    }
 }

@@ -3290,4 +3290,11 @@
     <string name="details_saved">Pobrano 1 plik.</string>
     <string name="details_media_type_unknown">Nieznany</string>
     <string name="hidden_copy_not_kept_hidden">Nie udało się zachować nowej kopii jako ukrytej; oryginał zostaje zachowany</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">Pominięto %1$d plik: to nie zdjęcie ani film</item>
+        <item quantity="few">Pominięto %1$d pliki: to nie zdjęcia ani filmy</item>
+        <item quantity="many">Pominięto %1$d plików: to nie zdjęcia ani filmy</item>
+        <item quantity="other">Pominięto %1$d pliku: to nie zdjęcia ani filmy</item>
+    </plurals>
+    <string name="import_nothing_found">Nie znaleziono tam zdjęć ani filmów, więc nic nie zostało przesłane.</string>
 </resources>

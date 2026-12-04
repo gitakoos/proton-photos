@@ -3134,4 +3134,9 @@
     <string name="details_saved">1 fájl letöltve.</string>
     <string name="details_media_type_unknown">Ismeretlen</string>
     <string name="hidden_copy_not_kept_hidden">Az új másolatot nem sikerült rejtve tartani, az eredeti megmarad</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d fájl kihagyva: nem fotó vagy videó</item>
+        <item quantity="other">%1$d fájl kihagyva: nem fotó vagy videó</item>
+    </plurals>
+    <string name="import_nothing_found">Ott nem volt fotó vagy videó, így nem töltődött fel semmi.</string>
 </resources>

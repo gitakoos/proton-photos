@@ -117,4 +117,49 @@ class SharedMediaResolverTest {
         assertEquals(1, resolved.unreadable)
         assertEquals(0, resolved.saved)
     }
+
+    @Test
+    fun `a shared photo of a table type is taken`() {
+        assertTrue(isSharedMedia("IMG_1.jpg", "image/jpeg") { null })
+    }
+
+    @Test
+    fun `a shared PDF is not a photo or video`() {
+        assertFalse(isSharedMedia("invoice.pdf", "application/pdf") { null })
+    }
+
+    @Test
+    fun `a shared photo type no app shows is not taken`() {
+        assertFalse(isSharedMedia("layers.psd", "image/x-photoshop") { null })
+        assertFalse(isSharedMedia("logo.svg", "image/svg+xml") { null })
+    }
+
+    @Test
+    fun `a shared item with no name is judged by its type`() {
+        assertTrue(isSharedMedia(null, "video/mp4") { null })
+        assertFalse(isSharedMedia(null, "application/zip") { null })
+    }
+
+    @Test
+    fun `a shared item with neither name nor type is left to the read`() {
+        assertTrue(isSharedMedia(null, null) { null })
+    }
+
+    @Test
+    fun `a shared ts is taken only when its first bytes are a transport stream`() {
+        val stream = ByteArray(392).also { it[0] = 0x47; it[188] = 0x47 }
+
+        assertTrue(isSharedMedia("clip.ts", "video/mp2t") { stream })
+        assertFalse(isSharedMedia("app.ts", "video/mp2t") { "export {}".toByteArray() })
+        assertFalse(isSharedMedia("clip.ts", "video/mp2t") { null })
+    }
+
+    @Test
+    fun `the first bytes are read only for a name that needs them`() {
+        var read = false
+
+        isSharedMedia("IMG_1.jpg", "image/jpeg") { read = true; null }
+
+        assertFalse(read)
+    }
 }

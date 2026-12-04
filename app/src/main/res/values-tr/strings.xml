@@ -3052,4 +3052,9 @@
     <string name="details_saved">1 dosya indirildi.</string>
     <string name="details_media_type_unknown">Bilinmiyor</string>
     <string name="hidden_copy_not_kept_hidden">Yeni kopya gizli tutulamadı; orijinal korunuyor</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d dosya atlandı: fotoğraf veya video değil</item>
+        <item quantity="other">%1$d dosya atlandı: fotoğraf veya video değil</item>
+    </plurals>
+    <string name="import_nothing_found">Orada fotoğraf veya video bulunamadı, bu yüzden hiçbir şey yüklenmedi.</string>
 </resources>

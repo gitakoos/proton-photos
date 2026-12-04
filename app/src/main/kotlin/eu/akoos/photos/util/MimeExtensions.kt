@@ -117,11 +117,14 @@ object MediaTypes {
         "video/x-mpeg" to "video/mpeg",
     )
 
-    /** The first bytes a file needs to be a photo, for an extension other kinds of files use too. */
-    private val SIGNATURES: Map<String, ByteArray> = mapOf("raw" to byteArrayOf(0x49, 0x49, 0x55, 0x00))
+    /**
+     * Extensions other files share, taken only when the first bytes match: `.ts` and `.mts` are also
+     * TypeScript source, and `.raw` is also the raw dump of many devices besides Panasonic cameras.
+     */
+    private val SNIFFED: Set<String> = setOf("ts", "mts", "raw")
 
-    /** How many first bytes [contentFits] reads. */
-    const val SIGNATURE_BYTES = 4
+    /** How many first bytes [contentFits] reads: two 192-byte packets, the most any check needs. */
+    const val SIGNATURE_BYTES = 392
 
     /** Generic RAW types some apps write when they know no better. */
     private val GENERIC_RAW_MIMES = setOf("image/x-raw", "image/x-dcraw")
@@ -135,11 +138,11 @@ object MediaTypes {
 
     const val GENERIC_BINARY = "application/octet-stream"
 
-    /** The lowercase extension of [path] (a path, uri string or bare name), or empty when it has none. */
+    /** The lowercase extension of [path] (a path, uri string or bare name), or empty when it has none or no name before it. */
     fun extensionOf(path: String): String {
         val name = path.substringAfterLast('/')
         val dot = name.lastIndexOf('.')
-        return if (dot < 0) "" else name.substring(dot + 1).lowercase()
+        return if (dot <= 0) "" else name.substring(dot + 1).lowercase()
     }
 
     /** The table type of [path]'s extension, or null for an extension this app has no type for. */
@@ -156,22 +159,57 @@ object MediaTypes {
 
     /** Whether a file named [name] with type [mime] is a RAW camera file. */
     fun isRaw(mime: String, name: String = ""): Boolean =
-        canonical(mime) in RAW_MIMES || extensionOf(name).let { it in RAW_EXTENSIONS && it !in SIGNATURES }
+        canonical(mime) in RAW_MIMES || extensionOf(name).let { it in RAW_EXTENSIONS && it !in SNIFFED }
 
-    /** Whether a file named [name] is a photo only when its first bytes say so ([contentFits]). */
-    fun needsContentCheck(name: String): Boolean = extensionOf(name) in SIGNATURES
+    /** Whether a file named [name] is a photo or video only when its first bytes say so ([contentFits]). */
+    fun needsContentCheck(name: String): Boolean = extensionOf(name) in SNIFFED
 
-    /** Whether [header], the first bytes of a file named [name], fit the photo type its extension names. */
-    fun contentFits(name: String, header: ByteArray): Boolean {
-        val signature = SIGNATURES[extensionOf(name)] ?: return true
-        return header.size >= signature.size && signature.indices.all { header[it] == signature[it] }
+    /** Whether [header], the first bytes of a file named [name], fit the photo or video type its extension names. */
+    fun contentFits(name: String, header: ByteArray): Boolean = when (extensionOf(name)) {
+        "raw" -> isPanasonicRawHead(header)
+        "ts", "mts" -> isMpegTsHead(header)
+        else -> true
     }
 
-    /** The media index's type for a device row, or the table type of its name when the index gives none or octet-stream. */
+    /** Whether [head] starts a Panasonic RAW: the TIFF header variant `IIU` and a zero byte. */
+    fun isPanasonicRawHead(head: ByteArray): Boolean =
+        head.size >= 4 && head[0] == 0x49.toByte() && head[1] == 0x49.toByte() && head[2] == 0x55.toByte() && head[3] == 0.toByte()
+
+    /**
+     * Whether [head] starts an MPEG transport stream: the 0x47 sync byte on every packet the head holds
+     * whole, at least two, 188 bytes apart, or 192 apart behind the 4-byte timestamp an M2TS packet carries.
+     */
+    fun isMpegTsHead(head: ByteArray): Boolean {
+        fun synced(from: Int, step: Int): Boolean {
+            val packets = (head.size - from) / step
+            if (packets < 2) return false
+            return (0 until packets).all { head[from + it * step] == 0x47.toByte() }
+        }
+        return synced(0, 188) || synced(4, 192)
+    }
+
+    /** The MIME strings of the table. */
+    private val TABLE_MIMES: Set<String> = BY_EXTENSION.values.toSet()
+
+    /**
+     * Whether a file named [name] of type [mime] is a photo or video type of the table, by its extension,
+     * or by its type when the name has no extension. The first bytes of a [needsContentCheck] name are
+     * checked apart, by [contentFits].
+     */
+    fun isTableType(name: String, mime: String): Boolean {
+        val ext = extensionOf(name)
+        return if (ext.isNotEmpty()) ext in BY_EXTENSION else canonical(mime) in TABLE_MIMES
+    }
+
+    /**
+     * The media index's type for a device row, or the table type of its name when the index gives no photo
+     * or video type (none, octet-stream, or another kind's, as `application/x-director` for a DCR).
+     */
     fun forDeviceRow(displayName: String, mediaStoreMime: String): String {
         val plain = mediaStoreMime.trim()
-        if (plain.isNotEmpty() && !plain.equals(GENERIC_BINARY, ignoreCase = true)) return plain
-        return forPath(displayName) ?: ""
+        val media = plain.startsWith("image/", ignoreCase = true) || plain.startsWith("video/", ignoreCase = true)
+        if (media) return plain
+        return forPath(displayName) ?: plain.takeUnless { it.equals(GENERIC_BINARY, ignoreCase = true) }.orEmpty()
     }
 
     /** The table type of [displayName] for Drive, or [localMime] for an extension outside the table. */

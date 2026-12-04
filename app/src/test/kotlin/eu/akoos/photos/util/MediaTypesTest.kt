@@ -152,10 +152,80 @@ class MediaTypesTest {
     }
 
     @Test
-    fun `only a raw name needs its first bytes read`() {
+    fun `only a raw, ts or mts name needs its first bytes read`() {
         assertTrue(MediaTypes.needsContentCheck("P1000001.RAW"))
+        assertTrue(MediaTypes.needsContentCheck("clip.ts"))
+        assertTrue(MediaTypes.needsContentCheck("00001.MTS"))
+        assertFalse(MediaTypes.needsContentCheck("00001.m2ts"))
         assertFalse(MediaTypes.needsContentCheck("IMG_0001.CR3"))
         assertFalse(MediaTypes.needsContentCheck("IMG_1.jpg"))
+    }
+
+    private fun packets(size: Int, vararg syncAt: Int): ByteArray =
+        ByteArray(size).also { head -> for (i in syncAt) head[i] = 0x47 }
+
+    @Test
+    fun `a ts with a sync byte on two packets 188 bytes apart is a video`() {
+        assertTrue(MediaTypes.contentFits("clip.ts", packets(392, 0, 188)))
+    }
+
+    @Test
+    fun `an mts with two timestamped packets 192 bytes apart is a video`() {
+        assertTrue(MediaTypes.contentFits("00001.MTS", packets(392, 4, 196)))
+    }
+
+    @Test
+    fun `TypeScript source behind a ts name is not a video`() {
+        assertFalse(MediaTypes.contentFits("app.ts", "export const a = 1;\n".repeat(30).toByteArray()))
+    }
+
+    @Test
+    fun `a ts with one sync byte is not a video`() {
+        assertFalse(MediaTypes.contentFits("clip.ts", packets(392, 0)))
+    }
+
+    @Test
+    fun `a ts too short for two packets is not a video`() {
+        assertFalse(MediaTypes.contentFits("clip.ts", packets(200, 0, 188)))
+    }
+
+    @Test
+    fun `a name that is only an extension has none`() {
+        assertEquals("", MediaTypes.extensionOf(".jpg"))
+        assertEquals("", MediaTypes.extensionOf("DCIM/.jpg"))
+        assertNull(MediaTypes.forPath(".jpg"))
+    }
+
+    @Test
+    fun `a name with a table extension is a table type whatever the index calls it`() {
+        assertTrue(MediaTypes.isTableType("IMG_0001.CR3", "application/octet-stream"))
+        assertTrue(MediaTypes.isTableType("IMG_1.JPG", "image/jpeg"))
+    }
+
+    @Test
+    fun `a photo type outside the table is not a table type`() {
+        assertFalse(MediaTypes.isTableType("layers.psd", "image/x-photoshop"))
+        assertFalse(MediaTypes.isTableType("logo.svg", "image/svg+xml"))
+        assertFalse(MediaTypes.isTableType("favicon.ico", "image/x-icon"))
+        assertFalse(MediaTypes.isTableType("clip.f4v", "video/mp4"))
+    }
+
+    @Test
+    fun `a name without an extension is judged by its type`() {
+        assertTrue(MediaTypes.isTableType("IMG_0001", "image/jpeg"))
+        assertTrue(MediaTypes.isTableType("IMG_0001", "image/jpg"))
+        assertFalse(MediaTypes.isTableType("IMG_0001", "image/x-photoshop"))
+        assertFalse(MediaTypes.isTableType("IMG_0001", ""))
+    }
+
+    @Test
+    fun `a DCR the index types as a Director file takes the table type`() {
+        assertEquals("image/x-kodak-dcr", MediaTypes.forDeviceRow("IMG_1.DCR", "application/x-director"))
+    }
+
+    @Test
+    fun `a file outside the table keeps a non-media type the index gives`() {
+        assertEquals("application/pdf", MediaTypes.forDeviceRow("doc.pdf", "application/pdf"))
     }
 
     @Test

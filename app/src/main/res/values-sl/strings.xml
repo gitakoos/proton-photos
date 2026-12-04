@@ -3290,4 +3290,11 @@
     <string name="details_saved">Prenesena 1 datoteka.</string>
     <string name="details_media_type_unknown">Neznano</string>
     <string name="hidden_copy_not_kept_hidden">Nove kopije ni bilo mogoče ohraniti skrite; izvirnik ostane</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d datoteka preskočena: ni fotografija ali video</item>
+        <item quantity="two">%1$d datoteki preskočeni: nista fotografiji ali videa</item>
+        <item quantity="few">%1$d datoteke preskočene: niso fotografije ali videi</item>
+        <item quantity="other">%1$d datotek preskočenih: niso fotografije ali videi</item>
+    </plurals>
+    <string name="import_nothing_found">Tam ni bilo fotografij ali videoposnetkov, zato ni bilo nič naloženo.</string>
 </resources>

@@ -3182,4 +3182,9 @@
     <string name="details_saved">1 archivo descargado.</string>
     <string name="details_media_type_unknown">Desconocido</string>
     <string name="hidden_copy_not_kept_hidden">No se pudo mantener oculta la nueva copia; se conserva el original</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d archivo omitido: no es una foto ni un vídeo</item>
+        <item quantity="other">%1$d archivos omitidos: no son fotos ni vídeos</item>
+    </plurals>
+    <string name="import_nothing_found">No se encontraron fotos ni vídeos ahí, así que no se subió nada.</string>
 </resources>

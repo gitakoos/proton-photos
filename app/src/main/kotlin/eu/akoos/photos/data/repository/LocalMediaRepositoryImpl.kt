@@ -263,9 +263,15 @@ internal fun bucketSelection(sdkInt: Int): String {
     return if (sdkInt >= Build.VERSION_CODES.Q) "$bucket AND ${MediaStore.MediaColumns.IS_PENDING} = 0" else bucket
 }
 
-/** The still extensions Android has no type for, so the media index files them as plain files (a CR3). */
+/**
+ * The still extensions Android has no image type for, so the media index files them as plain files: a CR3
+ * it has no type for, a DCR it takes for a Director file.
+ */
 internal fun unclassifiedStillExtensions(knownToAndroid: (String) -> Boolean): List<String> =
     MediaTypes.IMAGE_EXTENSIONS.filterNot(knownToAndroid).sorted()
+
+/** Whether the media index files an extension Android types as [androidType] with the photos. */
+internal fun filedAsPhoto(androidType: String?): Boolean = androidType?.startsWith("image/", ignoreCase = true) == true
 
 /** Answers whether a folder sits under a `.nomedia` marker, asking the file system once per folder. */
 internal class NoMediaFolders(private val hasMarker: (File) -> Boolean = { File(it, ".nomedia").exists() }) {
@@ -605,9 +611,10 @@ class LocalMediaRepositoryImpl @Inject constructor(
                     // A provider that does not honour the limit still answers in order; stop after [limit] rows.
                     var read = 0
                     while (read < limit && cursor.moveToNext()) {
-                        result += cursor.toLocalMediaItem(
+                        val item = cursor.toLocalMediaItem(
                             baseUri = root, dateOverrides = dateOverrides, columns = columns, rootPrefix = rootPrefix,
                         )
+                        if (takesRow(item)) result += item
                         read++
                     }
                 }
@@ -829,7 +836,8 @@ class LocalMediaRepositoryImpl @Inject constructor(
                 try {
                     context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
                         while (cursor.moveToNext()) {
-                            result += cursor.toLocalMediaItem(baseUri = uri, dateOverrides = dateOverrides)
+                            val item = cursor.toLocalMediaItem(baseUri = uri, dateOverrides = dateOverrides)
+                            if (takesRow(item)) result += item
                         }
                     }
                 } catch (e: Exception) {
@@ -909,10 +917,11 @@ class LocalMediaRepositoryImpl @Inject constructor(
                         val columns = MediaRowColumns(cursor)
                         val rootPrefix = "$uri/"
                         while (cursor.moveToNext()) {
-                            result += cursor.toLocalMediaItem(
+                            val item = cursor.toLocalMediaItem(
                                 baseUri = uri, dateOverrides = dateOverrides,
                                 columns = columns, rootPrefix = rootPrefix,
                             )
+                            if (takesRow(item)) result += item
                         }
                         scannedRoots += uri.toString()
                     }
@@ -1038,7 +1047,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
     /** The still extensions Android files as plain files on this device; fixed for the life of the process. */
     private val plainStillExtensions: List<String> by lazy {
         val known = android.webkit.MimeTypeMap.getSingleton()
-        unclassifiedStillExtensions { known.hasExtension(it) }
+        unclassifiedStillExtensions { filedAsPhoto(known.getMimeTypeFromExtension(it)) }
     }
 
     /** The photos listed only as plain files, in [bucket] when given; empty where they cannot be listed. */
@@ -1071,8 +1080,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
                             baseUri = filesRoot, dateOverrides = dateOverrides,
                             columns = columns, rootPrefix = rootPrefix,
                         )
-                        if (MediaTypes.needsContentCheck(item.displayName) && !contentFits(item)) continue
-                        out += item
+                        if (takesRow(item)) out += item
                     }
                 }
         } catch (e: Exception) {
@@ -1082,7 +1090,25 @@ class LocalMediaRepositoryImpl @Inject constructor(
         return out
     }
 
-    /** Whether the first bytes of [item] make it the photo its name says; false when it cannot be read. */
+    /**
+     * Whether the app takes the device file [item]: a photo or video type of the table, and for a name other
+     * files share (`.ts`, `.raw`), one whose first bytes fit. The media index lists more types than that
+     * (a PSD, an SVG, an icon), which neither app can show, so they are not in the library.
+     */
+    private fun takesRow(item: LocalMediaItem): Boolean {
+        if (!MediaTypes.isTableType(item.displayName, item.mimeType)) return false
+        if (!MediaTypes.needsContentCheck(item.displayName)) return true
+        val stamp = HeadStamp(item.dateModified, item.sizeBytes)
+        headChecks[item.uri]?.let { (seen, fits) -> if (seen == stamp) return fits }
+        return contentFits(item).also { headChecks[item.uri] = stamp to it }
+    }
+
+    private data class HeadStamp(val dateModified: Long, val sizeBytes: Long)
+
+    /** The content check of each sniffed file, kept while the file is unchanged, so a scan reads each one once. */
+    private val headChecks = java.util.concurrent.ConcurrentHashMap<String, Pair<HeadStamp, Boolean>>()
+
+    /** Whether the first bytes of [item] make it the photo or video its name says; false when it cannot be read. */
     private fun contentFits(item: LocalMediaItem): Boolean = try {
         context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { input ->
             val head = ByteArray(MediaTypes.SIGNATURE_BYTES)

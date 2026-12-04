@@ -3174,4 +3174,9 @@
     <string name="details_uid" translatable="false">UID</string>
     <string name="details_sha1" translatable="false">SHA1</string>
     <string name="hidden_copy_not_kept_hidden">The new copy could not be kept hidden; the original is kept</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d file skipped: not a photo or video</item>
+        <item quantity="other">%1$d files skipped: not a photo or video</item>
+    </plurals>
+    <string name="import_nothing_found">No photos or videos were found there, so nothing was uploaded.</string>
 </resources>

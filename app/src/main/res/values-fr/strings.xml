@@ -3139,4 +3139,9 @@
     <string name="details_saved">1 fichier téléchargé.</string>
     <string name="details_media_type_unknown">Inconnu</string>
     <string name="hidden_copy_not_kept_hidden">La nouvelle copie n\'a pas pu rester masquée ; l\'original est conservé</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d fichier ignoré : ce n’est pas une photo ou une vidéo</item>
+        <item quantity="other">%1$d fichiers ignorés : ce ne sont pas des photos ou des vidéos</item>
+    </plurals>
+    <string name="import_nothing_found">Aucune photo ni vidéo n’a été trouvée à cet endroit, donc rien n’a été envoyé.</string>
 </resources>

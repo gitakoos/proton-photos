@@ -101,9 +101,10 @@ internal object ImportEntries {
     fun SidecarMeta.isUsable(): Boolean =
         takenMs != null || lat != null || lng != null || description != null
 
+    /** The lowercase extension of [base], or empty when it has none or no name before it. */
     private fun extensionOf(base: String): String {
         val dot = base.lastIndexOf('.')
-        if (dot < 0 || dot == base.length - 1) return ""
+        if (dot <= 0 || dot == base.length - 1) return ""
         return base.substring(dot + 1).lowercase()
     }
 }
