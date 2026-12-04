@@ -78,11 +78,13 @@ interface CloudAlbumDao {
     suspend fun deleteOwnedFetchedBefore(cutoffMs: Long)
 
     /**
-     * The mirror of [deleteOwnedFetchedBefore] for the shared-with-me refresh: drops shared rows the
-     * sharer has since revoked or deleted, and never touches an owned album.
+     * The mirror of [deleteOwnedFetchedBefore] for the shared-with-me refresh: the shared rows last
+     * written before [cutoffMs], which a completed listing no longer returned because the sharer
+     * revoked or deleted them. Returned rather than deleted, so each goes through the album cleanup
+     * with its photo rows. Never an owned album.
      */
-    @Query("DELETE FROM cloud_albums WHERE linkId NOT IN (:keepLinkIds) AND sharedByEmail IS NOT NULL")
-    suspend fun deleteSharedWhereNotIn(keepLinkIds: List<String>)
+    @Query("SELECT linkId FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NOT NULL")
+    suspend fun getSharedLinkIdsFetchedBefore(cutoffMs: Long): List<String>
 
     /** Targeted removal so a left shared-with-me album disappears from the grid immediately,
      *  without waiting for the full refresh that would also drop it. */

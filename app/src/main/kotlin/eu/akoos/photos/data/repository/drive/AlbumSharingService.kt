@@ -1077,32 +1077,22 @@ class AlbumSharingService @Inject constructor(
      * `drive/photos/albums/shared-with-me`, the only endpoint that reliably returns
      * Photos-album member-shares (`drive/v2/sharedwithme` excludes album-type shares). The v2
      * feed is used as a backup, merged + de-duplicated by linkId.
+     *
+     * The cached shared rows follow the answer through [refreshSharedAlbumCache]: a complete listing,
+     * empty included, drops the albums it no longer returned; a partial one drops nothing; one that read
+     * no feed throws and leaves the cache as it was.
      */
     suspend fun loadSharedWithMeAlbums(userId: UserId): List<Album> = withContext(Dispatchers.IO) {
-        val result = sdkRouting.run(
-            eu.akoos.photos.data.sdk.SdkRoute.SHARED,
-            viaSdk = { listSharedWithMeViaSdk(userId) },
-        ) { listSharedWithMeOwnPath(userId) }
-
-        // Persist alongside the owned albums so the add-to-album picker can offer the ones this
-        // user may contribute to without a network round trip. Both statements are scoped to
-        // shared rows, so an owned album is never touched here, just as the owned refresh no
-        // longer evicts these. Best-effort for the same reason the owned path is: the cache is a
-        // performance optimisation and the caller already holds the real answer.
-        runCatching {
-            val now = System.currentTimeMillis()
-            cloudAlbumDao.upsertAll(result.map { eu.akoos.photos.data.db.entity.CloudAlbumEntity.fromDomain(it, now) })
-            // An empty list is not evidence that the user has none: a refresh whose feeds all
-            // failed reports the same empty result, and SQLite reads `NOT IN ()` as true for every
-            // row, so the prune would clear the whole cache on a bad network. Pruning only against
-            // a non-empty answer costs a stale row until the next refresh that actually read
-            // something, which is the cheaper of the two mistakes.
-            if (result.isNotEmpty()) cloudAlbumDao.deleteSharedWhereNotIn(result.map { it.linkId })
-        }.onFailure { e ->
-            Log.w(TAG, "loadSharedWithMeAlbums: cache persist failed (${e.message}), in-memory result still returned")
+        refreshSharedAlbumCache(
+            cloudAlbumDao,
+            listingStartedMs = System.currentTimeMillis(),
+            dropAlbum = { linkId -> albumCacheCleanup.dropCachedAlbum(userId, linkId) },
+        ) {
+            sdkRouting.run(
+                eu.akoos.photos.data.sdk.SdkRoute.SHARED,
+                viaSdk = { SharedAlbumListing.Complete(listSharedWithMeViaSdk(userId)) },
+            ) { listSharedWithMeOwnPath(userId) }
         }
-
-        result
     }
 
     /** The shared-with-me list through the SDK, named and pictured the way the app's own listing does it. */
@@ -1127,10 +1117,14 @@ class AlbumSharingService @Inject constructor(
     }
 
     /** The app's own shared-with-me listing: the Photos album feed, then the v2 shared-with-me feed as a backup. */
-    private suspend fun listSharedWithMeOwnPath(userId: UserId): List<Album> {
+    private suspend fun listSharedWithMeOwnPath(userId: UserId): SharedAlbumListing {
         val manager = apiProvider.get<DriveApiService>(userId)
         val result = mutableListOf<Album>()
         val seenLinkIds = mutableSetOf<String>()
+        // Each step that loses albums the server listed is recorded, so a prune never runs on a
+        // listing that only looks complete.
+        val failures = mutableListOf<SharedListingFailure>()
+        var feedsAnswered = 0
         // Resolved once for the whole walk: every share bootstrap below carries the caller's own
         // membership rows, and the address is what identifies which row is ours when an invitation
         // went to more than one of the user's addresses.
@@ -1157,12 +1151,14 @@ class AlbumSharingService @Inject constructor(
                 photosEndpointPages++
                 Log.d(TAG, "loadSharedWithMeAlbums: photos endpoint page=$photosEndpointPages albums=${response.albums.size} more=${response.more} anchor=${response.anchorId}")
                 albumStubs.addAll(response.albums)
-                anchorId = if (response.more) response.anchorId else null
+                anchorId = nextAlbumPageAnchor(response.more, response.anchorId)
             } while (anchorId != null)
+            feedsAnswered++
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Don't fail the whole call if the Photos endpoint hiccups — let the v2 backup run.
             Log.w(TAG, "loadSharedWithMeAlbums: drive/photos/albums/shared-with-me failed: ${e.message}", e)
+            failures += SharedListingFailure("photos feed", e)
         }
         Log.d(TAG, "loadSharedWithMeAlbums: photos endpoint total stubs=${albumStubs.size}")
 
@@ -1188,6 +1184,7 @@ class AlbumSharingService @Inject constructor(
                 continue
             }
 
+            val stubLinkIds = stubs.mapTo(HashSet()) { it.linkId }
             try {
                 // v1 bootstrap (`drive/shares/{id}`), not v2 — v2 404s for freshly created
                 // album sub-shares while v1 resolves both.
@@ -1198,6 +1195,7 @@ class AlbumSharingService @Inject constructor(
                 val sharePassphraseArmored = shareDetails.passphrase
                 if (shareKeyArmored == null || sharePassphraseArmored == null) {
                     Log.w(TAG, "loadSharedWithMeAlbums: share $shareId returned without Key/Passphrase — dropping ${stubs.size} stub(s). creator=${shareDetails.creator}")
+                    failures += SharedListingFailure("share $shareId", IllegalStateException("share returned without its key"), stubLinkIds)
                     continue
                 }
 
@@ -1206,6 +1204,7 @@ class AlbumSharingService @Inject constructor(
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: share key decrypt failed shareId=$shareId: ${e.message}", e)
+                    failures += SharedListingFailure("share $shareId key", e, stubLinkIds)
                     continue
                 }
                 Log.d(TAG, "loadSharedWithMeAlbums: shareKey decrypted for shareId=$shareId, processing ${stubs.size} stub(s)")
@@ -1276,6 +1275,7 @@ class AlbumSharingService @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "loadSharedWithMeAlbums: failed for shareId=$shareId: ${e.message}", e)
+                failures += SharedListingFailure("share $shareId", e, stubLinkIds)
             }
         }
 
@@ -1307,11 +1307,13 @@ class AlbumSharingService @Inject constructor(
                         it.shareTargetType in acceptedTargetTypes && it.linkId !in seenLinkIds
                     },
                 )
-                swmAnchor = if (resp.more) resp.anchorId else null
+                swmAnchor = nextAlbumPageAnchor(resp.more, resp.anchorId)
             } while (swmAnchor != null)
+            feedsAnswered++
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "loadSharedWithMeAlbums: drive/v2/sharedwithme backup failed: ${e.message}", e)
+            failures += SharedListingFailure("shared-with-me feed", e)
         }
         Log.d(TAG, "loadSharedWithMeAlbums: v2 backup raw=$v2RawTotal filteredAlbumOnly=${sharedLinks.size}")
 
@@ -1322,13 +1324,18 @@ class AlbumSharingService @Inject constructor(
                 val shareDetails = semaphore.withPermit {
                     manager.invoke { getShareBootstrap(link.shareId) }.valueOrThrow
                 }
-                val shareKeyArmored = shareDetails.key ?: continue
-                val sharePassphraseArmored = shareDetails.passphrase ?: continue
+                val shareKeyArmored = shareDetails.key
+                val sharePassphraseArmored = shareDetails.passphrase
+                if (shareKeyArmored == null || sharePassphraseArmored == null) {
+                    failures += SharedListingFailure("share ${link.shareId}", IllegalStateException("share returned without its key"), setOf(link.linkId))
+                    continue
+                }
                 val shareKeyBytes = try {
                     cryptoHelper.decryptExternalShareKey(userId, shareKeyArmored, sharePassphraseArmored)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: v2 share key decrypt failed: ${e.message}")
+                    failures += SharedListingFailure("share ${link.shareId} key", e, setOf(link.linkId))
                     continue
                 }
                 val linkDetails = try {
@@ -1338,6 +1345,7 @@ class AlbumSharingService @Inject constructor(
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: v2 link fetch failed: ${e.message}")
+                    failures += SharedListingFailure("link ${link.linkId}", e, setOf(link.linkId))
                     null
                 }
                 var decryptedName: String? = null
@@ -1379,11 +1387,12 @@ class AlbumSharingService @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "loadSharedWithMeAlbums: v2 failed for ${link.linkId}: ${e.message}")
+                failures += SharedListingFailure("link ${link.linkId}", e, setOf(link.linkId))
             }
         }
 
-        Log.d(TAG, "loadSharedWithMeAlbums: DONE — photosStubs=${albumStubs.size} afterPhotosDecrypt=$resultsAfterPhotosEndpoint v2AlbumRaw=${sharedLinks.size} finalTotal=${result.size}")
-        return result
+        Log.d(TAG, "loadSharedWithMeAlbums: DONE: photosStubs=${albumStubs.size} afterPhotosDecrypt=$resultsAfterPhotosEndpoint v2AlbumRaw=${sharedLinks.size} finalTotal=${result.size} failures=${failures.size}")
+        return sharedAlbumListingOf(result, feedsAnswered, failures)
     }
 
     /**

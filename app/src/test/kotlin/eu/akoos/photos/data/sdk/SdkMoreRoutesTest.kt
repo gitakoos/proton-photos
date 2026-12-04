@@ -145,8 +145,19 @@ class SdkMoreRoutesTest {
 
     @Test
     fun `one album without its share id fails the whole list so the app's own listing answers`() = runTest {
-        every { client.enumerateSharedWithMeNodeUids() } returns flowOf(uid("a1"), uid("a2"))
+        every { client.enumerateSharedWithMeNodeUids() } returns flowOf(uid("a1", "owner-volume"), uid("a2", "owner-volume"))
         every { client.enumerateNodes(any()) } returns flowOf(album("a1", "share-1"), album("a2", null))
+        try {
+            SdkSharedOps(provider).listSharedAlbums(userId)
+            fail("expected the list to fail as a whole")
+        } catch (_: SdkSharedException) {
+        }
+    }
+
+    @Test
+    fun `a shared item that comes back without its node fails the whole list so the app's own listing answers`() = runTest {
+        every { client.enumerateSharedWithMeNodeUids() } returns flowOf(uid("a1", "owner-volume"), uid("gone", "owner-volume"))
+        every { client.enumerateNodes(any()) } returns flowOf(album("a1", "share-1"))
         try {
             SdkSharedOps(provider).listSharedAlbums(userId)
             fail("expected the list to fail as a whole")

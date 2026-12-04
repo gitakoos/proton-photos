@@ -131,6 +131,13 @@ internal fun sharedRefreshError(
 }
 
 /**
+ * The shared-with-me albums to show after a refresh: what it listed, or the albums already [onScreen]
+ * when it failed, since a failed listing knows nothing that would justify clearing them.
+ */
+internal fun sharedWithMeAfterRefresh(refreshed: Result<List<Album>>, onScreen: List<Album>): List<Album> =
+    refreshed.getOrElse { onScreen }
+
+/**
  * The shared list with the covers a prefetch pass has since resolved filled in.
  *
  * Only the blank tiles change. [resolved] is a cache read taken after the fetch, so letting it write
@@ -320,8 +327,10 @@ class SharedViewModel @Inject constructor(
                         while (attempt < 4) {
                             val delayMs = listOf(800L, 1200L, 2000L, 2500L)[attempt]
                             kotlinx.coroutines.delay(delayMs)
-                            val fresh = runCatching { driveRepo.loadSharedWithMeAlbums(userId) }
-                                .getOrElse { emptyList() }
+                            val fresh = sharedWithMeAfterRefresh(
+                                runCatching { driveRepo.loadSharedWithMeAlbums(userId) },
+                                onScreen = _uiState.value.sharedWithMeAlbums,
+                            )
                             val gainedNew = fresh.any { it.linkId !in previousIds }
                             if (gainedNew || attempt == 3) {
                                 _uiState.update { it.copy(sharedWithMeAlbums = fresh) }
@@ -384,7 +393,9 @@ class SharedViewModel @Inject constructor(
             // to escape this block to the top of the launch.
             runCatching {
                 kotlinx.coroutines.supervisorScope {
-                    val sharedWithMeDeferred = async { driveRepo.loadSharedWithMeAlbums(userId) }
+                    // A failed shared-with-me listing keeps the albums on screen without costing the
+                    // invitations and shared photos that did load.
+                    val sharedWithMeDeferred = async { runCatching { driveRepo.loadSharedWithMeAlbums(userId) } }
                     val pendingDeferred = async { runCatching { driveRepo.loadPendingInvitations(userId) }.getOrElse { emptyList() } }
                     // Shared-by-me photos tolerate their own failure: a hiccup on the shares
                     // feed must not blank the albums section, so it resolves to an empty list.
@@ -398,14 +409,18 @@ class SharedViewModel @Inject constructor(
             }.fold(
                 onSuccess = { load ->
                     loadedOnce = true
+                    val sharedWithMe = load.sharedWithMe.getOrNull()
+                    load.sharedWithMe.exceptionOrNull()?.let { e ->
+                        Log.w(TAG, "shared-with-me refresh failed, the cached albums stay: ${e::class.simpleName}")
+                    }
                     _uiState.update { it.copy(
                         isLoading = false,
-                        sharedWithMeAlbums = load.sharedWithMe,
+                        sharedWithMeAlbums = sharedWithMeAfterRefresh(load.sharedWithMe, onScreen = it.sharedWithMeAlbums),
                         pendingInvitations = load.pending,
                         sharedByMePhotos = load.sharedPhotos,
                     ) }
                     observeSharedPhotoThumbnails(load.sharedPhotos.map { it.linkId })
-                    prefetchSharedAlbums(userId, load.sharedWithMe)
+                    if (sharedWithMe != null) prefetchSharedAlbums(userId, sharedWithMe)
                 },
                 onFailure = { e ->
                     loadedOnce = true
@@ -490,7 +505,7 @@ class SharedViewModel @Inject constructor(
 
     /** Bundle for the parallel shared-tab load so the success branch reads one object. */
     private data class SharedLoad(
-        val sharedWithMe: List<Album>,
+        val sharedWithMe: Result<List<Album>>,
         val pending: List<PendingInvitation>,
         val sharedPhotos: List<SharedPhoto>,
     )
