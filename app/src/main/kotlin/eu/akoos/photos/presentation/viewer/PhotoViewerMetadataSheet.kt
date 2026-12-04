@@ -94,6 +94,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
@@ -659,13 +664,22 @@ internal fun DetailsPageFrame(scroll: Boolean = true, content: @Composable Colum
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
-            .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .then(if (scroll) Modifier.nestedScroll(KeepEndOverscrollOnPage).verticalScroll(rememberScrollState()) else Modifier)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
+}
+
+/** Keeps a scroll past a page's end off the sheet, which it would lift and drop back; a pull down still reaches it. */
+internal val KeepEndOverscrollOnPage = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+        Offset(0f, available.y.coerceAtMost(0f))
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+        Velocity(0f, available.y.coerceAtMost(0f))
 }
 
 /** A page's title row: the way back on a page under the main one, the title, and the page's own action
