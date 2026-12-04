@@ -128,20 +128,22 @@ internal fun createdAlbumRow(album: Album, nowMs: Long): CloudAlbumEntity =
  * Runs the owned album [listing] and makes the album cache match it.
  *
  * A listing that throws, cancelled or partial included, leaves the cache as it was. One that completes,
- * empty included, is the whole answer: its albums are written and every other owned row is dropped,
- * except a row written since [listingStartedMs], which is an album created here while the listing ran.
+ * empty included, is the whole answer: its albums are written and every other owned row goes through
+ * [dropAlbum], except a row written since [listingStartedMs], which is an album created here while the
+ * listing ran.
  */
 internal suspend fun refreshOwnedAlbumCache(
     dao: CloudAlbumDao,
     listingStartedMs: Long,
     nowMs: () -> Long = System::currentTimeMillis,
+    dropAlbum: suspend (linkId: String) -> Unit = { dao.deleteByLinkId(it) },
     listing: suspend () -> List<Album>,
 ): List<Album> {
     val albums = listing()
     try {
         val now = nowMs()
         dao.upsertAll(albums.map { CloudAlbumEntity.fromDomain(it, now) })
-        dao.deleteOwnedFetchedBefore(minOf(listingStartedMs, now))
+        dao.getOwnedLinkIdsFetchedBefore(minOf(listingStartedMs, now)).forEach { dropAlbum(it) }
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException) throw e
         Log.w(TAG, "loadAlbums: cache persist failed (${e.message}), in-memory result still returned")
@@ -251,6 +253,7 @@ class AlbumService @Inject constructor(
     private val albumCryptoChain: AlbumCryptoChain,
     private val sharedAlbumKeyStore: SharedAlbumKeyStore,
     private val albumCacheCleanup: AlbumCacheCleanup,
+    private val goneHiddenAlbums: eu.akoos.photos.data.hidden.GoneHiddenAlbums,
     private val sdkRouting: SdkRouting,
     private val sdkAlbumOps: SdkAlbumOps,
     private val sdkListingOps: SdkListingOps,
@@ -439,9 +442,25 @@ class AlbumService @Inject constructor(
      * own link reads on either path. Any SDK failure lists the albums through the app's own listing.
      */
     suspend fun loadAlbums(userId: UserId): List<Album> = withContext(Dispatchers.IO) {
-        refreshOwnedAlbumCache(cloudAlbumDao, listingStartedMs = System.currentTimeMillis()) { listOwnedAlbums(userId) }
-            // Pinned so the large-library cache trim never evicts the album covers.
-            .also { albums -> thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId }) }
+        var dropped = 0
+        val albums = refreshOwnedAlbumCache(
+            cloudAlbumDao,
+            listingStartedMs = System.currentTimeMillis(),
+            dropAlbum = { linkId ->
+                albumCacheCleanup.dropCachedAlbum(userId, linkId)
+                dropped++
+            },
+        ) { listOwnedAlbums(userId) }
+        try {
+            dropped += albumCacheCleanup.dropStrandedHiddenAlbums(userId, albums.mapTo(HashSet()) { it.linkId })
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "loadAlbums: stranded hidden album cleanup failed: ${e.message}")
+        }
+        if (dropped > 0) invalidateMembershipCache()
+        // Pinned so the large-library cache trim never evicts the album covers.
+        thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId })
+        albums
     }
 
     private suspend fun listOwnedAlbums(userId: UserId): List<Album> {
@@ -1853,6 +1872,7 @@ class AlbumService @Inject constructor(
     ): Unit = withContext(Dispatchers.IO) {
         try {
             val volumeId = shareService.getVolumeId(userId)
+            refreshHiddenAlbumMembers(userId, volumeId, albumLinkId)
             val manager = apiProvider.get<DriveApiService>(userId)
             // DELETE /drive/photos/volumes/{volumeId}/albums/{albumLinkId}?DeleteAlbumPhotos=0
             // Photos inside the album are NOT deleted; only the album container is removed.
@@ -1878,6 +1898,7 @@ class AlbumService @Inject constructor(
             // Drop the local rows too, otherwise loadAlbumsCached repaints the dead
             // album on the next cold start. Shares leaveSharedAlbum's cleanup, which leaves an
             // owned album's photos alone and only clears them for one shared with this user.
+            // Members stay hidden with deletePhotosToo too: Drive keeps those the library also holds.
             albumCacheCleanup.dropCachedAlbum(userId, albumLinkId)
             invalidateMembershipCache()
             Log.d(TAG, "deleteAlbum: deleted albumLinkId=$albumLinkId")
@@ -1887,6 +1908,24 @@ class AlbumService @Inject constructor(
             Log.w(TAG, "deleteAlbum: DriveNotFoundException: ${e.message}")
             albumCacheCleanup.dropCachedAlbum(userId, albumLinkId)
             invalidateMembershipCache()
+        }
+    }
+
+    /**
+     * Adds the photos Drive lists in [albumLinkId] right now to its cached members when it is hidden, so a
+     * photo added to it elsewhere since the last walk stays hidden once the album is deleted. A failed read
+     * keeps the members already known.
+     */
+    private suspend fun refreshHiddenAlbumMembers(userId: UserId, volumeId: String, albumLinkId: String) {
+        if (albumLinkId !in goneHiddenAlbums.hiddenAlbumIds()) return
+        try {
+            val children = listAlbumChildren(userId, volumeId, albumLinkId).children
+            albumPhotoMembershipDao.upsertAll(
+                children.map { eu.akoos.photos.data.db.entity.AlbumPhotoMembershipEntity(albumLinkId, it.linkId) },
+            )
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "deleteAlbum: hidden album members not refreshed: ${e.message}")
         }
     }
 

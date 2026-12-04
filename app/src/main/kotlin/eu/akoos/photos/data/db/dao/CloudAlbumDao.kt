@@ -66,22 +66,23 @@ interface CloudAlbumDao {
     suspend fun upsertAll(entities: List<CloudAlbumEntity>)
 
     /**
-     * Drops the owned rows last written before [cutoffMs]. Run after a completed owned listing has
+     * The owned rows last written before [cutoffMs]. Read after a completed owned listing has
      * rewritten every album it returned, so what remains older is an album the server no longer has.
+     * Returned rather than deleted, so each goes through the album cleanup, which keeps a hidden
+     * album's photos hidden before its edges go.
      *
      * Scoped to owned albums. The refresh that calls this lists only the user's own volume, so a
-     * shared-with-me row is never rewritten by it and an unscoped delete would evict every one of
+     * shared-with-me row is never rewritten by it and an unscoped read would evict every one of
      * them on each refresh. They are pruned by their own refresh, and immediately by
      * [deleteByLinkId] when the user leaves one.
      */
-    @Query("DELETE FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NULL")
-    suspend fun deleteOwnedFetchedBefore(cutoffMs: Long)
+    @Query("SELECT linkId FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NULL")
+    suspend fun getOwnedLinkIdsFetchedBefore(cutoffMs: Long): List<String>
 
     /**
-     * The mirror of [deleteOwnedFetchedBefore] for the shared-with-me refresh: the shared rows last
+     * The mirror of [getOwnedLinkIdsFetchedBefore] for the shared-with-me refresh: the shared rows last
      * written before [cutoffMs], which a completed listing no longer returned because the sharer
-     * revoked or deleted them. Returned rather than deleted, so each goes through the album cleanup
-     * with its photo rows. Never an owned album.
+     * revoked or deleted them. Each goes through the album cleanup with its photo rows. Never an owned album.
      */
     @Query("SELECT linkId FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NOT NULL")
     suspend fun getSharedLinkIdsFetchedBefore(cutoffMs: Long): List<String>

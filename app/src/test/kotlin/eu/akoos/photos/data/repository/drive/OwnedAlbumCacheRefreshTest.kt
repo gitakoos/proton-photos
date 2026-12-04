@@ -151,4 +151,36 @@ class OwnedAlbumCacheRefreshTest {
     fun `a page that reports more without an anchor fails the listing`() {
         assertThrows(IllegalStateException::class.java) { nextAlbumPageAnchor(more = true, anchorId = null) }
     }
+
+    @Test
+    fun `every owned album a completed listing no longer returned goes through the album drop`() = runTest {
+        seedCache()
+        val dropped = mutableListOf<String>()
+
+        refreshOwnedAlbumCache(
+            db.cloudAlbumDao(),
+            listingStartedMs = 5_000L,
+            nowMs = { 6_000L },
+            dropAlbum = { dropped += it },
+        ) { listOf(album("trip")) }
+
+        assertEquals(listOf("pets"), dropped)
+    }
+
+    @Test
+    fun `a failed listing sends no album through the album drop`() = runTest {
+        seedCache()
+        val dropped = mutableListOf<String>()
+
+        runCatching {
+            refreshOwnedAlbumCache(
+                db.cloudAlbumDao(),
+                listingStartedMs = 5_000L,
+                nowMs = { 6_000L },
+                dropAlbum = { dropped += it },
+            ) { throw IOException("offline") }
+        }
+
+        assertEquals(emptyList<String>(), dropped)
+    }
 }
