@@ -102,6 +102,7 @@
     <string name="editor_error_not_signed_in">Niste prijavljeni</string>
     <string name="editor_error_download_failed">Slike ni bilo mogoče prenesti</string>
     <string name="editor_error_decode_failed">Slike ni bilo mogoče dekodirati</string>
+    <string name="editor_error_raw_unsupported">Fotografij RAW iz fotoaparata ni mogoče urejati.</string>
     <string name="editor_error_low_memory">Za obdelavo tega ni dovolj pomnilnika. Zaprite druge aplikacije ali uporabite manjšo datoteko.</string>
     <string name="editor_auto_fix">Samodejni popravek</string>
     <string name="editor_crop_free">Prosto</string>

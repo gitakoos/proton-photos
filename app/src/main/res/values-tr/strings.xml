@@ -195,6 +195,7 @@
     <string name="editor_error_not_signed_in">Oturum açmadın</string>
     <string name="editor_error_download_failed">Görüntü indirilemedi</string>
     <string name="editor_error_decode_failed">Görüntünün kodu çözülemedi</string>
+    <string name="editor_error_raw_unsupported">Kameradan gelen RAW fotoğraflar düzenlenemez.</string>
     <string name="editor_error_low_memory">Bunu işlemek için yeterli bellek yok. Diğer uygulamaları kapatmayı veya daha küçük bir dosya kullanmayı dene.</string>
     <string name="editor_auto_fix">Otomatik düzelt</string>
     <string name="editor_crop_free">Serbest</string>

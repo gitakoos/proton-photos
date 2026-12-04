@@ -490,6 +490,7 @@
     <string name="editor_error_not_signed_in">Non hai effettuato l\'accesso</string>
     <string name="editor_error_download_failed">Impossibile scaricare l\'immagine</string>
     <string name="editor_error_decode_failed">Impossibile decodificare l\'immagine</string>
+    <string name="editor_error_raw_unsupported">Le foto RAW della fotocamera non possono essere modificate.</string>
     <string name="editor_error_low_memory">Memoria insufficiente per elaborare questo. Chiudi altre app o usa un file più piccolo.</string>
     <string name="editor_auto_fix">Correzione auto</string>
     <!-- Editor — adjust panel pill labels. -->

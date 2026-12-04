@@ -99,6 +99,7 @@
     <string name="editor_error_not_signed_in">Je bent niet aangemeld</string>
     <string name="editor_error_download_failed">Kon de afbeelding niet downloaden</string>
     <string name="editor_error_decode_failed">Kon de afbeelding niet decoderen</string>
+    <string name="editor_error_raw_unsupported">RAW-foto\'s van een camera kunnen niet worden bewerkt.</string>
     <string name="editor_error_low_memory">Onvoldoende geheugen om dit te verwerken. Sluit andere apps of gebruik een kleiner bestand.</string>
     <string name="editor_auto_fix">Auto-correctie</string>
     <string name="editor_crop_free">Vrij</string>

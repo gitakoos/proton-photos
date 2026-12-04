@@ -102,6 +102,9 @@ sealed class EditorSource {
     data class External(val uri: String, val displayName: String, val mimeType: String) : EditorSource()
 }
 
+internal fun isRawEditSource(mimeType: String, displayName: String): Boolean =
+    eu.akoos.photos.util.MediaTypes.isRaw(mimeType, displayName)
+
 /** Built-in filter presets, each a 4x5 ColorMatrix; [labelRes] is the chip label. */
 enum class FilterPreset(@androidx.annotation.StringRes val labelRes: Int) {
     None(R.string.editor_filter_original),
@@ -825,6 +828,12 @@ class PhotoEditorViewModel @Inject constructor(
         }
     }
 
+    private fun rejectRaw(mimeType: String, displayName: String): Boolean {
+        if (!isRawEditSource(mimeType, displayName)) return false
+        _state.update { it.copy(isLoading = false, errorMessage = context.getString(R.string.editor_error_raw_unsupported)) }
+        return true
+    }
+
     fun loadLocal(uri: String, displayName: String, mimeType: String, captureTimeMs: Long? = null) {
         // Drop the previous photo's cached small-source, else the slider renders against the old downscale.
         previewSourceSmall = null
@@ -832,6 +841,7 @@ class PhotoEditorViewModel @Inject constructor(
         cloudOriginalFilePath = null
         clearUndoStacks()
         _state.update { it.copy(source = EditorSource.Local(uri, displayName, mimeType, captureTimeMs), isLoading = true, errorMessage = null) }
+        if (rejectRaw(mimeType, displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             // BitmapFactory ignores EXIF orientation; bake it into pixels (save re-encodes without EXIF,
             // so baking here avoids double-rotation). Both the decode and the bake are guarded together.
@@ -870,6 +880,7 @@ class PhotoEditorViewModel @Inject constructor(
             errorMessage = null,
             savedAsCopy = false,
         ) }
+        if (rejectRaw(mimeType, displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             // Honour EXIF orientation; see loadLocal. Decode + bake guarded together.
             val outcome = guardedDecode {
@@ -903,6 +914,7 @@ class PhotoEditorViewModel @Inject constructor(
         cloudOriginalFilePath = null
         clearUndoStacks()
         _state.update { it.copy(source = EditorSource.Cloud(photo), isLoading = true, errorMessage = null) }
+        if (rejectRaw(photo.mimeType, photo.displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()
             if (userId == null) {

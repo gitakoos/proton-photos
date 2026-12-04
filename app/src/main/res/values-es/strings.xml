@@ -490,6 +490,7 @@
     <string name="editor_error_not_signed_in">No has iniciado sesión</string>
     <string name="editor_error_download_failed">No se pudo descargar la imagen</string>
     <string name="editor_error_decode_failed">No se pudo decodificar la imagen</string>
+    <string name="editor_error_raw_unsupported">Las fotos RAW de cámara no se pueden editar.</string>
     <string name="editor_error_low_memory">No hay memoria suficiente para procesar esto. Cierra otras aplicaciones o usa un archivo más pequeño.</string>
     <string name="editor_auto_fix">Automático</string>
     <!-- Editor — adjust panel pill labels. -->

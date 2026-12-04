@@ -101,6 +101,7 @@
     <string name="editor_error_not_signed_in">Nie ste prihlásení</string>
     <string name="editor_error_download_failed">Obrázok sa nepodarilo stiahnuť</string>
     <string name="editor_error_decode_failed">Obrázok sa nepodarilo dekódovať</string>
+    <string name="editor_error_raw_unsupported">Fotky vo formáte RAW z fotoaparátu sa nedajú upravovať.</string>
     <string name="editor_error_low_memory">Na spracovanie tohto nie je dostatok pamäte. Skúste zavrieť iné aplikácie alebo použiť menší súbor.</string>
     <string name="editor_auto_fix">Automatická úprava</string>
     <string name="editor_crop_free">Voľný</string>
