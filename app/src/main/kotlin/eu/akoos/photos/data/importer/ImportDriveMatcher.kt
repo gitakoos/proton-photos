@@ -46,8 +46,8 @@ class ImportLinkCheckException(cause: Throwable) : Exception("import link check 
  *
  *  1. Drive holds the exact bytes of one of the entry's digests ([Entry.sha1s]).
  *  2. An earlier import of this user recorded the same archive bytes ([Entry.sourceSha1]) and the link it
- *     recorded still exists. A compressed upload cannot be reproduced byte for byte, so this is what
- *     recognises a re-run.
+ *     recorded is still in the library or live in Drive. A compressed upload cannot be reproduced byte for
+ *     byte, so this is what recognises a re-run.
  *  3. While the backup rewrites this kind of file (compression, or strip for a photo), a photo of the same
  *     name, or of the name the rewrite gives it, captured in the same second. The backup's compressed or
  *     stripped copy of a photo can only be found this way.
@@ -82,19 +82,18 @@ class ImportDriveMatcher @Inject constructor(
     data class KeptVideos(val any: Boolean, val sameLinkId: String?)
 
     /**
-     * The Drive link [entry] already is for [userId], or null. With [confirmLedgerLink] a ledger link counts
-     * only while the library holds it or Drive reports it live; without, any recorded link counts. A Drive
-     * check that fails throws [ImportLinkCheckException].
+     * The Drive link [entry] already is for [userId], or null. A ledger link counts only while the library
+     * holds it or Drive reports it live, so a photo trashed since is new again. A Drive check that fails
+     * throws [ImportLinkCheckException].
      */
     suspend fun find(
         userId: UserId,
         entry: Entry,
         settings: CompressionSettings,
         stripOnUpload: Boolean,
-        confirmLedgerLink: Boolean,
     ): String? =
         linkByContent(userId, entry.sha1s)
-            ?: ledgerLink(userId, entry.sourceSha1, confirmLedgerLink)
+            ?: ledgerLink(userId, entry.sourceSha1)
             ?: twinLink(userId, entry, settings, stripOnUpload)
 
     /** The link of a photo of [userId]'s whose content is one of [sha1s], or null. */
@@ -131,10 +130,9 @@ class ImportDriveMatcher @Inject constructor(
         }
     }
 
-    private suspend fun ledgerLink(userId: UserId, sourceSha1: String, confirm: Boolean): String? {
+    private suspend fun ledgerLink(userId: UserId, sourceSha1: String): String? {
         val links = importUploadedDao.linksForSource(userId.id, sourceSha1)
         if (links.isEmpty()) return null
-        if (!confirm) return links.first()
         links.firstOrNull { photoListingDao.hasLink(userId.id, it) }?.let { return it }
         val details = try {
             linkDetailHelpers.batchFetchLinkDetails(userId, drivePhotoRepository.getVolumeId(userId), links)

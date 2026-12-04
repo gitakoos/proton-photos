@@ -628,7 +628,6 @@ class ImportTakeoutUseCase @Inject constructor(
             ImportDriveMatcher.Entry(listOf(raw, stamped), raw, displayName, mimeType, captureMs),
             compression,
             stripOnUpload,
-            confirmLedgerLink = true,
         )?.let { return EntryPlan.InDrive(it, stamped) }
         val mainPhotoLinkId = when {
             still == null || still.joinedHere -> null

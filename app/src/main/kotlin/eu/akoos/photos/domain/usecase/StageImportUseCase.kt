@@ -292,7 +292,6 @@ class StageImportUseCase @Inject constructor(
                                     ImportDriveMatcher.Entry(listOf(sha1), sha1, title, mimeType, dateMs),
                                     compression,
                                     stripOnUpload,
-                                    confirmLedgerLink = false,
                                 ) != null
                             } catch (e: CancellationException) {
                                 throw e
