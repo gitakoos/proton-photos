@@ -376,7 +376,7 @@ internal class UploadBytePreparer(
             )
         }
         val photoCompressed = photoCompression.file
-        val uploadUri: String = if (photoCompressed != null) {
+        var uploadUri: String = if (photoCompressed != null) {
             temps.compressedFile = photoCompressed
             temps.producedMime = photoCompression.producedMime
             // The stripped temp (if any) is now superseded by the compressed copy, so delete
@@ -438,6 +438,19 @@ internal class UploadBytePreparer(
             }
         } else {
             strippedUploadUri
+        }
+
+        // A container the strip cannot rewrite (AVIF) whose compressed copy came out no smaller: the
+        // stripped JPEG it would have had without compression still leaves the location out.
+        if (temps.locationStripOwed && temps.compressedFile == null && temps.strippedFile == null &&
+            UploadImageCompressor.isExifUnwritable(localItem.mimeType) && !compressIsMotionPhoto
+        ) {
+            UploadImageCompressor.transcodeStrippedJpeg(context, uploadUri, stripConfig)?.let { transcoded ->
+                temps.strippedFile = transcoded
+                temps.producedMime = UploadImageCompressor.JPEG_MIME
+                temps.locationStripOwed = false
+                uploadUri = android.net.Uri.fromFile(transcoded).toString()
+            }
         }
 
         // The strip fell back to an original that still carries its location, and no re-encode dropped

@@ -85,8 +85,8 @@ object UploadImageCompressor {
      *  - Decode failure, OOM, or an unreadable source → null (upload the original).
      *  - A format that a single-frame JPEG would silently damage → null (upload the original):
      *    a GIF or animated WebP (would drop every frame but one) and any image with a real alpha
-     *    channel (flattening to JPEG would lose the transparency). JPEG/HEIC and opaque, non-animated
-     *    PNG/WebP still recompress. These guards run before the expensive decode+encode where they can.
+     *    channel (flattening to JPEG would lose the transparency). HEIC / HEIF uploads as it is.
+     *    JPEG and opaque, non-animated PNG/WebP still recompress. These guards run before the expensive decode+encode where they can.
      *  - The produced file is not strictly smaller than the source → null, so a compression that
      *    would inflate the file (already-optimised JPEG, tiny image) never ships a larger copy.
      *
@@ -144,6 +144,10 @@ object UploadImageCompressor {
             val mime = bounds.outMimeType?.takeIf { it.isNotBlank() }
                 ?: runCatching { context.contentResolver.getType(parsed) }.getOrNull()
             val mimeLower = mime?.lowercase(Locale.ROOT)
+            if (isHeifFamily(mimeLower.orEmpty())) {
+                Log.d(TAG, "compress skipped, HEIC/HEIF goes up as it is: $sourceUri")
+                return skip(CompressionSkipReason.ALREADY_EFFICIENT)
+            }
             if (mimeLower == "image/gif") {
                 Log.d(TAG, "compress skipped, GIF may be animated: $sourceUri")
                 return skip(CompressionSkipReason.ANIMATED)
@@ -232,8 +236,9 @@ object UploadImageCompressor {
      *  - [mimeType] is an image whose container CAN embed EXIF location but that ExifInterface cannot
      *    rewrite in place (HEIC / HEIF / AVIF): the in-place strip silently no-ops, so the original
      *    bytes would ship with their GPS / camera EXIF intact, AND
-     *  - [compressWillRun] is false: a running compressor re-encodes a fresh JPEG and rebuilds a gated
-     *    EXIF block itself, so the strip is already enforced and a separate transcode is moot.
+     *  - [compressWillRun] is false, or the source is HEIC / HEIF, which the compressor never
+     *    re-encodes: a running compressor rebuilds a gated EXIF block itself, so the strip is already
+     *    enforced and a separate transcode is moot.
      *
      * Everything else is false: a writable container (JPEG / PNG / WebP) strips in place; a format
      * carrying no EXIF GPS or that a single JPEG frame would damage (GIF / BMP, animated) is excluded
@@ -271,10 +276,15 @@ object UploadImageCompressor {
         compressWillRun: Boolean,
         isMotionPhoto: () -> Boolean = { false },
     ): Boolean {
-        if (!stripOnUpload || compressWillRun) return false
+        if (!stripOnUpload) return false
         if (!isExifUnwritable(mimeType)) return false
+        if (compressWillRun && !isHeifFamily(mimeType)) return false
         return !isMotionPhoto()
     }
+
+    /** HEIC and HEIF: already about as small as a JPEG of the same quality, so they upload as they are. */
+    fun isHeifFamily(mimeType: String): Boolean =
+        mimeType.substringBefore(';').trim().lowercase(Locale.ROOT) in HEIF_MIMES
 
     /** True for an image container whose EXIF the strip cannot rewrite (the HEIC family and AVIF). */
     fun isExifUnwritable(mimeType: String): Boolean =
@@ -500,11 +510,12 @@ object UploadImageCompressor {
      *  these must transcode a stripped JPEG (see [needsStripTranscode] / [transcodeStrippedJpeg]) rather
      *  than ship the original. Deliberately EXCLUDES writable containers (JPEG / PNG / WebP strip in
      *  place) and formats with no EXIF GPS or that a single JPEG frame would damage (GIF / BMP). */
-    private val EXIF_UNWRITABLE_IMAGE_MIMES = setOf(
+    private val HEIF_MIMES = setOf(
         "image/heic",
         "image/heif",
         "image/heic-sequence",
         "image/heif-sequence",
-        "image/avif",
     )
+
+    private val EXIF_UNWRITABLE_IMAGE_MIMES = HEIF_MIMES + "image/avif"
 }

@@ -81,8 +81,22 @@ class UploadStripTranscodeTest {
     // Compression running suppresses the transcode (the compressor gates the EXIF itself).
 
     @Test
-    fun `heic with strip on but compression running does not transcode`() {
-        assertFalse(decide("image/heic", strip = true, compress = true))
+    fun `heic with strip on transcodes even with compression on, since the compressor leaves heic alone`() {
+        assertTrue(decide("image/heic", strip = true, compress = true))
+        assertTrue(decide("image/heif-sequence", strip = true, compress = true))
+    }
+
+    @Test
+    fun `avif with strip on but compression running does not transcode`() {
+        assertFalse(decide("image/avif", strip = true, compress = true))
+    }
+
+    @Test
+    fun `heic family is told apart from avif`() {
+        assertTrue(UploadImageCompressor.isHeifFamily("image/HEIC"))
+        assertTrue(UploadImageCompressor.isHeifFamily("image/heif; q=1"))
+        assertFalse(UploadImageCompressor.isHeifFamily("image/avif"))
+        assertFalse(UploadImageCompressor.isHeifFamily("image/jpeg"))
     }
 
     // Strip off is byte-identical to today: never transcode.
@@ -113,7 +127,7 @@ class UploadStripTranscodeTest {
 
         UploadImageCompressor.needsStripTranscode("image/jpeg", true, false, probe)
         UploadImageCompressor.needsStripTranscode("image/gif", true, false, probe)
-        UploadImageCompressor.needsStripTranscode("image/heic", true, true, probe)
+        UploadImageCompressor.needsStripTranscode("image/avif", true, true, probe)
         UploadImageCompressor.needsStripTranscode("image/heic", false, false, probe)
         assertEquals(0, probes)
 
