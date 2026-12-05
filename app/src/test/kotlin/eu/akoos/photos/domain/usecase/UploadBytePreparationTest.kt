@@ -533,7 +533,7 @@ class UploadBytePreparationTest {
     }
 
     @Test
-    fun `an HEIC with a fix that compression leaves as it is is held back in the queue`() = runTest {
+    fun `an HEIC with a fix and compression on whose JPEG transcode fails is held back in the queue`() = runTest {
         prefs {
             it[SettingsKeys.STRIP_ON_UPLOAD] = true
             it[SettingsKeys.STRIP_GPS] = true
@@ -543,10 +543,25 @@ class UploadBytePreparationTest {
         mockkObject(ExifHelper)
         every { ExifHelper.stripToTempFile(any(), any(), any<MetadataStripConfig>()) } returns null
         every { ExifHelper.readMetadata(any(), item.uri) } returns PhotoMetadata(gpsLatitude = 47.4979, gpsLongitude = 19.0402)
+        mockkObject(UploadImageCompressor)
+        every { UploadImageCompressor.transcodeStrippedJpeg(any(), item.uri, any()) } returns null
 
         useCase(userId)
 
         assertHeldBackInQueue(item)
+    }
+
+    @Test
+    fun `an HEIC with compression on and no strip uploads as it is`() = runTest {
+        prefs { it[SettingsKeys.COMPRESS_ON_UPLOAD] = true }
+        val original = ByteArray(30) { 2 }
+        val (_, item) = deviceFile("IMG_25.HEIC", "image/heic", original)
+
+        useCase(userId)
+
+        val s = sent.single()
+        assertEquals("image/heic", s.item.mimeType)
+        assertArrayEquals(original, s.bytes)
     }
 
     @Test
