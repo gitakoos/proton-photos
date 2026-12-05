@@ -335,7 +335,8 @@ class LocationDetailViewModel @Inject constructor(
     fun saveAsAlbum(name: String) {
         val items = _uiState.value.items
         if (items.isEmpty() || name.isBlank() || _uiState.value.isSavingAsAlbum) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _uiState.update { it.copy(error = context.getString(R.string.viewer_not_signed_in)) }
                 return@launch

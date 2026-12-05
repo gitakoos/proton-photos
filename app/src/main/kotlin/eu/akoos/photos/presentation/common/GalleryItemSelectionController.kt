@@ -353,7 +353,8 @@ class GalleryItemSelectionController @AssistedInject constructor(
         if (trimmed.isEmpty()) return onResult(0, 0, 0, context.getString(R.string.albums_name_empty))
         val items = selection.value.toList()
         if (items.isEmpty()) return onResult(0, 0, 0, null)
-        scope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        scope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first()
                 ?: return@launch onResult(0, 0, 0, context.getString(R.string.viewer_not_signed_in))
             val albumLinkId = try {

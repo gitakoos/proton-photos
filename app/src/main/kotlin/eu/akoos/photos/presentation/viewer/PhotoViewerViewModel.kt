@@ -2350,7 +2350,8 @@ class PhotoViewerViewModel @Inject constructor(
     /** Adds the viewed item to a cloud album. A LocalOnly photo is queued to upload first and
      *  auto-joins the album once backed up — same as the gallery's multi-select. */
     fun addToAlbum(albumLinkId: String, item: GalleryItem) {
-        viewModelScope.launch {
+        // On the app scope: leaving the viewer must not cancel the add half-way.
+        appScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             // Resolve the target album's display name for the success snackbar before the
             // network call — looking it up afterwards risks a stale list reference if the
@@ -2406,7 +2407,8 @@ class PhotoViewerViewModel @Inject constructor(
     fun createCloudAlbumAndAdd(name: String, item: GalleryItem) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        viewModelScope.launch {
+        // On the app scope: leaving the viewer must not cancel the create and add half-way.
+        appScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             val linkId = when (item) {
                 is GalleryItem.Synced    -> item.cloud.linkId

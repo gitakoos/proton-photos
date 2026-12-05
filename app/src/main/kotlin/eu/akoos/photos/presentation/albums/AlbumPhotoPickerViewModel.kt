@@ -204,7 +204,8 @@ class AlbumPhotoPickerViewModel @Inject constructor(
         if (keys.isEmpty() || albumLinkId.isBlank()) return
         val picked = selectedItems()
         if (picked.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _addState.update { PickerAddState.Working }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _addState.update { PickerAddState.Failed(context.getString(R.string.viewer_not_signed_in)) }

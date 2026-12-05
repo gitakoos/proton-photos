@@ -828,7 +828,8 @@ class DeviceFolderDetailViewModel @Inject constructor(
         val userId = primaryUserId ?: return onResult(0, 0, 0, context.getString(R.string.viewer_not_signed_in))
         val items = selectedGalleryItems()
         if (items.isEmpty()) return onResult(0, 0, 0, null)
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val albumLinkId = try {
                 driveRepo.createDriveAlbum(userId, trimmed).linkId
             } catch (e: Exception) {

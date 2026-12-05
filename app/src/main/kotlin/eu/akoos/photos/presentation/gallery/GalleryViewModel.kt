@@ -2639,7 +2639,8 @@ class GalleryViewModel @Inject constructor(
     ) {
         val items = _uiState.value.selectedItems.toList()
         if (items.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first()
 
@@ -2747,7 +2748,8 @@ class GalleryViewModel @Inject constructor(
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.gallery_select_photos_first))) }
             return
         }
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))) }
