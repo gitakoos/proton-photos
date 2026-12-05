@@ -102,7 +102,8 @@ class CloudPhotoReplacement(
          * is the copy already on Drive when the failure came after the upload, null before it; [carriedOver]
          * says the original's labels, faces and favourite already moved to that copy, so the copy may no
          * longer be removed to undo the attempt. [copyNotHidden] says the copy of a hidden photo could not be
-         * kept hidden, and [reason] is then the line shown to the user.
+         * kept hidden, and [reason] is then the line shown to the user. [albumMissed] says the copy missed one
+         * of the original's albums, the reason the original stays.
          */
         data class Failed(
             val reason: String,
@@ -110,6 +111,7 @@ class CloudPhotoReplacement(
             val copyLinkId: String? = null,
             val carriedOver: Boolean = false,
             val copyNotHidden: Boolean = false,
+            val albumMissed: Boolean = false,
         ) : Result
     }
 
@@ -269,6 +271,7 @@ class CloudPhotoReplacement(
                     transient = anyTransientAlbumMiss,
                     copyLinkId = copyLink,
                     carriedOver = carried,
+                    albumMissed = true,
                 )
             }
             // Recorded together with the move, so a stop in between never forgets the copy now holds them.

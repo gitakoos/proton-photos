@@ -194,7 +194,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Couldn\'t load the image</string>
-    <string name="editor_saved_as_copy">Saved a copy to Photos for Proton</string>
+    <string name="editor_saved_as_copy">Saved as a copy</string>
+    <string name="editor_save_as_copy">Save as copy</string>
+    <string name="editor_replace_original">Replace the original</string>
+    <string name="editor_replaced">Original replaced</string>
+    <string name="editor_replace_kept_title">Original kept</string>
+    <string name="editor_replace_kept_original">Saved as a copy. The original was kept because it could not be added to every album.</string>
+    <string name="editor_replace_kept_not_replaced">Saved as a copy. The original was kept because it could not be replaced.</string>
+    <string name="editor_video_replace_coerced_to_copy">This video format can\'t be replaced. The edit was saved as an MP4 copy and the original was kept.</string>
     <string name="editor_external_load_error">Couldn\'t open that file</string>
     <string name="editor_saved_as_copy_toast">Original is read-only, saved as a copy to your gallery</string>
     <string name="editor_overwrite_coerced_to_copy">This file format can\'t be overwritten in place. The original was kept and the edit was saved as a new JPEG copy.</string>
@@ -300,19 +307,6 @@
     <string name="editor_export_size">Size</string>
     <string name="editor_export_size_full">Full</string>
     <string name="editor_export_quality">Quality %1$d</string>
-    <string name="editor_save_as_new_copy">Save as new copy</string>
-    <string name="editor_save_sheet_cloud">Choose how to save the edited photo to your Drive.</string>
-    <string name="editor_save_sheet_synced">Choose how to save the edited photo. Backed-up originals stay in Drive.</string>
-    <string name="editor_save_sheet_device">Choose how to save the edited photo to your device.</string>
-    <string name="editor_save_sheet_cloud_video">Choose how the edit lands back in your Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Choose how to save the edited video. Backed-up originals stay in Drive.</string>
-    <string name="editor_save_sheet_device_video">Choose how to save the edited video to your device.</string>
-    <string name="editor_save_copy_subtitle_cloud">Uploads as a new photo. The original stays in Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Uploads as a new file in Proton Drive. Keeps the original.</string>
-    <string name="editor_save_copy_subtitle_synced">Creates a new file in your gallery AND uploads a paired copy to Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Creates a new file in your gallery.</string>
-    <string name="editor_save_overwrite">Overwrite original</string>
-    <string name="editor_save_overwrite_subtitle_device">Replaces the original in your gallery.</string>
     <string name="editor_saving">Saving…</string>
     <string name="editor_please_wait">Please wait…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -1815,7 +1809,6 @@
     <!-- Video editor -->
     <string name="video_editor_trim">Trim</string>
     <string name="video_editor_rotate">Rotate</string>
-    <string name="video_editor_save_copy">Save as copy</string>
     <string name="video_editor_crop">Crop</string>
     <string name="video_editor_audio">Music</string>
     <string name="video_editor_add_music">Add music</string>
@@ -2009,7 +2002,7 @@
     <string name="rename_sheet_option_local_subtitle">Updates the file in place on your device.</string>
     <string name="rename_sheet_option_copy_title">Save as copy</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Uploads as a new photo. The original stays in Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Creates a new file in Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Creates a new file in the camera folder.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Creates a second copy in Hidden Photos.</string>
     <string name="save_to_library_confirm_title">Save to my library</string>
     <string name="save_to_library_confirm_body_fmt">Copying %1$d items into your library. They\'ll appear in your Photos as soon as the copy finishes.</string>

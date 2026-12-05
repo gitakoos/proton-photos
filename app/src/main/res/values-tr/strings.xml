@@ -186,7 +186,14 @@
     <string name="metadata_editor_cloud_background">Arka planda devam et</string>
 
     <string name="editor_error_load_local">Görüntü açılamadı</string>
-    <string name="editor_saved_as_copy">Bir kopya Photos for Proton\'a kaydedildi</string>
+    <string name="editor_saved_as_copy">Kopya olarak kaydedildi</string>
+    <string name="editor_save_as_copy">Kopya olarak kaydet</string>
+    <string name="editor_replace_original">Orijinali değiştir</string>
+    <string name="editor_replaced">Orijinal değiştirildi</string>
+    <string name="editor_replace_kept_title">Orijinal korundu</string>
+    <string name="editor_replace_kept_original">Kopya olarak kaydedildi. Kopya her albüme eklenemediği için orijinal korundu.</string>
+    <string name="editor_replace_kept_not_replaced">Kopya olarak kaydedildi. Orijinal değiştirilemediği için korundu.</string>
+    <string name="editor_video_replace_coerced_to_copy">Bu video biçimi değiştirilemez. Düzenleme MP4 kopyası olarak kaydedildi ve orijinal korundu.</string>
     <string name="editor_external_load_error">Bu dosya açılamadı</string>
     <string name="editor_saved_as_copy_toast">Orijinal salt okunur, galerine kopya olarak kaydedildi</string>
     <string name="editor_overwrite_coerced_to_copy">Bu dosya biçiminin üzerine yazılamaz. Orijinal korundu ve düzenleme yeni bir JPEG kopyası olarak kaydedildi.</string>
@@ -281,19 +288,6 @@
     <string name="editor_export_size">Boyut</string>
     <string name="editor_export_size_full">Tam</string>
     <string name="editor_export_quality">Kalite %1$d</string>
-    <string name="editor_save_as_new_copy">Yeni kopya olarak kaydet</string>
-    <string name="editor_save_sheet_cloud">Düzenlenen fotoğrafın Drive\'ına nasıl kaydedileceğini seç.</string>
-    <string name="editor_save_sheet_synced">Düzenlenen fotoğrafın nasıl kaydedileceğini seç. Yedeklenen orijinaller Drive\'da kalır.</string>
-    <string name="editor_save_sheet_device">Düzenlenen fotoğrafın cihazına nasıl kaydedileceğini seç.</string>
-    <string name="editor_save_sheet_cloud_video">Düzenlemenin Proton Drive\'ına nasıl geri kaydedileceğini seç.</string>
-    <string name="editor_save_sheet_synced_video">Düzenlenen videonun nasıl kaydedileceğini seç. Yedeklenen orijinaller Drive\'da kalır.</string>
-    <string name="editor_save_sheet_device_video">Düzenlenen videonun cihazına nasıl kaydedileceğini seç.</string>
-    <string name="editor_save_copy_subtitle_cloud">Yeni bir fotoğraf olarak yüklenir. Orijinal Drive\'da kalır.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Proton Drive\'a yeni bir dosya olarak yüklenir. Orijinali korur.</string>
-    <string name="editor_save_copy_subtitle_synced">Galerinde yeni bir dosya oluşturur VE eşleştirilmiş bir kopyayı Drive\'a yükler.</string>
-    <string name="editor_save_copy_subtitle_device">Galerinde yeni bir dosya oluşturur.</string>
-    <string name="editor_save_overwrite">Orijinalin üzerine yaz</string>
-    <string name="editor_save_overwrite_subtitle_device">Galerindeki orijinalin yerine geçer.</string>
     <string name="editor_saving">Kaydediliyor…</string>
     <string name="editor_please_wait">Lütfen bekle…</string>
     <string name="editor_save_cancelled">Kaydetme iptal edildi</string>
@@ -1725,7 +1719,6 @@
 
     <string name="video_editor_trim">Kısalt</string>
     <string name="video_editor_rotate">Döndür</string>
-    <string name="video_editor_save_copy">Kopya olarak kaydet</string>
     <string name="video_editor_crop">Kırp</string>
     <string name="video_editor_audio">Müzik</string>
     <string name="video_editor_add_music">Müzik ekle</string>
@@ -1911,7 +1904,7 @@
     <string name="rename_sheet_option_local_subtitle">Cihazındaki dosyayı yerinde günceller.</string>
     <string name="rename_sheet_option_copy_title">Kopya olarak kaydet</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Yeni bir fotoğraf olarak yükler. Orijinal Drive\'da kalır.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Pictures klasöründe yeni bir dosya oluşturur.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Kamera klasöründe yeni bir dosya oluşturur.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Gizli fotoğraflar içinde ikinci bir kopya oluşturur.</string>
     <string name="save_to_library_confirm_title">Kitaplığıma kaydet</string>
     <string name="save_to_library_confirm_body_fmt">%1$d öğe kitaplığına kopyalanıyor. Kopyalama biter bitmez Fotoğraflar\'da görünecekler.</string>

@@ -501,7 +501,14 @@
     <string name="cd_select_month">Hónap kijelölése</string>
     <string name="cd_select_year">Év kijelölése</string>
     <string name="editor_error_load_local">Nem sikerült betölteni a fotót</string>
-    <string name="editor_saved_as_copy">Egy másolat elmentve a Photos for Proton mappába</string>
+    <string name="editor_saved_as_copy">Mentve másolatként</string>
+    <string name="editor_save_as_copy">Mentés másolatként</string>
+    <string name="editor_replace_original">Eredeti cseréje</string>
+    <string name="editor_replaced">Eredeti lecserélve</string>
+    <string name="editor_replace_kept_title">Az eredeti megmaradt</string>
+    <string name="editor_replace_kept_original">Mentve másolatként. Az eredeti megmaradt, mert a másolatot nem lehetett minden albumhoz hozzáadni.</string>
+    <string name="editor_replace_kept_not_replaced">Mentve másolatként. Az eredeti megmaradt, mert nem sikerült lecserélni.</string>
+    <string name="editor_video_replace_coerced_to_copy">Ez a videóformátum nem cserélhető. A szerkesztés MP4 másolatként mentve, az eredeti megmaradt.</string>
     <string name="editor_external_load_error">A fájl megnyitása sikertelen</string>
     <string name="editor_saved_as_copy_toast">Az eredeti csak olvasható, másolatként mentve a galériába</string>
     <string name="editor_overwrite_coerced_to_copy">Ez a fájlformátum nem írható felül a helyén. Az eredeti megmaradt, a szerkesztés pedig új JPEG-másolatként lett elmentve.</string>
@@ -1012,7 +1019,6 @@
     <!-- Videó szerkesztő -->
     <string name="video_editor_trim">Vágás</string>
     <string name="video_editor_rotate">Forgatás</string>
-    <string name="video_editor_save_copy">Mentés másolatként</string>
     <string name="video_editor_crop">Kivágás</string>
     <string name="video_editor_audio">Zene</string>
     <string name="video_editor_add_music">Zene hozzáadása</string>
@@ -1044,19 +1050,6 @@
     <string name="editor_error_title">Szerkesztőhiba</string>
     <string name="editor_error_title_video">Videószerkesztő-hiba</string>
     <string name="editor_save_edits">Szerkesztések mentése</string>
-    <string name="editor_save_as_new_copy">Mentés új másolatként</string>
-    <string name="editor_save_sheet_cloud">Válaszd ki, hogyan mentsük a szerkesztett fotót a Drive-ra.</string>
-    <string name="editor_save_sheet_synced">Válaszd ki, hogyan mentsük a szerkesztett fotót. A mentett eredetik a Drive-on maradnak.</string>
-    <string name="editor_save_sheet_device">Válaszd ki, hogyan mentsük a szerkesztett fotót az eszközödre.</string>
-    <string name="editor_save_sheet_cloud_video">Válaszd ki, hogyan kerüljön vissza a szerkesztés a Proton Drive-ra.</string>
-    <string name="editor_save_sheet_synced_video">Válaszd ki, hogyan mentsük a szerkesztett videót. A mentett eredetik a Drive-on maradnak.</string>
-    <string name="editor_save_sheet_device_video">Válaszd ki, hogyan mentsük a szerkesztett videót az eszközödre.</string>
-    <string name="editor_save_copy_subtitle_cloud">Új fotóként tölti fel. Az eredeti a Drive-on marad.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Új fájlként tölti fel a Proton Drive-ra. Az eredeti megmarad.</string>
-    <string name="editor_save_copy_subtitle_synced">Új fájlt hoz létre a galériádban, ÉS feltölt egy párosított másolatot a Drive-ra.</string>
-    <string name="editor_save_copy_subtitle_device">Új fájlt hoz létre a galériádban.</string>
-    <string name="editor_save_overwrite">Eredeti felülírása</string>
-    <string name="editor_save_overwrite_subtitle_device">Lecseréli az eredetit a galériádban.</string>
     <string name="editor_saving">Mentés…</string>
     <string name="editor_please_wait">Kérlek, várj…</string>
     <string name="editor_save_cancelled">Mentés megszakítva</string>
@@ -1206,7 +1199,7 @@
     <string name="rename_sheet_option_local_subtitle">Helyben frissíti a fájlt az eszközödön.</string>
     <string name="rename_sheet_option_copy_title">Mentés másolatként</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Új fotóként tölti fel. Az eredeti a Drive-on marad.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Új fájlt hoz létre a Pictures mappában.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Új fájlt hoz létre a kamera mappájában.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Második másolatot hoz létre a Rejtett fotók között.</string>
     <string name="save_to_library_confirm_title">Mentés a könyvtáramba</string>
     <string name="save_to_library_confirm_body_fmt">%1$d elem másolása a könyvtárba. Amint a másolás befejeződik, megjelennek a Fotókban.</string>

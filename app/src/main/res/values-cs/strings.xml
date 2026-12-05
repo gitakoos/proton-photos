@@ -93,7 +93,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Obrázek se nepodařilo načíst</string>
-    <string name="editor_saved_as_copy">Kopie uložena do Photos for Proton</string>
+    <string name="editor_saved_as_copy">Uloženo jako kopie</string>
+    <string name="editor_save_as_copy">Uložit jako kopii</string>
+    <string name="editor_replace_original">Nahradit originál</string>
+    <string name="editor_replaced">Originál nahrazen</string>
+    <string name="editor_replace_kept_title">Originál ponechán</string>
+    <string name="editor_replace_kept_original">Uloženo jako kopie. Originál byl ponechán, protože kopii nebylo možné přidat do všech alb.</string>
+    <string name="editor_replace_kept_not_replaced">Uloženo jako kopie. Originál zůstal zachován, protože ho nebylo možné nahradit.</string>
+    <string name="editor_video_replace_coerced_to_copy">Tento formát videa nelze nahradit. Úprava byla uložena jako kopie MP4 a originál zůstal zachován.</string>
     <string name="editor_external_load_error">Tento soubor se nepodařilo otevřít</string>
     <string name="editor_saved_as_copy_toast">Originál je jen pro čtení, uloženo jako kopie do galerie</string>
     <string name="editor_overwrite_coerced_to_copy">Tento formát souboru nelze přepsat na místě. Originál byl zachován a úprava byla uložena jako nová kopie JPEG.</string>
@@ -139,19 +146,6 @@
     <string name="editor_error_title_video">Chyba editoru videa</string>
     <!-- Save sheet, shared between the photo and video editors where the copy matches. -->
     <string name="editor_save_edits">Uložit úpravy</string>
-    <string name="editor_save_as_new_copy">Uložit jako novou kopii</string>
-    <string name="editor_save_sheet_cloud">Vyberte, jak uložit upravenou fotku na váš Drive.</string>
-    <string name="editor_save_sheet_synced">Vyberte, jak uložit upravenou fotku. Zálohované originály zůstanou na Drive.</string>
-    <string name="editor_save_sheet_device">Vyberte, jak uložit upravenou fotku do zařízení.</string>
-    <string name="editor_save_sheet_cloud_video">Vyberte, jak se úprava vrátí na váš Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Vyberte, jak uložit upravené video. Zálohované originály zůstanou na Drive.</string>
-    <string name="editor_save_sheet_device_video">Vyberte, jak uložit upravené video do zařízení.</string>
-    <string name="editor_save_copy_subtitle_cloud">Nahraje se jako nová fotka. Originál zůstane na Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Nahraje se jako nový soubor na Proton Drive. Originál zůstane zachován.</string>
-    <string name="editor_save_copy_subtitle_synced">Vytvoří nový soubor v galerii A nahraje spárovanou kopii na Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Vytvoří nový soubor ve vaší galerii.</string>
-    <string name="editor_save_overwrite">Přepsat originál</string>
-    <string name="editor_save_overwrite_subtitle_device">Nahradí originál ve vaší galerii.</string>
     <string name="editor_saving">Ukládání…</string>
     <string name="editor_please_wait">Čekejte prosím…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -1287,7 +1281,6 @@
     <!-- Video editor -->
     <string name="video_editor_trim">Střih</string>
     <string name="video_editor_rotate">Otočit</string>
-    <string name="video_editor_save_copy">Uložit jako kopii</string>
     <string name="video_editor_crop">Oříznout</string>
     <string name="video_editor_audio">Hudba</string>
     <string name="video_editor_add_music">Přidat hudbu</string>
@@ -1466,7 +1459,7 @@
     <string name="rename_sheet_option_local_subtitle">Aktualizuje soubor přímo ve vašem zařízení.</string>
     <string name="rename_sheet_option_copy_title">Uložit jako kopii</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Nahraje se jako nová fotka. Originál zůstane na Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Vytvoří nový soubor v Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Vytvoří nový soubor ve složce fotoaparátu.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Vytvoří druhou kopii ve Skrytých fotkách.</string>
     <string name="save_to_library_confirm_title">Uložit do mé knihovny</string>
     <string name="save_to_library_confirm_body_fmt">Kopírování %1$d položek do vaší knihovny. Objeví se ve vašich fotkách, jakmile se kopírování dokončí.</string>

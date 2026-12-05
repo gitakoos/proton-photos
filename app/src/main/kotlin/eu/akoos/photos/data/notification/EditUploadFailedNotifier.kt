@@ -33,8 +33,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Tells the user that the edit of a photo or video they only have in Drive was not uploaded, or that an
- * edited copy did not make it into the album it was edited from.
+ * Tells the user that the edit of a photo or video they only have in Drive was not uploaded, that an
+ * edited copy did not make it into the album it was edited from, or that a replace kept the original.
  *
  * The editor reports such a save as done the moment the upload starts, so a failure arrives long
  * after the screen is gone and has nowhere else to be seen. Its own channel, so the notice can be
@@ -59,6 +59,16 @@ class EditUploadFailedNotifier @Inject constructor(
         id = NotificationIds.EDIT_ALBUM_ADD_FAILED,
         title = context.getString(R.string.edit_album_add_failed_title),
         text = context.getString(R.string.edit_album_add_failed_text),
+    )
+
+    /** A Replace the original saved the edit as a copy instead: [albumMissed] when the copy missed one of the
+     *  original's albums, otherwise the original could not be replaced (its trash was refused). */
+    fun notifyOriginalKept(albumMissed: Boolean) = post(
+        id = NotificationIds.EDIT_ALBUM_ADD_FAILED,
+        title = context.getString(R.string.editor_replace_kept_title),
+        text = context.getString(
+            if (albumMissed) R.string.editor_replace_kept_original else R.string.editor_replace_kept_not_replaced,
+        ),
     )
 
     private fun post(id: Int, title: String, text: String) {

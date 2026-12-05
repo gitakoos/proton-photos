@@ -478,7 +478,14 @@
     <string name="cd_select_month">Sélectionner ce mois</string>
     <string name="cd_select_year">Sélectionner cette année</string>
     <string name="editor_error_load_local">Impossible de charger l\'image</string>
-    <string name="editor_saved_as_copy">Une copie a été enregistrée dans Photos for Proton</string>
+    <string name="editor_saved_as_copy">Enregistré comme copie</string>
+    <string name="editor_save_as_copy">Enregistrer une copie</string>
+    <string name="editor_replace_original">Remplacer l\'original</string>
+    <string name="editor_replaced">Original remplacé</string>
+    <string name="editor_replace_kept_title">Original conservé</string>
+    <string name="editor_replace_kept_original">Enregistré comme copie. L\'original a été conservé, car la copie n\'a pas pu être ajoutée à tous les albums.</string>
+    <string name="editor_replace_kept_not_replaced">Enregistré comme copie. L\'original a été conservé, car il n\'a pas pu être remplacé.</string>
+    <string name="editor_video_replace_coerced_to_copy">Ce format vidéo ne peut pas être remplacé. La modification a été enregistrée comme copie MP4 et l\'original a été conservé.</string>
     <string name="editor_external_load_error">Impossible d\'ouvrir ce fichier</string>
     <string name="editor_saved_as_copy_toast">L\'original est en lecture seule, enregistré comme copie dans votre galerie</string>
     <string name="editor_overwrite_coerced_to_copy">Ce format de fichier ne peut pas être remplacé sur place. L\'original a été conservé et la modification enregistrée comme une nouvelle copie JPEG.</string>
@@ -990,7 +997,6 @@
     <!-- Éditeur vidéo -->
     <string name="video_editor_trim">Rogner</string>
     <string name="video_editor_rotate">Pivoter</string>
-    <string name="video_editor_save_copy">Enregistrer une copie</string>
     <string name="video_editor_crop">Recadrer</string>
     <string name="video_editor_audio">Musique</string>
     <string name="video_editor_add_music">Ajouter de la musique</string>
@@ -1022,19 +1028,6 @@
     <string name="editor_error_title">Erreur de l\'éditeur</string>
     <string name="editor_error_title_video">Erreur de l\'éditeur vidéo</string>
     <string name="editor_save_edits">Enregistrer les modifications</string>
-    <string name="editor_save_as_new_copy">Enregistrer comme nouvelle copie</string>
-    <string name="editor_save_sheet_cloud">Choisissez comment enregistrer la photo modifiée dans votre Drive.</string>
-    <string name="editor_save_sheet_synced">Choisissez comment enregistrer la photo modifiée. Les originaux sauvegardés restent dans Drive.</string>
-    <string name="editor_save_sheet_device">Choisissez comment enregistrer la photo modifiée sur votre appareil.</string>
-    <string name="editor_save_sheet_cloud_video">Choisissez comment la modification revient dans votre Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Choisissez comment enregistrer la vidéo modifiée. Les originaux sauvegardés restent dans Drive.</string>
-    <string name="editor_save_sheet_device_video">Choisissez comment enregistrer la vidéo modifiée sur votre appareil.</string>
-    <string name="editor_save_copy_subtitle_cloud">Téléversée comme nouvelle photo. L\'original reste dans Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Téléversée comme nouveau fichier dans Proton Drive. L\'original est conservé.</string>
-    <string name="editor_save_copy_subtitle_synced">Crée un nouveau fichier dans votre galerie ET téléverse une copie associée dans Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Crée un nouveau fichier dans votre galerie.</string>
-    <string name="editor_save_overwrite">Remplacer l\'original</string>
-    <string name="editor_save_overwrite_subtitle_device">Remplace l\'original dans votre galerie.</string>
     <string name="editor_saving">Enregistrement…</string>
     <string name="editor_please_wait">Veuillez patienter…</string>
     <string name="editor_save_cancelled">Enregistrement annulé</string>
@@ -1185,7 +1178,7 @@
     <string name="rename_sheet_option_local_subtitle">Met à jour le fichier directement sur votre appareil.</string>
     <string name="rename_sheet_option_copy_title">Enregistrer comme copie</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Téléverse comme nouvelle photo. L\'original reste dans Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Crée un nouveau fichier dans Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Crée un nouveau fichier dans le dossier de l\'appareil photo.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Crée une deuxième copie dans Photos masquées.</string>
     <string name="save_to_library_confirm_title">Enregistrer dans ma bibliothèque</string>
     <string name="save_to_library_confirm_body_fmt">%1$d éléments seront copiés dans votre bibliothèque. Ils apparaîtront dans vos Photos dès que la copie sera terminée.</string>

@@ -306,6 +306,38 @@ class PhotoLabelRepositoryTest {
         assertEquals(listOf(URI), eu.akoos.photos.presentation.gallery.LabelFilter.apply(items, filter, index).map { it.stableId })
     }
 
+    @Test
+    fun `copying labels gives the copy the original's labels and leaves the original's`() = runTest {
+        primary.value = ACCOUNT
+        repo.setLabels(URI, listOf("beach"))
+        repo.setLabels(LINK, listOf("sun"))
+
+        repo.copyLabels(listOf(URI, LINK), LINK_2)
+
+        assertEquals(listOf("beach", "sun"), labels(LINK_2, ACCOUNT.id).sorted())
+        assertEquals(listOf("beach"), labels(URI, ACCOUNT.id))
+        assertEquals(listOf("sun"), labels(LINK, ACCOUNT.id))
+    }
+
+    @Test
+    fun `copying labels onto the original itself changes nothing`() = runTest {
+        primary.value = ACCOUNT
+        repo.setLabels(URI, listOf("beach"))
+
+        repo.copyLabels(listOf(URI), URI)
+
+        assertEquals(listOf("beach"), labels(URI, ACCOUNT.id))
+    }
+
+    @Test
+    fun `a guest's labels are copied under the local owner`() = runTest {
+        repo.setLabels(URI, listOf("beach"))
+
+        repo.copyLabels(listOf(URI), URI_2)
+
+        assertEquals(listOf("beach"), labels(URI_2, GUEST))
+    }
+
     private companion object {
         val ACCOUNT = UserId("account-1")
         const val GUEST = PhotoLocationEntity.LOCAL_USER

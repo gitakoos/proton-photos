@@ -139,6 +139,15 @@ class CloudPhotoReplacementTest {
     }
 
     @Test
+    fun `a refused trash is not reported as a missed album`() = runTest {
+        cloud.refuseTrash = setOf("orig")
+
+        val result = replacement.replace(userId, photo, passThrough()) as CloudPhotoReplacement.Result.Failed
+
+        assertFalse(result.albumMissed)
+    }
+
+    @Test
     fun `a preparation that only reads gets a private copy of the downloaded file, removed after`() = runTest {
         var read: ByteArray? = null
         var source: File? = null
@@ -213,6 +222,7 @@ class CloudPhotoReplacementTest {
         })
 
         assertTrue(result is CloudPhotoReplacement.Result.Failed)
+        assertTrue((result as CloudPhotoReplacement.Result.Failed).albumMissed)
         assertFalse(cloud.callLog.contains("DELETE"))
         assertTrue(cloud.photos.value.any { it.linkId == "orig" })
     }

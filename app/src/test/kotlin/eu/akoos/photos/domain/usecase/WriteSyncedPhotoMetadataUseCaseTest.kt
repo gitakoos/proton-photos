@@ -610,6 +610,102 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         assertEquals(cloud.uploadedLinkIds.single(), row.cloudFileId)
     }
 
+    private fun editedUpload(file: File) = WriteSyncedPhotoMetadataUseCase.EditedUpload(
+        file = file,
+        item = eu.akoos.photos.domain.entity.LocalMediaItem(
+            uri = android.net.Uri.fromFile(file).toString(),
+            dateTaken = originalCaptureSec * 1000L,
+            displayName = "IMG_1234.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = 11L,
+            bucketName = null,
+        ),
+        xAttr = UploadXAttrMetadata(),
+        sha1 = "uploaded-sha1",
+        deviceSha1 = "device-sha1",
+        deviceSizeBytes = 4096L,
+    )
+
+    @Test
+    fun `a replaced synced photo uploads the edit, re-adds its albums, re-pairs the device file and trashes the original last`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        cloud.albumIdsByPhoto = mapOf("orig" to setOf("albumA"))
+        val deviceUri = "content://media/42"
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash").copy(sizeBytes = 2048L))
+        val file = File.createTempFile("edit", ".jpg").apply { writeBytes("edited".toByteArray()) }
+
+        val result = useCase.replaceWithEdit(original, deviceUri, editedUpload(file))
+        file.delete()
+
+        assertEquals(WriteSyncedPhotoMetadataUseCase.Result.Success, result)
+        val newLinkId = cloud.uploadedLinkIds.single()
+        assertEquals(android.net.Uri.fromFile(file).toString(), cloud.uploadedUris.single())
+        assertEquals(listOf(newLinkId), cloud.albumMembers("albumA"))
+        assertEquals(listOf("UPLOAD", "ADD:albumA", "DELETE"), cloud.callLog)
+        assertTrue(cloud.photos.value.none { it.linkId == "orig" })
+        val row = sync.getByUri(deviceUri)!!
+        assertEquals(SyncStatus.SYNCED, row.status)
+        assertEquals(newLinkId, row.cloudFileId)
+        assertEquals(4096L, row.sizeBytes)
+        assertEquals("device-sha1", sync.originalHashes[deviceUri])
+    }
+
+    @Test
+    fun `a replaced synced photo that misses an album keeps the original and the device file on it`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        cloud.albumIdsByPhoto = mapOf("orig" to setOf("shared"))
+        cloud.refusingAlbums += "shared"
+        val deviceUri = "content://media/42"
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash"))
+        val file = File.createTempFile("edit", ".jpg").apply { writeBytes("edited".toByteArray()) }
+
+        val result = useCase.replaceWithEdit(original, deviceUri, editedUpload(file))
+        file.delete()
+
+        val failed = result as WriteSyncedPhotoMetadataUseCase.Result.Failed
+        assertEquals(cloud.uploadedLinkIds.single(), failed.copyLinkId)
+        assertTrue(failed.albumMissed)
+        assertFalse(cloud.callLog.contains("DELETE"))
+        assertTrue(cloud.photos.value.any { it.linkId == "orig" })
+        val row = sync.getByUri(deviceUri)!!
+        assertEquals(SyncStatus.SYNCED, row.status)
+        assertEquals("orig", row.cloudFileId)
+        assertNull(sync.originalHashes[deviceUri])
+    }
+
+    @Test
+    fun `a replace whose album list cannot be read uploads nothing and leaves the row on the original`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        cloud.albumIdsByPhoto = mapOf("orig" to setOf("albumA"))
+        cloud.failVerifiedAlbumIdsOnce = true
+        val deviceUri = "content://media/42"
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash"))
+        val file = File.createTempFile("edit", ".jpg").apply { writeBytes("edited".toByteArray()) }
+
+        val result = useCase.replaceWithEdit(original, deviceUri, editedUpload(file))
+        file.delete()
+
+        assertTrue(result is WriteSyncedPhotoMetadataUseCase.Result.Failed)
+        assertTrue(cloud.callLog.isEmpty())
+        assertEquals(syncedRow(deviceUri, "orig", localHash = "old-hash"), sync.getByUri(deviceUri))
+    }
+
+    @Test
+    fun `a replace of a photo with no sync row uploads nothing`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        val file = File.createTempFile("edit", ".jpg").apply { writeBytes("edited".toByteArray()) }
+
+        val result = useCase.replaceWithEdit(original, "content://media/42", editedUpload(file))
+        file.delete()
+
+        assertTrue(result is WriteSyncedPhotoMetadataUseCase.Result.Failed)
+        assertTrue(cloud.callLog.isEmpty())
+    }
+
     /** Records the arguments each xAttr build receives and returns a canned xAttr, so the orchestration
      *  is exercised without a real Android EXIF read. */
     private class FakeExifRewriter(
@@ -676,6 +772,12 @@ class WriteSyncedPhotoMetadataUseCaseTest {
 
         override suspend fun clearQueuedForSynced(localUri: String) {
             rows[localUri]?.let { rows[localUri] = it.copy(queued = false, queueSource = null) }
+        }
+
+        val originalHashes = mutableMapOf<String, String?>()
+
+        override suspend fun setOriginalHash(localUri: String, originalHash: String?) {
+            originalHashes[localUri] = originalHash
         }
 
         // ── Unused members: never reached by the use case under test ─────────────────────

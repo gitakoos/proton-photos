@@ -94,7 +94,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Slike ni bilo mogoče naložiti</string>
-    <string name="editor_saved_as_copy">Kopija je shranjena v Photos for Proton</string>
+    <string name="editor_saved_as_copy">Shranjeno kot kopija</string>
+    <string name="editor_save_as_copy">Shranite kot kopijo</string>
+    <string name="editor_replace_original">Zamenjajte izvirnik</string>
+    <string name="editor_replaced">Izvirnik je zamenjan</string>
+    <string name="editor_replace_kept_title">Izvirnik je ohranjen</string>
+    <string name="editor_replace_kept_original">Shranjeno kot kopija. Izvirnik je ohranjen, ker kopije ni bilo mogoče dodati v vse albume.</string>
+    <string name="editor_replace_kept_not_replaced">Shranjeno kot kopija. Izvirnik je ohranjen, ker ga ni bilo mogoče zamenjati.</string>
+    <string name="editor_video_replace_coerced_to_copy">Te oblike videa ni mogoče zamenjati. Urejanje je shranjeno kot kopija MP4, izvirnik je ohranjen.</string>
     <string name="editor_external_load_error">Te datoteke ni bilo mogoče odpreti</string>
     <string name="editor_saved_as_copy_toast">Izvirnik je samo za branje, shranjeno kot kopija v vašo galerijo</string>
     <string name="editor_overwrite_coerced_to_copy">Te vrste datoteke ni mogoče prepisati na mestu. Izvirnik je ohranjen, urejanje pa je shranjeno kot nova kopija JPEG.</string>
@@ -140,19 +147,6 @@
     <string name="editor_error_title_video">Napaka urejevalnika videa</string>
     <!-- Save sheet, shared between the photo and video editors where the copy matches. -->
     <string name="editor_save_edits">Shranite spremembe</string>
-    <string name="editor_save_as_new_copy">Shranite kot novo kopijo</string>
-    <string name="editor_save_sheet_cloud">Izberite, kako shraniti urejeno fotografijo v vaš Drive.</string>
-    <string name="editor_save_sheet_synced">Izberite, kako shraniti urejeno fotografijo. Varnostno kopirani izvirniki ostanejo v Drive.</string>
-    <string name="editor_save_sheet_device">Izberite, kako shraniti urejeno fotografijo v napravo.</string>
-    <string name="editor_save_sheet_cloud_video">Izberite, kako naj urejena različica pristane v vašem Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Izberite, kako shraniti urejeni videoposnetek. Varnostno kopirani izvirniki ostanejo v Drive.</string>
-    <string name="editor_save_sheet_device_video">Izberite, kako shraniti urejeni videoposnetek v napravo.</string>
-    <string name="editor_save_copy_subtitle_cloud">Naloži se kot nova fotografija. Izvirnik ostane v Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Naloži se kot nova datoteka v Proton Drive. Izvirnik ostane.</string>
-    <string name="editor_save_copy_subtitle_synced">Ustvari novo datoteko v vaši galeriji IN naloži povezano kopijo v Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Ustvari novo datoteko v vaši galeriji.</string>
-    <string name="editor_save_overwrite">Prepišite izvirnik</string>
-    <string name="editor_save_overwrite_subtitle_device">Zamenja izvirnik v vaši galeriji.</string>
     <string name="editor_saving">Shranjevanje…</string>
     <string name="editor_please_wait">Počakajte…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -1288,7 +1282,6 @@
     <!-- Video editor -->
     <string name="video_editor_trim">Rezanje</string>
     <string name="video_editor_rotate">Zasukajte</string>
-    <string name="video_editor_save_copy">Shranite kot kopijo</string>
     <string name="video_editor_crop">Obrežite</string>
     <string name="video_editor_audio">Glasba</string>
     <string name="video_editor_add_music">Dodajte glasbo</string>
@@ -1467,7 +1460,7 @@
     <string name="rename_sheet_option_local_subtitle">Posodobi datoteko na mestu v vaši napravi.</string>
     <string name="rename_sheet_option_copy_title">Shranite kot kopijo</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Naloži se kot nova fotografija. Izvirnik ostane v Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Ustvari novo datoteko v Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Ustvari novo datoteko v mapi kamere.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Ustvari drugo kopijo v Skritih fotografijah.</string>
     <string name="save_to_library_confirm_title">Shranite v mojo knjižnico</string>
     <string name="save_to_library_confirm_body_fmt">Kopiranje %1$d elementov v vašo knjižnico. V vaših Fotografijah se prikažejo, takoj ko se kopiranje konča.</string>

@@ -93,7 +93,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Nie udało się wczytać obrazu</string>
-    <string name="editor_saved_as_copy">Zapisano kopię w Photos for Proton</string>
+    <string name="editor_saved_as_copy">Zapisano jako kopię</string>
+    <string name="editor_save_as_copy">Zapisz jako kopię</string>
+    <string name="editor_replace_original">Zastąp oryginał</string>
+    <string name="editor_replaced">Zastąpiono oryginał</string>
+    <string name="editor_replace_kept_title">Zachowano oryginał</string>
+    <string name="editor_replace_kept_original">Zapisano jako kopię. Oryginał zachowano, ponieważ kopii nie udało się dodać do wszystkich albumów.</string>
+    <string name="editor_replace_kept_not_replaced">Zapisano jako kopię. Oryginał zachowano, ponieważ nie udało się go zastąpić.</string>
+    <string name="editor_video_replace_coerced_to_copy">Tego formatu wideo nie można zastąpić. Edycję zapisano jako kopię MP4, a oryginał zachowano.</string>
     <string name="editor_external_load_error">Nie udało się otworzyć tego pliku</string>
     <string name="editor_saved_as_copy_toast">Oryginał jest tylko do odczytu, zapisano jako kopię w galerii</string>
     <string name="editor_overwrite_coerced_to_copy">Tego formatu pliku nie można nadpisać w miejscu. Oryginał został zachowany, a zmiany zapisano jako nową kopię JPEG.</string>
@@ -139,19 +146,6 @@
     <string name="editor_error_title_video">Błąd edytora wideo</string>
     <!-- Save sheet, shared between the photo and video editors where the copy matches. -->
     <string name="editor_save_edits">Zapisz zmiany</string>
-    <string name="editor_save_as_new_copy">Zapisz jako nową kopię</string>
-    <string name="editor_save_sheet_cloud">Wybierz, jak zapisać edytowane zdjęcie w Drive.</string>
-    <string name="editor_save_sheet_synced">Wybierz, jak zapisać edytowane zdjęcie. Skopiowane oryginały pozostają w Drive.</string>
-    <string name="editor_save_sheet_device">Wybierz, jak zapisać edytowane zdjęcie na urządzeniu.</string>
-    <string name="editor_save_sheet_cloud_video">Wybierz, jak edycja trafi z powrotem do Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Wybierz, jak zapisać edytowany film. Skopiowane oryginały pozostają w Drive.</string>
-    <string name="editor_save_sheet_device_video">Wybierz, jak zapisać edytowany film na urządzeniu.</string>
-    <string name="editor_save_copy_subtitle_cloud">Wysyła jako nowe zdjęcie. Oryginał pozostaje w Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Wysyła jako nowy plik w Proton Drive. Zachowuje oryginał.</string>
-    <string name="editor_save_copy_subtitle_synced">Tworzy nowy plik w galerii ORAZ wysyła powiązaną kopię do Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Tworzy nowy plik w galerii.</string>
-    <string name="editor_save_overwrite">Zastąp oryginał</string>
-    <string name="editor_save_overwrite_subtitle_device">Zastępuje oryginał w galerii.</string>
     <string name="editor_saving">Zapisywanie…</string>
     <string name="editor_please_wait">Poczekaj…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -1287,7 +1281,6 @@
     <!-- Video editor -->
     <string name="video_editor_trim">Przytnij</string>
     <string name="video_editor_rotate">Obróć</string>
-    <string name="video_editor_save_copy">Zapisz jako kopię</string>
     <string name="video_editor_crop">Kadruj</string>
     <string name="video_editor_audio">Muzyka</string>
     <string name="video_editor_add_music">Dodaj muzykę</string>
@@ -1466,7 +1459,7 @@
     <string name="rename_sheet_option_local_subtitle">Aktualizuje plik w miejscu na Twoim urządzeniu.</string>
     <string name="rename_sheet_option_copy_title">Zapisz jako kopię</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Wysyła jako nowe zdjęcie. Oryginał pozostaje w Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Tworzy nowy plik w Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Tworzy nowy plik w folderze aparatu.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Tworzy drugą kopię w Ukrytych zdjęciach.</string>
     <string name="save_to_library_confirm_title">Zapisz w mojej bibliotece</string>
     <string name="save_to_library_confirm_body_fmt">Kopiowanie %1$d elementów do Twojej biblioteki. Pojawią się w Zdjęciach, gdy tylko kopiowanie się zakończy.</string>

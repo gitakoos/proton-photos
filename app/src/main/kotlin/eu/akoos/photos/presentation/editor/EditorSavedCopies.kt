@@ -25,7 +25,6 @@ package eu.akoos.photos.presentation.editor
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.MediaStore
-import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,9 +88,3 @@ internal fun recordDeviceEditCopy(resolver: ContentResolver, sourceKeys: Set<Str
     }.getOrNull() ?: (null to null)
     EditorSavedCopies.record(sourceKeys, copyUri.toString(), copyIsLocal = true, copyName = name, copyMimeType = mime)
 }
-
-/** Whether [linkId] went into the album: the call returned and did not report that link as failed. */
-internal fun albumAddSucceeded(
-    outcome: Result<DrivePhotoRepository.AddPhotosToAlbumResult>,
-    linkId: String,
-): Boolean = outcome.getOrNull()?.let { linkId !in it.failedLinkIds } ?: false

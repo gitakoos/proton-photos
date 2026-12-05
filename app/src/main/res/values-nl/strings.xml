@@ -91,7 +91,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Kon de afbeelding niet laden</string>
-    <string name="editor_saved_as_copy">Kopie opgeslagen in Photos for Proton</string>
+    <string name="editor_saved_as_copy">Opgeslagen als kopie</string>
+    <string name="editor_save_as_copy">Opslaan als kopie</string>
+    <string name="editor_replace_original">Origineel vervangen</string>
+    <string name="editor_replaced">Het origineel is vervangen</string>
+    <string name="editor_replace_kept_title">Origineel behouden</string>
+    <string name="editor_replace_kept_original">Opgeslagen als kopie. Het origineel is behouden omdat de kopie niet aan elk album kon worden toegevoegd.</string>
+    <string name="editor_replace_kept_not_replaced">Opgeslagen als kopie. Het origineel is bewaard omdat het niet kon worden vervangen.</string>
+    <string name="editor_video_replace_coerced_to_copy">Dit videoformaat kan niet worden vervangen. De bewerking is opgeslagen als MP4-kopie en het origineel is behouden.</string>
     <string name="editor_external_load_error">Kon dat bestand niet openen</string>
     <string name="editor_saved_as_copy_toast">Origineel is alleen-lezen, als kopie opgeslagen in je galerij</string>
     <string name="editor_overwrite_coerced_to_copy">Dit bestandsformaat kan niet direct worden overschreven. Het origineel is behouden en de bewerking is opgeslagen als een nieuwe JPEG-kopie.</string>
@@ -1043,7 +1050,6 @@
     <!-- Video editor -->
     <string name="video_editor_trim">Inkorten</string>
     <string name="video_editor_rotate">Draaien</string>
-    <string name="video_editor_save_copy">Opslaan als kopie</string>
     <string name="video_editor_crop">Bijsnijden</string>
     <string name="video_editor_audio">Muziek</string>
     <string name="video_editor_add_music">Muziek toevoegen</string>
@@ -1075,19 +1081,6 @@
     <string name="editor_error_title">Editorfout</string>
     <string name="editor_error_title_video">Video-editorfout</string>
     <string name="editor_save_edits">Bewerkingen opslaan</string>
-    <string name="editor_save_as_new_copy">Opslaan als nieuwe kopie</string>
-    <string name="editor_save_sheet_cloud">Kies hoe je de bewerkte foto in je Drive opslaat.</string>
-    <string name="editor_save_sheet_synced">Kies hoe je de bewerkte foto opslaat. Geback-upte originelen blijven in Drive.</string>
-    <string name="editor_save_sheet_device">Kies hoe je de bewerkte foto op je apparaat opslaat.</string>
-    <string name="editor_save_sheet_cloud_video">Kies hoe de bewerking terugkomt in je Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Kies hoe je de bewerkte video opslaat. Geback-upte originelen blijven in Drive.</string>
-    <string name="editor_save_sheet_device_video">Kies hoe je de bewerkte video op je apparaat opslaat.</string>
-    <string name="editor_save_copy_subtitle_cloud">Wordt geüpload als nieuwe foto. Het origineel blijft in Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Wordt geüpload als nieuw bestand in Proton Drive. Het origineel blijft behouden.</string>
-    <string name="editor_save_copy_subtitle_synced">Maakt een nieuw bestand in je galerij EN uploadt een gekoppelde kopie naar Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Maakt een nieuw bestand in je galerij.</string>
-    <string name="editor_save_overwrite">Origineel overschrijven</string>
-    <string name="editor_save_overwrite_subtitle_device">Vervangt het origineel in je galerij.</string>
     <string name="editor_saving">Opslaan…</string>
     <string name="editor_please_wait">Even geduld…</string>
     <string name="editor_save_cancelled">Opslaan geannuleerd</string>
@@ -1194,7 +1187,7 @@
     <string name="rename_sheet_option_local_subtitle">Werkt het bestand ter plaatse bij op je apparaat.</string>
     <string name="rename_sheet_option_copy_title">Opslaan als kopie</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Uploadt als een nieuwe foto. Het origineel blijft in Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Maakt een nieuw bestand aan in Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Maakt een nieuw bestand aan in de cameramap.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Maakt een tweede kopie aan in Verborgen foto\'s.</string>
     <string name="save_to_library_confirm_title">Opslaan in mijn bibliotheek</string>
     <string name="save_to_library_confirm_body_fmt">%1$d items worden naar je bibliotheek gekopieerd. Ze verschijnen in je Foto\'s zodra het kopiëren klaar is.</string>

@@ -183,16 +183,16 @@ class CompressCloudPhotoUseCase @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Free space kept on top of the download and its copy. */
-        const val MIN_FREE_BYTES = 500L * 1024 * 1024
+        private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
         /** Photos the compression worker runs at once, each needing its own room. */
-        const val PARALLEL_PHOTOS = 2
+        private const val PARALLEL_PHOTOS = 2
 
         /** Drive PhotoTags of photos left as they are: Live Photos (3), Motion Photos (4), bursts (7),
          *  panoramas (8) and RAW (9). */
-        val KEEP_AS_IS_TAGS = setOf(3, 4, 7, 8, 9)
+        private val KEEP_AS_IS_TAGS = setOf(3, 4, 7, 8, 9)
 
         /** Drive PhotoTags the server set on the original that the copy is sent with: selfies (5) and
          *  portraits (6). Favourite (0) is carried by its own call; screenshots and videos are re-detected. */

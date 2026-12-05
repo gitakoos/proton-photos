@@ -29,12 +29,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.entity.QueueSource
+import eu.akoos.photos.domain.entity.SyncState
 import eu.akoos.photos.domain.entity.LinkBasis
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.util.isTransientApiError
 import eu.akoos.photos.data.hidden.CopyNotHiddenException
+import eu.akoos.photos.data.repository.drive.UploadXAttrMetadata
+import me.proton.core.domain.entity.UserId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -82,12 +85,13 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
          *  failure not built from a classified network error stays permanent. [copyLinkId] is the
          *  corrected copy already on Drive that the device file is not paired with, null when there is none.
          *  [copyNotHidden] says the copy of a hidden photo could not be kept hidden, [reason] then being the
-         *  line shown to the user. */
+         *  line shown to the user. [albumMissed] says the copy missed one of the original's albums. */
         data class Failed(
             val reason: String,
             val transient: Boolean = false,
             val copyLinkId: String? = null,
             val copyNotHidden: Boolean = false,
+            val albumMissed: Boolean = false,
         ) : Result
     }
 
@@ -175,6 +179,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
                     transient = anyTransientAlbumMiss,
                     // A run stopped after the re-pair left the device file on the copy, which must then stay.
                     copyLinkId = resumeUploadedLinkId.takeIf { resumeExisting.cloudFileId != it },
+                    albumMissed = true,
                 )
             }
 
@@ -204,29 +209,6 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
 
         val existing = syncStateRepo.getByUri(deviceUri)
             ?: return@withContext Result.Failed("no sync row for device file")
-
-        // restore() puts the row back to a safe SYNCED state on the ORIGINAL link, with the ORIGINAL
-        // hash, and clears the queued flag. This is the correct failure restore because reconcile and
-        // the upload selector LEAVE SYNCED rows ALONE:
-        //  - ReconcileSyncStateUseCase pairs by the STORED localHash and only recomputes it when it is
-        //    empty (post-reinstall). It re-hashes a SYNCED row's device file only when the file's size no
-        //    longer matches the row, and even then keeps the row SYNCED on its link and never re-uploads
-        //    it: bytes that match neither the stored hash nor the cloud copy, and that this process did not
-        //    rewrite through LocalOverwriteGuard, only lose the row's backedUpAtMs. LOCAL_MODIFIED is never
-        //    assigned anywhere (SyncStatus.kt:29 defines it, nothing sets it).
-        //  - The SYNCED-demotion pass (ReconcileSyncStateUseCase.kt:302-329) only demotes on the cloud
-        //    copy going missing from the listing (→ LOCAL_ONLY) or the local file going missing
-        //    (→ CLOUD_ONLY); neither fires here since the old cloud copy is never trashed on a failure
-        //    and the device file always exists.
-        //  - The upload selector claims only "LOCAL_ONLY AND queued" rows (SyncStateDao.kt:65-66, 157-158).
-        // So restoring to SYNCED(oldLinkId) with the queue cleared means no selector ever picks the row
-        // up: no re-upload, hence NO duplicate. The edit simply did not take on the cloud and stays
-        // retryable. (localHash is left as the original; a later reconcile that re-hashes the edited bytes
-        // still matches oldLinkId by id, so the row stays SYNCED and is never re-uploaded.)
-        suspend fun restore() {
-            syncStateRepo.upsert(existing.copy(status = SyncStatus.SYNCED), userId)
-            syncStateRepo.clearQueuedForSynced(deviceUri)
-        }
 
         // 3. Hash the device bytes now: the local path already wrote the edited EXIF in place, so this
         //    is the content that will reach Drive (its ContentHash is derived from these bytes).
@@ -275,6 +257,101 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             duration = xAttr.durationMillis ?: cloudPhoto.durationMs ?: 0L,
         )
 
+        replaceCloudCopy(
+            userId, cloudPhoto, deviceUri, existing, albumIds, item, uploadUri = deviceUri, xAttr = xAttr, sha1 = sha1,
+            deviceSha1 = null, deviceSizeBytes = item.sizeBytes, onPhase = onPhase, onUploaded = onUploaded,
+        )
+    }
+
+    /** An edit of a synced photo's device file, ready to go to Drive: [file] holds the bytes to upload (the
+     *  device file put through the upload strip), described by [item] and [xAttr] and hashed to [sha1].
+     *  [deviceSha1] and [deviceSizeBytes] describe the device file it was made from. */
+    data class EditedUpload(
+        val file: java.io.File,
+        val item: LocalMediaItem,
+        val xAttr: UploadXAttrMetadata,
+        val sha1: String,
+        val deviceSha1: String,
+        val deviceSizeBytes: Long,
+    )
+
+    /**
+     * Replaces [cloudPhoto] with [upload], the edit already written over the device file at [deviceUri] that
+     * is paired with it: the same upload, album re-add, re-pair, carry-over and trash of the old Drive copy as
+     * a date or place edit, with the device row moved to the new link so the device file is not uploaded again.
+     */
+    suspend fun replaceWithEdit(
+        cloudPhoto: CloudPhoto,
+        deviceUri: String,
+        upload: EditedUpload,
+    ): Result = withContext(Dispatchers.IO) {
+        val userId = accountManager.getPrimaryUserId().first()
+            ?: return@withContext Result.Failed("not signed in")
+        val existing = syncStateRepo.getByUri(deviceUri)
+            ?: return@withContext Result.Failed("no sync row for device file")
+        val albumIds = try {
+            cloudRepo.getVerifiedAlbumIdsByPhoto(userId)[cloudPhoto.linkId].orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@withContext Result.Failed(
+                "could not read album membership: ${e.message}",
+                transient = isTransientApiError(e),
+            )
+        }
+        replaceCloudCopy(
+            userId, cloudPhoto, deviceUri, existing, albumIds, upload.item,
+            uploadUri = Uri.fromFile(upload.file).toString(), xAttr = upload.xAttr, sha1 = upload.sha1,
+            deviceSha1 = upload.deviceSha1, deviceSizeBytes = upload.deviceSizeBytes, onPhase = null, onUploaded = null,
+        )
+    }
+
+    /**
+     * Steps 6 to 10 of a synced replacement: the device row held while [item] is uploaded from [uploadUri],
+     * the new link re-added to [albumIds], the row re-paired to it, the rest carried over, and the old Drive
+     * copy trashed last. [sha1] is the uploaded bytes' hash; [deviceSha1], when the upload is not the device
+     * file itself, records the device bytes that copy was made from, and [deviceSizeBytes] is the device
+     * file's length the row is measured against.
+     */
+    private suspend fun replaceCloudCopy(
+        userId: UserId,
+        cloudPhoto: CloudPhoto,
+        deviceUri: String,
+        existing: SyncState,
+        albumIds: Set<String>,
+        item: LocalMediaItem,
+        uploadUri: String,
+        xAttr: UploadXAttrMetadata,
+        sha1: String,
+        deviceSha1: String?,
+        deviceSizeBytes: Long,
+        onPhase: ((CloudSavePhase) -> Unit)?,
+        onUploaded: (suspend (String) -> Unit)?,
+    ): Result {
+        val oldLinkId = cloudPhoto.linkId
+        // restore() puts the row back to a safe SYNCED state on the ORIGINAL link, with the ORIGINAL
+        // hash, and clears the queued flag. This is the correct failure restore because reconcile and
+        // the upload selector LEAVE SYNCED rows ALONE:
+        //  - ReconcileSyncStateUseCase pairs by the STORED localHash and only recomputes it when it is
+        //    empty (post-reinstall). It re-hashes a SYNCED row's device file only when the file's size no
+        //    longer matches the row, and even then keeps the row SYNCED on its link and never re-uploads
+        //    it: bytes that match neither the stored hash nor the cloud copy, and that this process did not
+        //    rewrite through LocalOverwriteGuard, only lose the row's backedUpAtMs. LOCAL_MODIFIED is never
+        //    assigned anywhere (SyncStatus.kt:29 defines it, nothing sets it).
+        //  - The SYNCED-demotion pass (ReconcileSyncStateUseCase.kt:302-329) only demotes on the cloud
+        //    copy going missing from the listing (→ LOCAL_ONLY) or the local file going missing
+        //    (→ CLOUD_ONLY); neither fires here since the old cloud copy is never trashed on a failure
+        //    and the device file always exists.
+        //  - The upload selector claims only "LOCAL_ONLY AND queued" rows (SyncStateDao.kt:65-66, 157-158).
+        // So restoring to SYNCED(oldLinkId) with the queue cleared means no selector ever picks the row
+        // up: no re-upload, hence NO duplicate. The edit simply did not take on the cloud and stays
+        // retryable. (localHash is left as the original; a later reconcile that re-hashes the edited bytes
+        // still matches oldLinkId by id, so the row stays SYNCED and is never re-uploaded.)
+        suspend fun restore() {
+            syncStateRepo.upsert(existing.copy(status = SyncStatus.SYNCED), userId)
+            syncStateRepo.clearQueuedForSynced(deviceUri)
+        }
+
         // Steps 6-10 mutate the sync row and the cloud, so they run under one guard. Any cancellation
         // (the save drawer's cancel, an album-bulk abort) or unexpected failure must leave NO row stuck
         // at UPLOADING, which the process-death recovery would later re-upload as a duplicate. [repaired]
@@ -307,27 +384,27 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             )
             syncStateRepo.markQueued(deviceUri, QueueSource.EDITOR, now)
 
-            // 7. Upload the corrected device file as a new link. A non-cancellation failure restores the
+            // 7. Upload the corrected file as a new link. A non-cancellation failure restores the
             //    row and stops here; a cancellation rethrows to the outer guard, which restores. Either
             //    way the old cloud copy is untouched, so nothing is lost and nothing is duplicated.
             onPhase?.invoke(CloudSavePhase.UPLOADING)
             val newLinkId = try {
-                cloudRepo.uploadFile(userId, item, sha1, deviceUri, xAttr)
+                cloudRepo.uploadFile(userId, item, sha1, uploadUri, xAttr)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "synced upload failed for $oldLinkId: ${e.message}")
                 restore()
-                return@withContext Result.Failed("upload failed: ${e.message}", transient = isTransientApiError(e))
+                return Result.Failed("upload failed: ${e.message}", transient = isTransientApiError(e))
             }
             if (newLinkId.isBlank()) {
                 restore()
-                return@withContext Result.Failed("upload returned no link id")
+                return Result.Failed("upload returned no link id")
             }
             // The corrected copy must be a new photo: the old cloud copy is trashed below.
             if (newLinkId == oldLinkId) {
                 restore()
-                return@withContext Result.Failed("upload returned the original photo; original kept")
+                return Result.Failed("upload returned the original photo; original kept")
             }
 
             // Persist the new link the moment the upload is verified, BEFORE the album re-add, re-pair,
@@ -336,7 +413,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             onUploaded?.invoke(newLinkId)
             notHidden { carryOver.hideCopy(oldLinkId, newLinkId) }?.let { reason ->
                 restore()
-                return@withContext Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
+                return Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
             }
 
             // 8. Re-add the new link to EVERY album the original was in. A re-add counts only when the
@@ -364,12 +441,13 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             if (failedAlbums.isNotEmpty()) {
                 restore()
                 notHidden { carryOver.keepCopyHidden(oldLinkId, newLinkId, failedAlbums) }?.let { reason ->
-                    return@withContext Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
+                    return Result.Failed(reason, copyLinkId = newLinkId, copyNotHidden = true)
                 }
-                return@withContext Result.Failed(
+                return Result.Failed(
                     "re-add failed for ${failedAlbums.size} of ${albumIds.size} album(s); original kept",
                     transient = anyTransientAlbumMiss,
                     copyLinkId = newLinkId,
+                    albumMissed = true,
                 )
             }
 
@@ -384,12 +462,14 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
                     status = SyncStatus.SYNCED,
                     lastSyncSuccessMs = pairedNow,
                     backedUpAtMs = pairedNow,
-                    // The size of the corrected bytes just uploaded, not the one recorded before the edit.
-                    sizeBytes = item.sizeBytes.takeIf { it > 0L } ?: existing.sizeBytes,
+                    // The size of the corrected device file, not the one recorded before the edit.
+                    sizeBytes = deviceSizeBytes.takeIf { it > 0L } ?: existing.sizeBytes,
                     linkBasis = LinkBasis.PROVEN,
                 ),
                 userId,
             )
+            // After the upsert, which clears the recorded device bytes of a row whose hash or link changed.
+            deviceSha1?.let { syncStateRepo.setOriginalHash(deviceUri, it) }
             syncStateRepo.clearQueuedForSynced(deviceUri)
             repaired = true
 
@@ -405,7 +485,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
                     Log.w(TAG, "trash of original $oldLinkId failed: ${it.message}")
                 }
             CloudPhotoReplacement.Replaced.record(oldLinkId, newLinkId)
-            Result.Success
+            return Result.Success
         } catch (e: CancellationException) {
             // Cancellation anywhere in the replacement. Before the re-pair the row is stuck at UPLOADING
             // and MUST be restored, or the recovery would re-upload it as a duplicate; the restore runs
@@ -418,7 +498,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             // own non-cancellation errors, and the trash swallows its own), reachable only before the
             // re-pair, so the row is still on the original link; restore it and report the failure.
             restore()
-            return@withContext Result.Failed(e.message ?: "synced metadata write failed", transient = isTransientApiError(e))
+            return Result.Failed(e.message ?: "synced replacement failed", transient = isTransientApiError(e))
         }
     }
 

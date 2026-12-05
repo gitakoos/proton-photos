@@ -132,6 +132,8 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
     val uploadedItems = mutableListOf<LocalMediaItem>()
     val uploadedXAttrs = mutableListOf<UploadXAttrMetadata>()
     val uploadedLinkIds = mutableListOf<String>()
+    /** The source each [uploadFile] read its bytes from. */
+    val uploadedUris = mutableListOf<String>()
 
     fun add(photo: CloudPhoto) {
         photos.value = photos.value + photo
@@ -188,6 +190,7 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
         uploadedItems += item
         uploadedXAttrs += xAttrMetadata
         uploadedLinkIds += linkId
+        uploadedUris += uploadUri
         add(
             CloudPhoto(
                 linkId = linkId,
