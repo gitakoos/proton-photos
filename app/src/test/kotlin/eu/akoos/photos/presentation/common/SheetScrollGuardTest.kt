@@ -56,10 +56,10 @@ class SheetScrollGuardTest {
     }
 
     @Test
-    fun `a fling reaching the content top leaves the sheet in place`() {
+    fun `a fling leftover is left unconsumed so the fling ends at the content edge`() {
         val kept = SheetScrollGuard().onPostScroll(Offset.Zero, Offset(0f, 50f), NestedScrollSource.SideEffect)
 
-        assertEquals(Offset(0f, 50f), kept)
+        assertEquals(Offset.Zero, kept)
     }
 
     @Test

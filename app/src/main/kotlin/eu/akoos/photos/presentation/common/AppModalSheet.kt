@@ -154,7 +154,8 @@ internal class SheetScrollGuard : NestedScrollConnection {
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         if (consumed.y != 0f) contentScrolled = true
-        val keep = available.y < 0f || (available.y > 0f && (contentScrolled || source != NestedScrollSource.UserInput))
+        // A fling's leftover must stay unconsumed, or the fling runs on unseen and the sheet settles only after it.
+        val keep = source == NestedScrollSource.UserInput && (available.y < 0f || (available.y > 0f && contentScrolled))
         return if (keep) Offset(0f, available.y) else Offset.Zero
     }
 
