@@ -965,7 +965,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
             val sorted = result.sortedByDescending { it.dateTaken }
             eu.akoos.photos.util.PerfDiagnostics.mark("devicescan:end", sorted.size)
             // Fill/refresh the photo-category tag cache for new or changed files in the background
-            // (cheap pre-filter; only large images get an XMP read), keyed on the real DATE_MODIFIED
+            // (each photo's head and tail are read), keyed on the real DATE_MODIFIED
             // this query reads, so the next scan surfaces accurate type badges instead of caching a
             // dateModified of 0 that never matches the gallery's freshness check.
             localTagScanScheduler.schedule(sorted, tagCache)

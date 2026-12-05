@@ -365,7 +365,7 @@ class PhotoUploadService @Inject constructor(
             // before the photo was backed up rides along with the backup. The size handed to the
             // detector is the SOURCE file's, not item.sizeBytes: the latter measures the bytes being
             // sent, which on the compress path is a temp copy, and the detector reads the source, so
-            // a shrunk photo would fall under its XMP floor and lose its motion / panorama tag.
+            // a shrunk photo would fall under its panorama XMP floor and lose its panorama tag.
             val sourceUri = Uri.parse(item.uri)
             val detectedTags = PhotoTagDetector.detectTags(
                 context,

@@ -57,9 +57,9 @@ private const val TAG = "LocalTagScanSched"
  * keeps the cache current. Each device scan hands over its items and the cache rows it read; the
  * photos whose row is missing or stale (the file was replaced in place, so dateModified or size
  * drifted) become one [TagBatch], which a small fixed pool runs through
- * [PhotoTagDetector.detectTags] a chunk at a time, upserting each result. Detection can touch disk
- * (the XMP prefix read for Motion Photo / Panorama), so the pool stays small enough to never jank
- * the gallery scroll. The cache is rebuildable, so a dropped batch is harmless: the next scan plans
+ * [PhotoTagDetector.detectTags] a chunk at a time, upserting each result. Detection reads the head
+ * and tail of each photo (its XMP, box headers and any vendor trailer), so the pool stays small enough
+ * to never jank the gallery scroll. The cache is rebuildable, so a dropped batch is harmless: the next scan plans
  * whatever is still missing.
  *
  * Ordering is newest-first (the items arrive already sorted newest-first), so the photos a user
@@ -190,8 +190,9 @@ class LocalTagScanScheduler @Inject constructor(
         }
 
     private companion object {
-        /** Worker pool size and concurrency bound. XMP prefix reads are light, so a slightly
-         *  wider pool clears a large library's backlog sooner without disturbing the scroll. */
+        /** Worker pool size and concurrency bound. A detection reads a photo's head and tail, not the
+         *  whole file, so a slightly wider pool clears a large library's backlog sooner without
+         *  disturbing the scroll. */
         const val WORKER_COUNT = 4
         /** Photos a worker claims from the batch at a time. */
         const val CHUNK_SIZE = 32

@@ -51,6 +51,7 @@ import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.util.AlbumListEventBus
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
+import eu.akoos.photos.util.MotionPhotoFixtures
 import eu.akoos.photos.util.Mp4CreationTime
 import eu.akoos.photos.util.NetworkObserver
 import eu.akoos.photos.util.PhotoGpsResolver
@@ -646,6 +647,26 @@ class UploadBytePreparationTest {
         useCase(userId)
 
         assertHeldBackInQueue(item)
+    }
+
+    @Test
+    fun `a motion photo with no XMP flag is uploaded with its clip, never compressed`() = runTest {
+        prefs { it[SettingsKeys.COMPRESS_ON_UPLOAD] = true }
+        val original = MotionPhotoFixtures.jpeg(null, ByteArray(0)) + MotionPhotoFixtures.samsungJpegTail(MotionPhotoFixtures.WHOLE_MP4)
+        val (_, item) = deviceFile("20260101_120000.jpg", "image/jpeg", original)
+        val realStep = UploadCompressionStep(context, UploadStructuralStripper(context), mockk<VideoUploadCompression>())
+        every { compression.photo(any(), any(), any(), any()) } answers {
+            realStep.photo(arg(0), arg(1), arg(2), arg(3))
+        }
+        mockkObject(UploadImageCompressor)
+        every { UploadImageCompressor.compress(any(), any(), any(), any()) } answers {
+            UploadImageCompressor.Outcome(temp("compressed_", ".jpg", ByteArray(10) { 7 }), null, original.size.toLong())
+        }
+
+        useCase(userId)
+
+        assertArrayEquals(original, sent.single().bytes)
+        verify(exactly = 0) { UploadImageCompressor.compress(any(), any(), any(), any()) }
     }
 
     @Test
