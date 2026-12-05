@@ -34,7 +34,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,8 +60,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 import eu.akoos.photos.presentation.theme.SheetBg
 import kotlinx.coroutines.launch
 
@@ -68,7 +84,7 @@ import kotlinx.coroutines.launch
  * the window insets, so the glass reaches the handle and the area behind the navigation bar. Its modifier
  * chain stays the same when the picture arrives, which keeps the sheet's show animation running.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppModalSheet(
     onDismissRequest: () -> Unit,
@@ -87,6 +103,15 @@ fun AppModalSheet(
     LaunchedEffect(root) { frozen = root?.freeze() }
     val shape = BottomSheetDefaults.ExpandedShape
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxHeight = with(density) {
+        sheetMaxHeightPx(
+            windowPx = LocalWindowInfo.current.containerSize.height,
+            statusBarPx = WindowInsets.statusBarsIgnoringVisibility.getTop(density),
+            topGapPx = SheetTopGap.roundToPx(),
+        ).toDp()
+    }
+    val scrollGuard = remember { SheetScrollGuard() }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
@@ -101,8 +126,10 @@ fun AppModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxHeight)
+                .nestedScroll(scrollGuard)
                 .glassPanel(frozen, containerColor, shape)
-                .windowInsetsPadding(BottomSheetDefaults.windowInsets),
+                .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)),
         ) {
             if (onBackStep != null) {
                 BackHandler {
@@ -114,6 +141,37 @@ fun AppModalSheet(
         }
     }
 }
+
+private val SheetTopGap = 24.dp
+
+/**
+ * Decides which scroll a sheet's content hands on to the sheet. A scroll past the content's end never moves
+ * the sheet. A pull down moves the sheet, and a fling down closes it, only when the gesture began with the
+ * content already at its top: one that scrolled the content first stops there.
+ */
+internal class SheetScrollGuard : NestedScrollConnection {
+    private var contentScrolled = false
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.y != 0f) contentScrolled = true
+        val keep = available.y < 0f || (available.y > 0f && (contentScrolled || source != NestedScrollSource.UserInput))
+        return if (keep) Offset(0f, available.y) else Offset.Zero
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        val scrolled = contentScrolled || consumed.y != 0f
+        contentScrolled = false
+        return if (available.y < 0f || scrolled) Velocity(0f, available.y) else Velocity.Zero
+    }
+}
+
+/**
+ * The tallest a sheet may be: it stops short of the status bar, so it never needs a top inset. Its height
+ * then never follows the system bars showing or hiding, which would move the sheet's resting place under it
+ * and keep it bouncing.
+ */
+internal fun sheetMaxHeightPx(windowPx: Int, statusBarPx: Int, topGapPx: Int): Int =
+    (windowPx - statusBarPx - topGapPx).coerceAtLeast(0)
 
 /**
  * How a sheet with pages steps between them: [forward] slides the next page in from the end while the one it
