@@ -487,6 +487,7 @@
     <string name="editor_error_download_failed">Impossible de télécharger l\'image</string>
     <string name="editor_error_decode_failed">Impossible de décoder l\'image</string>
     <string name="editor_error_raw_unsupported">Les photos RAW d\'appareil photo ne peuvent pas être modifiées.</string>
+    <string name="viewer_full_size_unavailable">Taille réelle non affichable</string>
     <string name="editor_error_low_memory">Mémoire insuffisante pour traiter ceci. Fermez d\'autres applications ou utilisez un fichier plus petit.</string>
     <string name="editor_auto_fix">Correction auto</string>
     <!-- Editor — adjust panel pill labels. -->

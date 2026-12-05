@@ -510,6 +510,7 @@
     <string name="editor_error_download_failed">Nem sikerült letölteni a fotót</string>
     <string name="editor_error_decode_failed">Nem sikerült dekódolni a fotót</string>
     <string name="editor_error_raw_unsupported">A fényképezőgépes RAW fotók nem szerkeszthetők.</string>
+    <string name="viewer_full_size_unavailable">Teljes méretben nem jeleníthető meg</string>
     <string name="editor_error_low_memory">Nincs elég memória a feldolgozáshoz. Zárj be más alkalmazásokat, vagy használj kisebb fájlt.</string>
     <string name="editor_auto_fix">Automatikus javítás</string>
     <!-- Editor — adjust panel pill labels. -->

@@ -102,6 +102,7 @@
     <string name="editor_error_download_failed">Nie udało się pobrać obrazu</string>
     <string name="editor_error_decode_failed">Nie udało się zdekodować obrazu</string>
     <string name="editor_error_raw_unsupported">Zdjęć RAW z aparatu nie można edytować.</string>
+    <string name="viewer_full_size_unavailable">Nie można pokazać pełnego rozmiaru</string>
     <string name="editor_error_low_memory">Za mało pamięci, aby to przetworzyć. Zamknij inne aplikacje lub użyj mniejszego pliku.</string>
     <string name="editor_auto_fix">Autokorekta</string>
     <string name="editor_crop_free">Dowolny</string>

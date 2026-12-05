@@ -487,6 +487,7 @@
     <string name="editor_error_download_failed">Bild konnte nicht heruntergeladen werden</string>
     <string name="editor_error_decode_failed">Bild konnte nicht dekodiert werden</string>
     <string name="editor_error_raw_unsupported">RAW-Fotos von Kameras können nicht bearbeitet werden.</string>
+    <string name="viewer_full_size_unavailable">Volle Größe nicht darstellbar</string>
     <string name="editor_error_low_memory">Nicht genügend Speicher für die Verarbeitung. Schließe andere Apps oder verwende eine kleinere Datei.</string>
     <string name="editor_auto_fix">Auto-Korrektur</string>
     <!-- Editor — adjust panel pill labels. -->

@@ -102,6 +102,7 @@
     <string name="editor_error_download_failed">Obrázek se nepodařilo stáhnout</string>
     <string name="editor_error_decode_failed">Obrázek se nepodařilo dekódovat</string>
     <string name="editor_error_raw_unsupported">Fotky ve formátu RAW z fotoaparátu nelze upravovat.</string>
+    <string name="viewer_full_size_unavailable">Plnou velikost nelze zobrazit</string>
     <string name="editor_error_low_memory">Nedostatek paměti ke zpracování. Zkuste zavřít jiné aplikace nebo použít menší soubor.</string>
     <string name="editor_auto_fix">Automatická úprava</string>
     <string name="editor_crop_free">Volný</string>

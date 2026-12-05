@@ -103,7 +103,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -168,6 +167,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -214,7 +214,6 @@ import eu.akoos.photos.presentation.theme.cloudBadgeTint
 import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.FgDim
-import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBgOpaque
@@ -1901,11 +1900,8 @@ fun PhotoViewerScreen(
                                             .decodeUltraHdr()
                                             .build()
                                     }
-                                    // A corrupt or unsupported file gives Coil nothing to decode, so
-                                    // the viewer would sit on the bare background with no cue that a
-                                    // file is even there. Track the Error state and draw a muted
-                                    // broken-image glyph instead. Re-armed per item so each photo
-                                    // starts clean.
+                                    // A corrupt or unsupported file gives Coil nothing to decode, so only the
+                                    // preview shows; a notice says so. Re-armed per item.
                                     var fullResFailed by remember(currentItemKey) { mutableStateOf(false) }
                                     var fullResHasGainMap by remember(currentItemKey) { mutableStateOf<Boolean?>(null) }
                                     AsyncImage(
@@ -1955,16 +1951,7 @@ fun PhotoViewerScreen(
                                         )
                                     }
                                     if (fullResFailed) {
-                                        // Centered over the viewer background, a touch larger than
-                                        // the grid tile's placeholder but the same muted treatment.
-                                        Icon(
-                                            Icons.Default.BrokenImage,
-                                            contentDescription = null,
-                                            tint = FgMute.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .size(64.dp),
-                                        )
+                                        FullSizeUnavailableNotice(Modifier.align(Alignment.TopCenter).padding(top = 104.dp))
                                     }
                                 }
                             }
@@ -3797,6 +3784,35 @@ private fun HdrWindowColorMode(enabled: Boolean) {
             if (enabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
         android.util.Log.d(ULTRA_HDR_TAG, "window color mode hdr=$enabled")
         onDispose { window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
+    }
+}
+
+/** Said over the preview when the photo's own file cannot be drawn here, so the blurry preview is not taken for the photo. */
+@Composable
+private fun FullSizeUnavailableNotice(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .height(44.dp)
+            .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
+            .padding(start = 8.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp).clip(CircleShape).background(Accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            stringResource(R.string.viewer_full_size_unavailable),
+            color = FgPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

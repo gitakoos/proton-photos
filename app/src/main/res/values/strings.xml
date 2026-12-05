@@ -204,6 +204,7 @@
     <string name="editor_error_download_failed">Couldn\'t download the image</string>
     <string name="editor_error_decode_failed">Couldn\'t decode the image</string>
     <string name="editor_error_raw_unsupported">Camera RAW photos cannot be edited.</string>
+    <string name="viewer_full_size_unavailable">Full size cannot be shown</string>
     <string name="editor_error_low_memory">Not enough memory to process this. Try closing other apps or using a smaller file.</string>
     <string name="editor_auto_fix">Auto-fix</string>
     <string name="editor_crop_free">Free</string>
