@@ -57,14 +57,28 @@ internal object SearchFilter {
     /** Joins the haystack's fields: no typed term holds it, so a quoted phrase never spans two fields. */
     private const val FIELD = '\u0000'
 
+    /** How often the item loop looks for a newer query: every 2048 items. */
+    private const val CANCEL_CHECK_MASK = 2047
+
     /** Lower-cases and strips diacritics so an ASCII query ("jose") matches accented names
      *  ("josé"). NFD decomposes each accented letter into base + combining mark, then the
      *  `\p{Mn}` (Mark, nonspacing) class removes the marks, leaving the bare letter. The Turkish
      *  dotless "ı" has no decomposition, so it is mapped to "i" by hand ("kizilay" finds "Kızılay"). */
-    fun fold(text: String): String =
-        Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
+    fun fold(text: String): String {
+        // Plain ASCII has no marks to strip and no dotless i, so lower-casing alone gives the same text.
+        if (text.all { it < '\u0080' }) return text.lowercase()
+        return Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
             .replace(MARK_REGEX, "")
             .replace('\u0131', 'i')
+    }
+
+    /** [text] with every run of whitespace made one space and none at either end: the shape the text read
+     *  off a photo is stored in, and the shape a quoted term is compared to it in. */
+    fun textPhrase(text: String): String = text.trim().replace(SPACES, " ")
+
+    /** [lines] of text read off a photo, in reading order, as stored for quoted terms: folded and joined
+     *  by single spaces, so a phrase that wraps onto the next line still matches. */
+    fun foldedPhotoText(lines: List<String>): String = textPhrase(fold(lines.joinToString(" ")))
 
     /** [q] without its last [count] words, the rest joined by single spaces (a quoted span kept as
      *  typed): what a picked suggestion leaves of the text that spelled it. */
@@ -109,6 +123,9 @@ internal object SearchFilter {
      * heart lives on the device rather than in Drive. [foldedLabels] holds each labelled photo's
      * labels, pre-folded by [foldLabels], so a typed word finds a photo by its label too, and
      * [foldedPlaces] its city and country by the key of its stored location ([placesOf]).
+     * [photoTextMatches] holds, for each quoted term, the keys of the photos whose stored text holds it:
+     * a quoted term also matches a photo that shows those words, an unquoted one never does. A `name:`
+     * term matches the file name and nothing else.
      */
     fun apply(
         items: List<GalleryItem>,
@@ -124,55 +141,50 @@ internal object SearchFilter {
         foldedPlaces: Map<String, String> = emptyMap(),
         scoped: Boolean = false,
         labelIndex: Map<String, Set<String>> = emptyMap(),
+        photoTextMatches: Map<String, Set<String>> = emptyMap(),
+        checkCancelled: () -> Unit = {},
     ): List<GalleryItem> {
         val qTrimmed = q.trim()
         // Commas separate alternatives ("beach, sunset" finds a photo that matches either), and the words
         // of one alternative must all match ("beach june"). Commas and spaces alone are no query. A quoted
         // span is one term matched as typed.
-        val alternatives = SearchQuery.alternatives(qTrimmed)
+        val alternatives = SearchQuery.terms(qTrimmed)
         if (nothingAsked(if (alternatives.isEmpty()) "" else qTrimmed, filter, category, personSelected = personPhotoKeys != null, scoped = scoped)) {
             return emptyList()
         }
         var out = items
         if (alternatives.isNotEmpty()) {
-            // Match every word of an alternative against the item's folded metadata haystack (name + date +
-            // type + categories) so multi-word queries like "june 2024" or "beach video" work too.
+            // Every word of an alternative must be in one of the item's fields: its folded file name, capture
+            // year and month, media type, file extension, categories, labels and place, so multi-word queries
+            // like "june 2024" or "beach video" work too. What a word can reach among the dates, types and
+            // categories is worked out once here, so an item computes those only for a word that could match.
             val cal = Calendar.getInstance()
+            val reach = alternatives.map { words -> words.map { TermReach(it, foldedMonths, foldedCategoryNames) } }
             // Photos that name the query come ahead of the ones only its date, type or category
             // reaches, each group keeping the order the library gave. A photo ranks by the best
             // alternative it matches.
             val byName = ArrayList<GalleryItem>()
             val byLabel = ArrayList<GalleryItem>()
             val byMetadata = ArrayList<GalleryItem>()
-            for (item in out) {
-                // A word matches if it is in the file name OR the full date/type/tag haystack.
-                // Test the cheap folded name first and only build the heavier haystack when the
-                // name misses: for plain name queries the haystack is never built. Cache it per
-                // item so several words and alternatives build it at most once.
-                val foldedName = fold(displayNameOf(item))
-                var haystack: String? = null
-                var described: String? = null
+            for ((index, item) in out.withIndex()) {
+                if (index and CANCEL_CHECK_MASK == 0) checkCancelled()
+                val fields = ItemFields(item, cal, foldedLabels, foldedPlaces)
+                val foldedName = fields.name
                 var best = NO_MATCH
-                for (words in alternatives) {
-                    val tier = if (words.all { foldedName.contains(it) }) {
+                val shows = { term: SearchQuery.Term -> term.quoted && !term.nameOnly && photoShows(item, term.text, photoTextMatches) }
+                for (words in reach) {
+                    val tier = if (words.all { foldedName.contains(it.term.text) }) {
                         TIER_NAME
+                    } else if (words.any { it.term.nameOnly && !foldedName.contains(it.term.text) }) {
+                        NO_MATCH
+                    } else if (!words.all { foldedName.contains(it.term.text) || (!it.term.nameOnly && (fields.reaches(it) || shows(it.term))) }) {
+                        NO_MATCH
+                    } else if (words.all { foldedName.contains(it.term.text) || fields.describes(it.term.text) || shows(it.term) }) {
+                        // What the user attached, the photo's place or the words on it say, as opposed to a
+                        // date or a type.
+                        TIER_DESCRIBED
                     } else {
-                        val full = haystack
-                            ?: searchHaystack(item, cal, foldedMonths, foldedCategoryNames, foldedLabels, foldedPlaces)
-                                .also { haystack = it }
-                        if (!words.all { foldedName.contains(it) || full.contains(it) }) {
-                            NO_MATCH
-                        } else {
-                            // What the user attached or the photo's place says, as opposed to a date or a type.
-                            val text = described
-                                ?: listOfNotNull(labelsOf(item, foldedLabels), placesOf(item, foldedPlaces))
-                                    .joinToString(FIELD.toString()).also { described = it }
-                            if (text.isNotEmpty() && words.all { foldedName.contains(it) || text.contains(it) }) {
-                                TIER_DESCRIBED
-                            } else {
-                                TIER_METADATA
-                            }
-                        }
+                        TIER_METADATA
                     }
                     if (tier < best) best = tier
                     if (best == TIER_NAME) break
@@ -215,6 +227,7 @@ internal object SearchFilter {
         labelIndex: Map<String, Set<String>> = emptyMap(),
     ): List<GalleryItem> {
         var out = applyContentFilter(items, filter, offlinePinIds)
+        out = applyNameTerms(out, filter.nameTerms)
         // The picked labels, by exact name ([LabelFilter]).
         out = LabelFilter.apply(out, filter, labelIndex)
         if (category != GalleryFilter.All) {
@@ -239,6 +252,14 @@ internal object SearchFilter {
             out = out.filter { it.stableId in personPhotoKeys }
         }
         return out
+    }
+
+    /** [items] whose folded file name holds every one of the file-name pills [nameTerms], each folded the way a
+     *  typed `name:` term is. */
+    fun applyNameTerms(items: List<GalleryItem>, nameTerms: List<String>): List<GalleryItem> {
+        if (nameTerms.isEmpty()) return items
+        val folded = nameTerms.map(::fold)
+        return items.filter { item -> fold(displayNameOf(item)).let { name -> folded.all(name::contains) } }
     }
 
     fun applyContentFilter(
@@ -292,35 +313,85 @@ internal object SearchFilter {
     internal fun dayRangeBounds(from: LocalDate, to: LocalDate, zone: ZoneId): Pair<Long, Long> =
         from.atStartOfDay(zone).toInstant().toEpochMilli() to to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-    /** Folded text a typed query matches against (file name + capture year + month name + media
-     *  type + file extension + category names), so the search box finds photos by metadata, not just
-     *  the file name. Month/category names arrive pre-folded; only the per-item name is folded here.
-     *  The categories are the ones the category rail files the item under ([CategorizeItem.classify]),
-     *  so a user-picked or device-detected category is findable by name as well as a server tag. The
-     *  photo's own labels follow, read under every key they may sit under ([labelsOf]), and its city and
-     *  country close it ([placesOf]). */
-    fun searchHaystack(
-        item: GalleryItem,
-        cal: Calendar,
-        foldedMonths: List<String>,
-        foldedCategoryNames: Map<Int, String>,
-        foldedLabels: Map<String, String> = emptyMap(),
-        foldedPlaces: Map<String, String> = emptyMap(),
-    ): String {
-        cal.timeInMillis = item.captureTimeMs
-        val mime = mimeOf(item)
-        val ext = mime.substringAfterLast('/', "")
-        val tags = CategorizeItem.classify(item)
-        return buildString {
-            append(fold(displayNameOf(item)))
-            append(FIELD).append(cal.get(Calendar.YEAR))
-            append(FIELD).append(foldedMonths[cal.get(Calendar.MONTH)])
-            append(FIELD).append(if (mime.startsWith("video/")) "video" else "photo")
-            if (ext.isNotEmpty()) { append(FIELD); append(ext) }
-            tags.forEach { id -> foldedCategoryNames[id]?.let { append(FIELD); append(it) } }
-            labelsOf(item, foldedLabels)?.let { append(FIELD); append(it) }
-            placesOf(item, foldedPlaces)?.let { append(FIELD); append(it) }
+    /** One typed term and which of the month names, the two media type words and the category names hold it. */
+    private class TermReach(val term: SearchQuery.Term, foldedMonths: List<String>, foldedCategoryNames: Map<Int, String>) {
+        val months = BooleanArray(foldedMonths.size) { foldedMonths[it].contains(term.text) }
+        val anyMonth = months.any { it }
+        /** A year is written in digits only, so no other term can be in one. */
+        val year = term.text.all { it in '0'..'9' }
+        val video = "video".contains(term.text)
+        val photo = "photo".contains(term.text)
+        val categories: Set<Int> = foldedCategoryNames.filterValues { it.contains(term.text) }.keys
+    }
+
+    /** The fields of [item] a term is looked for in, each read the first time a term needs it. No typed term
+     *  holds [FIELD], so a term is found within one field and a quoted phrase never spans two. */
+    private class ItemFields(
+        private val item: GalleryItem,
+        private val cal: Calendar,
+        private val foldedLabels: Map<String, String>,
+        private val foldedPlaces: Map<String, String>,
+    ) {
+        val name: String = fold(displayNameOf(item))
+        private var dateRead = false
+        private var year = ""
+        private var month = 0
+        private var tags: Set<Int>? = null
+        private var labelsRead = false
+        private var labels: String? = null
+        private var placesRead = false
+        private var places: String? = null
+
+        private fun readDate() {
+            if (dateRead) return
+            cal.timeInMillis = item.captureTimeMs
+            year = cal.get(Calendar.YEAR).toString()
+            month = cal.get(Calendar.MONTH)
+            dateRead = true
         }
+
+        private fun labels(): String? {
+            if (!labelsRead) { labels = labelsOf(item, foldedLabels); labelsRead = true }
+            return labels
+        }
+
+        private fun places(): String? {
+            if (!placesRead) { places = placesOf(item, foldedPlaces); placesRead = true }
+            return places
+        }
+
+        /** Whether [text] is in the labels or the place of the photo. */
+        fun describes(text: String): Boolean =
+            labels()?.contains(text) == true || places()?.contains(text) == true
+
+        /** Whether the term of [reach] is in any field: the name, the date, the type, the extension, a
+         *  category, the labels or the place. */
+        fun reaches(reach: TermReach): Boolean {
+            val text = reach.term.text
+            if (name.contains(text)) return true
+            if (reach.year || reach.anyMonth) {
+                readDate()
+                if (reach.year && year.contains(text)) return true
+                if (reach.anyMonth && reach.months[month]) return true
+            }
+            val mime = mimeOf(item)
+            if (if (mime.startsWith("video/")) reach.video else reach.photo) return true
+            val slash = mime.lastIndexOf('/')
+            if (slash >= 0 && slash < mime.length - 1 && mime.indexOf(text, slash + 1) >= 0) return true
+            if (reach.categories.isNotEmpty()) {
+                val itemTags = tags ?: CategorizeItem.classify(item).also { tags = it }
+                if (itemTags.any { it in reach.categories }) return true
+            }
+            return describes(text)
+        }
+    }
+
+    /** Whether the text read off [item], under any key it may sit under, holds [term]: [photoTextMatches]
+     *  maps each quoted term to the keys of the photos whose text does. */
+    fun photoShows(item: GalleryItem, term: String, photoTextMatches: Map<String, Set<String>>): Boolean {
+        val keys = photoTextMatches[term] ?: return false
+        if (keys.isEmpty()) return false
+        return LabelKeyReconciler.keysFor(item).any { it in keys }
     }
 
     /** [item]'s folded city and country from [foldedPlaces], read under the keys its stored location may

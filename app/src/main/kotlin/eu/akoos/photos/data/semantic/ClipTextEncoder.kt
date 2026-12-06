@@ -120,7 +120,7 @@ class ClipTextEncoder(private val modelFile: File) : AutoCloseable {
         runCatching { sessionOptions.close() }
     }
 
-    private companion object {
+    internal companion object {
         const val DEFAULT_INPUT = "input"
 
         const val DEFAULT_OUTPUT = "output"

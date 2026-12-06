@@ -53,11 +53,16 @@ suspend fun backUpSharedMedia(
         resolved.uris.chunked(500).sumOf { slice -> syncStateRepo.getByUris(slice).count { it.cloudFileId != null } }
     }
     if (resolved.uris.size > onDrive) appScope.launch { forceUpload.forceUpload(userId, resolved.uris) }
-    return when {
+    val skipped = resolved.notMedia.takeIf { it > 0 }
+        ?.let { context.resources.getQuantityString(R.plurals.files_skipped_not_media, it, it) }
+    if (skipped != null && resolved.uris.isEmpty() && resolved.unreadable == 0) return skipped
+    val outcome = when {
         resolved.uris.isEmpty() -> context.getString(R.string.share_backup_unreadable)
-        resolved.unreadable > 0 -> context.getString(R.string.share_backup_some_unreadable, resolved.unreadable, shared.size)
+        resolved.unreadable > 0 ->
+            context.getString(R.string.share_backup_some_unreadable, resolved.unreadable, shared.size - resolved.notMedia)
         onDrive == resolved.uris.size -> context.getString(R.string.device_folder_already_backed_up)
         resolved.saved > 0 -> context.getString(R.string.share_backup_saved_to_phone)
         else -> context.getString(R.string.backup_started)
     }
+    return if (skipped == null) outcome else "$outcome\n$skipped"
 }

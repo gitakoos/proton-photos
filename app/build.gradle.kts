@@ -40,8 +40,8 @@ android {
         // versionCode bumped per release tag — keep monotonically increasing.
         // versionName mirrors the GitHub release tag (e.g. v2.0.0 → "2.0.0") so the About
         // screen and the published APK report the same version the user downloaded.
-        versionCode = 285
-        versionName = "2.6.0-test9"
+        versionCode = 286
+        versionName = "2.6.0-test10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -280,6 +280,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     implementation(libs.coil.gif)
+    // Its classes use only the platform and the Kotlin stdlib, so the AppCompat, Material and core-ktx it lists stay out.
+    implementation(libs.jxl.coder) { isTransitive = false }
 
     // Video playback
     implementation(libs.media3.exoplayer)

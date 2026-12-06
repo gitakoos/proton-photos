@@ -628,7 +628,6 @@ class ImportTakeoutUseCase @Inject constructor(
             ImportDriveMatcher.Entry(listOf(raw, stamped), raw, displayName, mimeType, captureMs),
             compression,
             stripOnUpload,
-            confirmLedgerLink = true,
         )?.let { return EntryPlan.InDrive(it, stamped) }
         val mainPhotoLinkId = when {
             still == null || still.joinedHere -> null
@@ -933,24 +932,9 @@ class ImportTakeoutUseCase @Inject constructor(
         /** The MIME type [entryName]'s extension implies, over the containers a Takeout export can hold.
          *  An unknown or missing extension falls back to a generic binary type. */
         internal fun mimeTypeFor(entryName: String): String =
-            when (extensionOf(ImportEntries.baseName(entryName))) {
-                "jpg", "jpeg" -> "image/jpeg"
-                "png" -> "image/png"
-                "gif" -> "image/gif"
-                "webp" -> "image/webp"
-                "heic" -> "image/heic"
-                "heif" -> "image/heif"
-                "avif" -> "image/avif"
-                "tif", "tiff" -> "image/tiff"
-                "bmp" -> "image/bmp"
-                "dng" -> "image/x-adobe-dng"
-                "mp4", "m4v", "mp" -> "video/mp4"
-                "mov" -> "video/quicktime"
-                "3gp", "3gpp" -> "video/3gpp"
-                "mkv" -> "video/x-matroska"
-                "webm" -> "video/webm"
-                "avi" -> "video/x-msvideo"
-                else -> "application/octet-stream"
+            when (val ext = extensionOf(ImportEntries.baseName(entryName))) {
+                "mp" -> "video/mp4"
+                else -> eu.akoos.photos.util.MediaTypes.BY_EXTENSION[ext] ?: eu.akoos.photos.util.MediaTypes.GENERIC_BINARY
             }
 
         /** True when [mimeType] names a video container. */

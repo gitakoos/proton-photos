@@ -27,10 +27,15 @@ import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.presentation.common.isUnfiled
 import eu.akoos.photos.presentation.gallery.TimelineGrouping
+import eu.akoos.photos.presentation.util.dayMonthYearFormat
+import eu.akoos.photos.presentation.util.monthYearFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -44,6 +49,8 @@ import kotlin.random.Random
  * format for every photo. Any drift in the photos, their order, the date sections, the labels or the
  * keys shows up as a diff. Plain JVM, no Android.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class AlbumPickerContentTest {
 
     // region fixture
@@ -155,13 +162,11 @@ class AlbumPickerContentTest {
         locale: Locale,
         timeZone: TimeZone,
     ): List<Pair<String, List<GalleryItem>>> {
-        val pattern = when (grouping) {
-            TimelineGrouping.None -> "yyyy"
-            TimelineGrouping.Day -> "d MMMM yyyy"
-            TimelineGrouping.Month -> "MMMM yyyy"
-            TimelineGrouping.Year -> "yyyy"
-        }
-        val fmt = SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }
+        val fmt = when (grouping) {
+            TimelineGrouping.None, TimelineGrouping.Year -> SimpleDateFormat("yyyy", locale)
+            TimelineGrouping.Day -> dayMonthYearFormat(locale)
+            TimelineGrouping.Month -> monthYearFormat(locale)
+        }.apply { this.timeZone = timeZone }
         return photos.groupBy { fmt.format(Date(it.captureTimeMs)) }.entries.map { it.key to it.value }
     }
 

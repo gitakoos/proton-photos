@@ -157,6 +157,13 @@ interface DrivePhotoRepository {
         preResolvedLinkDetail: eu.akoos.photos.data.api.dto.BatchLinkDto? = null,
         onProgress: ((doneBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): eu.akoos.photos.data.localcrypto.CachedOriginal
+
+    /** Record the GPS fix [photo]'s copy at [fileUri] carries for the map, when the photo has no fix yet. Never throws. */
+    suspend fun recordFileLocation(userId: UserId, photo: CloudPhoto, fileUri: String)
+
+    /** Whether [photo]'s own file may show or plot a place its Drive attributes do not hold; false when unsure. */
+    suspend fun fileMayFillPlace(userId: UserId, photo: CloudPhoto): Boolean
+
     /**
      * [uploadUri] overrides [item].uri — used when metadata has been stripped to a temp file.
      *
@@ -181,6 +188,17 @@ interface DrivePhotoRepository {
             totalBytes: Long,
         ) -> Unit)? = null,
     ): String
+
+    /**
+     * The link of a live photo of [userId]'s library named exactly [name] whose bytes have SHA-1 [sha1Hex], as
+     * another app's backup or an earlier upload left it, or null when there is none or it cannot be told.
+     * One lookup per call, never a walk of the library.
+     */
+    suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String): String? = null
+
+    /** Carries what an upload would (the device heart and labels) from [item] to [linkId], a photo
+     *  [findUploadedPhoto] found already on Drive. Never throws. */
+    suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) {}
 
     /**
      * Uploads one half of a Live Photo. The still is sent with [extraTags] holding the Live Photo tag; the
@@ -226,10 +244,15 @@ interface DrivePhotoRepository {
         photoLinkIds: List<String>,
     ): AddPhotosToAlbumResult
 
+    /** [succeededLinkIds] are in the album now; [alreadyLinkIds] are those of them it held before the call. */
     data class AddPhotosToAlbumResult(
         val succeededLinkIds: List<String>,
         val failedLinkIds: List<String>,
-    )
+        val alreadyLinkIds: List<String> = emptyList(),
+    ) {
+        /** The photos this call put into the album, not counting those it already held. */
+        val newlyAdded: Int get() = succeededLinkIds.count { it !in alreadyLinkIds }
+    }
     /** Moves photos to the server-side trash. Returns the per-link outcome so callers can tell
      *  whether some links stayed on the cloud (and avoid reporting a full success). */
     suspend fun deleteFiles(
@@ -331,23 +354,32 @@ interface DrivePhotoRepository {
      */
     suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String
 
-    /** Returns the existing public share-URL for a single photo, or null if it isn't shared. */
-    suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String?
+    /** Returns the existing public link of a single photo, or null if it isn't shared by link. */
+    suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): eu.akoos.photos.domain.entity.PhotoPublicLink?
 
     /**
      * Stops sharing a single photo by link: deletes the photo's share URL(s) and then the
-     * share itself. Tolerant of an already-unshared photo. Only share metadata is removed.
+     * share itself when nobody else is on it. Tolerant of an already-unshared photo. Only share metadata is removed.
      */
     suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String)
 
     /**
-     * Sets or clears the custom password on a photo's existing public link, returning the new
-     * full link string. A null/blank [password] clears it back to a random "anyone with the
-     * link" share (the returned URL carries the password in its `#fragment`); a non-blank
-     * [password] makes the link require that typed password (the returned URL is bare).
-     * Only share metadata is touched. The photo must already have a public link.
+     * Sets or clears the custom password on a photo's existing public link. A null/blank
+     * [password] clears it; a non-blank one must also be typed by whoever opens the link. The
+     * link's URL and its other settings stay. Only share metadata is touched.
      */
-    suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String
+    suspend fun setPhotoLinkPassword(
+        userId: UserId,
+        photoLinkId: String,
+        password: String?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
+
+    /** Sets ([expiresAt] in epoch ms) or clears (null) the expiry of a photo's existing public link. */
+    suspend fun setPhotoLinkExpiration(
+        userId: UserId,
+        photoLinkId: String,
+        expiresAt: Long?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
 
     /** Invites a Proton user (by email) to an album with the given permission bitmap
      *  (4 = viewer, 6 = editor); returns the share id the invitation lands on. */
@@ -573,12 +605,13 @@ interface DrivePhotoRepository {
     fun backfillThumbnails(userId: UserId)
 
     /**
-     * Walk the cloud photos whose encrypted XAttr hasn't been geocoded yet, decrypt each to recover
-     * its GPS Location block, and persist the coordinates so the map plots synced photos. Resumable
-     * and idempotent, a re-run only touches rows not yet checked. Needs no runtime permission
-     * (cloud GPS comes from the photo's own encrypted metadata, not the device MediaStore).
+     * Start the walk that recovers the GPS of every cloud photo for the map, from its encrypted XAttr and,
+     * where that has none, from the file's own first and last blocks. Returns at once: the walk runs on its
+     * own scope, so leaving the screen that started it does not stop it. Resumable, idempotent and
+     * self-collapsing. With [respectHealthGate] false (the user opened the map) a running walk stops
+     * waiting for the phone to cool down or charge.
      */
-    suspend fun backfillCloudGps(userId: UserId)
+    fun startCloudGpsBackfill(userId: UserId, respectHealthGate: Boolean)
 
     /**
      * Walk the cloud videos whose duration isn't known yet, decrypt each one's XAttr to recover its

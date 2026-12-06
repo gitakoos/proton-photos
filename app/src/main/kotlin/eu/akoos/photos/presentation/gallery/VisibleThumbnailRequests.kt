@@ -112,13 +112,20 @@ fun RequestVisibleThumbnails(gridState: LazyGridState, items: List<GalleryItem>,
 /** As above, for a grid whose cell keys are not a function of the photo alone: [keys] holds each item's cell key. */
 @Composable
 fun RequestVisibleThumbnails(gridState: LazyGridState, items: List<GalleryItem>, keys: List<Any>) {
+    val indexByKey = remember(keys) { HashMap<Any, Int>(keys.size * 2).also { m -> keys.forEachIndexed { i, k -> m[k] = i } } }
+    val indexOfKey = remember(indexByKey) { { key: Any -> indexByKey[key] } }
+    RequestVisibleThumbnailsByIndex(gridState, items, indexOfKey)
+}
+
+/** As above, with the cells already placed: [indexOfKey] gives a cell key's position in [items], or null. */
+@Composable
+fun RequestVisibleThumbnailsByIndex(gridState: LazyGridState, items: List<GalleryItem>, indexOfKey: (Any) -> Int?) {
     val requester = LocalGridThumbnailRequester.current
     val urls = LocalThumbnailUrls.current
-    val indexByKey = remember(keys) { HashMap<Any, Int>(keys.size * 2).also { m -> keys.forEachIndexed { i, k -> m[k] = i } } }
-    LaunchedEffect(gridState, items, indexByKey, requester) {
+    LaunchedEffect(gridState, items, indexOfKey, requester) {
         visibleRangeDecrypt(
             items = items,
-            indexOfKey = { indexByKey[it] },
+            indexOfKey = indexOfKey,
             pendingLinkIdOf = { pendingCloudThumbnailLinkId(it, urls.value) },
             onRequestThumbnail = requester.request,
             onCancelThumbnail = requester.cancel,

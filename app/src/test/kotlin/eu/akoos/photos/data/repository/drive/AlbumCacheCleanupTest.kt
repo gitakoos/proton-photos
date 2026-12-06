@@ -23,18 +23,25 @@
 package eu.akoos.photos.data.repository.drive
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import eu.akoos.photos.data.db.dao.TestDatabase
 import eu.akoos.photos.data.db.entity.AlbumPhotoMembershipEntity
 import eu.akoos.photos.data.db.entity.CloudAlbumEntity
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.hidden.GoneHiddenAlbums
+import eu.akoos.photos.data.hidden.HiddenCloudPhotos
+import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.util.SQL_CHUNK_SIZE
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.proton.core.domain.entity.UserId
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -57,17 +64,20 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AlbumCacheCleanupTest {
 
+    private lateinit var context: Context
     private lateinit var db: TestDatabase
     private lateinit var cleanup: AlbumCacheCleanup
 
     @Before
-    fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+    fun setUp(): Unit = runBlocking {
+        context = ApplicationProvider.getApplicationContext()
+        context.settingsDataStore.edit { it.clear() }
         db = Room.inMemoryDatabaseBuilder(context, TestDatabase::class.java)
             .allowMainThreadQueries()
             .setQueryExecutor { it.run() }
             .build()
-        cleanup = AlbumCacheCleanup(db.photoListingDao(), db.cloudAlbumDao(), db.albumPhotoMembershipDao())
+        val goneHidden = GoneHiddenAlbums(context, db.albumPhotoMembershipDao())
+        cleanup = AlbumCacheCleanup(db.photoListingDao(), db.cloudAlbumDao(), db.albumPhotoMembershipDao(), goneHidden)
     }
 
     @After
@@ -154,6 +164,95 @@ class AlbumCacheCleanupTest {
         cleanup.dropCachedAlbum(USER, ALBUM)
 
         assertEquals(setOf("own1"), storedLinkIds())
+    }
+
+    private suspend fun hiddenPhotoIds() = context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS].orEmpty()
+
+    private suspend fun hiddenAlbumIds() = context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_ALBUM_IDS].orEmpty()
+
+    private suspend fun albumShowTimes() = context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_ALBUM_SHOW_TIMES].orEmpty()
+
+    @Test
+    fun `an owned hidden album that is gone leaves its photos hidden one by one`() = runTest {
+        seed(sharedBy = null, memberIds = listOf("mine1", "mine2"), extra = emptyList())
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        cleanup.dropCachedAlbum(USER, ALBUM)
+
+        assertEquals(setOf("mine1", "mine2"), hiddenPhotoIds())
+        assertTrue(hiddenAlbumIds().isEmpty())
+        assertEquals(1, albumShowTimes().size)
+        assertTrue(db.albumPhotoMembershipDao().getPhotoLinkIds(ALBUM).isEmpty())
+    }
+
+    @Test
+    fun `a hidden album no longer shared with this user hides no photo`() = runTest {
+        seed(sharedBy = SHARER, memberIds = listOf("guest1"), extra = emptyList())
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        cleanup.dropCachedAlbum(USER, ALBUM)
+
+        assertTrue(hiddenPhotoIds().isEmpty())
+        assertTrue(hiddenAlbumIds().isEmpty())
+        assertEquals(1, albumShowTimes().size)
+    }
+
+    @Test
+    fun `dropping an album that was not hidden leaves the hidden lists alone`() = runTest {
+        seed(sharedBy = null, memberIds = listOf("mine1"), extra = emptyList())
+        HiddenCloudPhotos.hideAlbums(context, listOf("other"), at = 1_000L)
+
+        cleanup.dropCachedAlbum(USER, ALBUM)
+
+        assertTrue(hiddenPhotoIds().isEmpty())
+        assertEquals(setOf("other"), hiddenAlbumIds())
+        assertTrue(albumShowTimes().isEmpty())
+    }
+
+    @Test
+    fun `a stranded hidden album with edges and no row gives its photos back to the hidden photos`() = runTest {
+        db.albumPhotoMembershipDao().upsertAll(listOf(AlbumPhotoMembershipEntity(ALBUM, "mine1")))
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        val dropped = cleanup.dropStrandedHiddenAlbums(USER, listedOwned = emptySet())
+
+        assertEquals(1, dropped)
+        assertEquals(setOf("mine1"), hiddenPhotoIds())
+        assertTrue(hiddenAlbumIds().isEmpty())
+        assertTrue(db.albumPhotoMembershipDao().getPhotoLinkIds(ALBUM).isEmpty())
+    }
+
+    @Test
+    fun `a hidden album the listing returned is not stranded`() = runTest {
+        db.albumPhotoMembershipDao().upsertAll(listOf(AlbumPhotoMembershipEntity(ALBUM, "mine1")))
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        val dropped = cleanup.dropStrandedHiddenAlbums(USER, listedOwned = setOf(ALBUM))
+
+        assertEquals(0, dropped)
+        assertEquals(setOf(ALBUM), hiddenAlbumIds())
+        assertFalse(db.albumPhotoMembershipDao().getPhotoLinkIds(ALBUM).isEmpty())
+    }
+
+    @Test
+    fun `a hidden album with a cached row is not stranded`() = runTest {
+        seed(sharedBy = SHARER, memberIds = listOf("guest1"), extra = emptyList())
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        val dropped = cleanup.dropStrandedHiddenAlbums(USER, listedOwned = emptySet())
+
+        assertEquals(0, dropped)
+        assertEquals(setOf(ALBUM), hiddenAlbumIds())
+    }
+
+    @Test
+    fun `a hidden album with no edges is not stranded`() = runTest {
+        HiddenCloudPhotos.hideAlbums(context, listOf(ALBUM), at = 1_000L)
+
+        val dropped = cleanup.dropStrandedHiddenAlbums(USER, listedOwned = emptySet())
+
+        assertEquals(0, dropped)
+        assertEquals(setOf(ALBUM), hiddenAlbumIds())
     }
 
     private companion object {

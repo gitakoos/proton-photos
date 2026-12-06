@@ -132,9 +132,29 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
     val uploadedItems = mutableListOf<LocalMediaItem>()
     val uploadedXAttrs = mutableListOf<UploadXAttrMetadata>()
     val uploadedLinkIds = mutableListOf<String>()
+    /** The source each [uploadFile] read its bytes from. */
+    val uploadedUris = mutableListOf<String>()
 
     fun add(photo: CloudPhoto) {
         photos.value = photos.value + photo
+    }
+
+    /** Photos already on Drive by (exact name, SHA-1), as [findUploadedPhoto] finds them; empty unless set. */
+    val alreadyOnDrive = mutableMapOf<Pair<String, String>, String>()
+
+    /** When non-null, every [findUploadedPhoto] throws it. */
+    var findUploadedError: Throwable? = null
+
+    override suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String): String? {
+        findUploadedError?.let { throw it }
+        return alreadyOnDrive[name to sha1Hex]
+    }
+
+    /** (device uri, link) of each [carryToExistingPhoto] call. */
+    val carriedToExisting = mutableListOf<Pair<String, String>>()
+
+    override suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) {
+        carriedToExisting += item.uri to linkId
     }
 
     fun removeByLinkId(linkId: String) {
@@ -170,6 +190,7 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
         uploadedItems += item
         uploadedXAttrs += xAttrMetadata
         uploadedLinkIds += linkId
+        uploadedUris += uploadUri
         add(
             CloudPhoto(
                 linkId = linkId,
@@ -356,9 +377,12 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
     ): eu.akoos.photos.domain.entity.AlbumShareLink =
         eu.akoos.photos.domain.entity.AlbumShareLink(url = "", shareId = "")
     override suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String = ""
-    override suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? = null
+    override suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): eu.akoos.photos.domain.entity.PhotoPublicLink? = null
     override suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String) {}
-    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String = ""
+    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?) =
+        eu.akoos.photos.domain.entity.PhotoPublicLink("", password != null, null, eu.akoos.photos.domain.entity.LinkRole.VIEWER)
+    override suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?) =
+        eu.akoos.photos.domain.entity.PhotoPublicLink("", false, expiresAt, eu.akoos.photos.domain.entity.LinkRole.VIEWER)
     override suspend fun inviteToAlbum(userId: UserId, albumLinkId: String, email: String, permissions: Int): String = ""
     override suspend fun saveSharedAlbumToOwnLibrary(
         userId: UserId,
@@ -401,7 +425,10 @@ internal class FakeDrivePhotoRepository : DrivePhotoRepository {
     override suspend fun clearCachedThumbnailUrls() {}
     override fun requestThumbnailDecrypt(userId: UserId, linkIds: List<String>) {}
     override fun backfillThumbnails(userId: UserId) {}
-    override suspend fun backfillCloudGps(userId: UserId) {}
+    override fun startCloudGpsBackfill(userId: UserId, respectHealthGate: Boolean) {}
+    override suspend fun recordFileLocation(userId: UserId, photo: CloudPhoto, fileUri: String) {}
+
+    override suspend fun fileMayFillPlace(userId: UserId, photo: CloudPhoto): Boolean = true
     override suspend fun backfillVideoDurations(userId: UserId) {}
     override suspend fun backfillLocalExif(userId: UserId) {}
     override suspend fun backfillFaces(userId: UserId?) {}

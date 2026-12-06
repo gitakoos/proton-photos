@@ -51,6 +51,7 @@ import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.util.AlbumListEventBus
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
+import eu.akoos.photos.util.MotionPhotoFixtures
 import eu.akoos.photos.util.Mp4CreationTime
 import eu.akoos.photos.util.NetworkObserver
 import eu.akoos.photos.util.PhotoGpsResolver
@@ -533,7 +534,7 @@ class UploadBytePreparationTest {
     }
 
     @Test
-    fun `an HEIC with a fix that compression leaves as it is is held back in the queue`() = runTest {
+    fun `an HEIC with a fix and compression on whose JPEG transcode fails is held back in the queue`() = runTest {
         prefs {
             it[SettingsKeys.STRIP_ON_UPLOAD] = true
             it[SettingsKeys.STRIP_GPS] = true
@@ -543,10 +544,25 @@ class UploadBytePreparationTest {
         mockkObject(ExifHelper)
         every { ExifHelper.stripToTempFile(any(), any(), any<MetadataStripConfig>()) } returns null
         every { ExifHelper.readMetadata(any(), item.uri) } returns PhotoMetadata(gpsLatitude = 47.4979, gpsLongitude = 19.0402)
+        mockkObject(UploadImageCompressor)
+        every { UploadImageCompressor.transcodeStrippedJpeg(any(), item.uri, any()) } returns null
 
         useCase(userId)
 
         assertHeldBackInQueue(item)
+    }
+
+    @Test
+    fun `an HEIC with compression on and no strip uploads as it is`() = runTest {
+        prefs { it[SettingsKeys.COMPRESS_ON_UPLOAD] = true }
+        val original = ByteArray(30) { 2 }
+        val (_, item) = deviceFile("IMG_25.HEIC", "image/heic", original)
+
+        useCase(userId)
+
+        val s = sent.single()
+        assertEquals("image/heic", s.item.mimeType)
+        assertArrayEquals(original, s.bytes)
     }
 
     @Test
@@ -581,6 +597,76 @@ class UploadBytePreparationTest {
 
         assertHeldBackInQueue(item)
         assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun `a motion photo whose clip keeps a place is held back and the device file kept`() = runTest {
+        prefs {
+            it[SettingsKeys.STRIP_ON_UPLOAD] = true
+            it[SettingsKeys.STRIP_GPS] = true
+            it[SettingsKeys.MIRROR_STRIP_TO_LOCAL] = true
+        }
+        val original = ByteArray(40) { 4 }
+        val (file, item) = deviceFile("MVIMG_2.jpg", "image/jpeg", original)
+        every { stripper.stripImagePreservingMotion(item.uri, any()) } returns temp("motion_", ".jpg", ByteArray(30) { 6 })
+        every { stripper.placeLeftInUpload(any()) } returns true
+
+        useCase(userId)
+
+        assertHeldBackInQueue(item)
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun `an Ultra HDR photo whose gain map keeps a place is held back and the device file kept`() = runTest {
+        prefs {
+            it[SettingsKeys.STRIP_ON_UPLOAD] = true
+            it[SettingsKeys.STRIP_GPS] = true
+            it[SettingsKeys.MIRROR_STRIP_TO_LOCAL] = true
+        }
+        val original = ByteArray(40) { 4 }
+        val (file, item) = deviceFile("PXL_1.jpg", "image/jpeg", original)
+        every { stripper.hasGainMapUpload(item.uri) } returns true
+        every { stripper.stripImagePreservingGainMap(item.uri, any()) } returns temp("stripped_", ".jpg", ByteArray(30) { 6 })
+        every { stripper.placeLeftInUpload(any()) } returns true
+
+        useCase(userId)
+
+        assertHeldBackInQueue(item)
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test
+    fun `a stripped photo that still holds a place outside its main EXIF is held back`() = runTest {
+        stripGpsOnly()
+        val (_, item) = deviceFile("IMG_25.jpg", "image/jpeg", ByteArray(30) { 1 })
+        mockkObject(ExifHelper)
+        every { ExifHelper.stripToTempFile(any(), any(), any<MetadataStripConfig>()) } returns temp("stripped_", ".jpg", ByteArray(20) { 3 })
+        every { stripper.placeLeftInUpload(any()) } returns true
+
+        useCase(userId)
+
+        assertHeldBackInQueue(item)
+    }
+
+    @Test
+    fun `a motion photo with no XMP flag is uploaded with its clip, never compressed`() = runTest {
+        prefs { it[SettingsKeys.COMPRESS_ON_UPLOAD] = true }
+        val original = MotionPhotoFixtures.jpeg(null, ByteArray(0)) + MotionPhotoFixtures.samsungJpegTail(MotionPhotoFixtures.WHOLE_MP4)
+        val (_, item) = deviceFile("20260101_120000.jpg", "image/jpeg", original)
+        val realStep = UploadCompressionStep(context, UploadStructuralStripper(context), mockk<VideoUploadCompression>())
+        every { compression.photo(any(), any(), any(), any()) } answers {
+            realStep.photo(arg(0), arg(1), arg(2), arg(3))
+        }
+        mockkObject(UploadImageCompressor)
+        every { UploadImageCompressor.compress(any(), any(), any(), any()) } answers {
+            UploadImageCompressor.Outcome(temp("compressed_", ".jpg", ByteArray(10) { 7 }), null, original.size.toLong())
+        }
+
+        useCase(userId)
+
+        assertArrayEquals(original, sent.single().bytes)
+        verify(exactly = 0) { UploadImageCompressor.compress(any(), any(), any(), any()) }
     }
 
     @Test

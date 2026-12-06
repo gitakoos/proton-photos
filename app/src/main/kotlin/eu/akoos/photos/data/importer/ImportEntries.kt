@@ -24,10 +24,12 @@ package eu.akoos.photos.data.importer
 
 import eu.akoos.photos.domain.importer.SidecarMeta
 import eu.akoos.photos.domain.importer.TakeoutSidecar
+import eu.akoos.photos.util.MediaTypes
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.PushbackInputStream
 
 /** The rules every import source shares: which entries are media or sidecars, and how a sidecar is read. */
 internal object ImportEntries {
@@ -38,10 +40,7 @@ internal object ImportEntries {
     private const val READ_CHUNK = 8_192
 
     /** Media containers an export can hold, including Google's `.mp` motion-photo track. */
-    private val MEDIA_EXTENSIONS = setOf(
-        "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "tif", "tiff",
-        "bmp", "dng", "mp4", "mov", "m4v", "3gp", "3gpp", "mkv", "webm", "avi", "mp",
-    )
+    private val MEDIA_EXTENSIONS = MediaTypes.BY_EXTENSION.keys + "mp"
 
     /** The file name of an entry [path], with any forward-slash directory prefix removed. */
     fun baseName(path: String): String {
@@ -52,6 +51,25 @@ internal object ImportEntries {
     fun isJson(name: String): Boolean = baseName(name).endsWith(".json", ignoreCase = true)
 
     fun isMedia(name: String): Boolean = extensionOf(baseName(name)) in MEDIA_EXTENSIONS
+
+    /** Whether a media entry [name] is told from other files by its first bytes ([mediaStream]). */
+    fun needsContentCheck(name: String): Boolean = isMedia(name) && MediaTypes.needsContentCheck(baseName(name))
+
+    /** [input] still at its first byte when the entry [name] is media, or null for a name or content that is not. */
+    fun mediaStream(name: String, input: InputStream): InputStream? {
+        if (!isMedia(name)) return null
+        if (!MediaTypes.needsContentCheck(baseName(name))) return input
+        val stream = PushbackInputStream(input, MediaTypes.SIGNATURE_BYTES)
+        val head = ByteArray(MediaTypes.SIGNATURE_BYTES)
+        var read = 0
+        while (read < head.size) {
+            val n = stream.read(head, read, head.size - read)
+            if (n < 0) break
+            read += n
+        }
+        stream.unread(head, 0, read)
+        return if (MediaTypes.contentFits(baseName(name), head.copyOf(read))) stream else null
+    }
 
     /** True when [error] or one of its causes is a [SourceReadException]. */
     fun isSourceFault(error: Throwable): Boolean {
@@ -83,15 +101,16 @@ internal object ImportEntries {
     fun SidecarMeta.isUsable(): Boolean =
         takenMs != null || lat != null || lng != null || description != null
 
+    /** The lowercase extension of [base], or empty when it has none or no name before it. */
     private fun extensionOf(base: String): String {
         val dot = base.lastIndexOf('.')
-        if (dot < 0 || dot == base.length - 1) return ""
+        if (dot <= 0 || dot == base.length - 1) return ""
         return base.substring(dot + 1).lowercase()
     }
 }
 
 /**
- * Pass 1's result as either reader builds it: the sidecar index keyed by [TakeoutSidecar.sidecarKey] and
+ * Pass 1's result as either reader builds it: the sidecar index keyed by [TakeoutSidecar.indexKey] and
  * the number of media entries pass 2 will hand back. An album folder's `metadata.json` holds just a title,
  * so it parses to an empty record and falls out of the index on its own.
  */
@@ -104,7 +123,7 @@ internal class SidecarIndexBuilder {
         val bytes = ImportEntries.readBounded(input) ?: return
         val meta = TakeoutSidecar.parse(String(bytes, Charsets.UTF_8)) ?: return
         with(ImportEntries) {
-            if (meta.isUsable()) index[TakeoutSidecar.sidecarKey(baseName(name))] = meta
+            if (meta.isUsable()) index[TakeoutSidecar.indexKey(name)] = meta
         }
     }
 

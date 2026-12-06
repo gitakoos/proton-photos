@@ -68,6 +68,47 @@ class DetailsAlbumsTest {
     }
 
     @Test
+    fun a_row_holds_as_many_tiles_as_its_width_takes_with_gaps() {
+        assertEquals(4, detailsTilesThatFit(320f))
+        assertEquals(5, detailsTilesThatFit(360f))
+        assertEquals(4, detailsTilesThatFit(359f))
+        assertEquals(1, detailsTilesThatFit(64f))
+        assertEquals(0, detailsTilesThatFit(0f))
+    }
+
+    @Test
+    fun four_slots_show_every_cover_and_the_add_tile_when_they_fit() {
+        assertEquals(3, detailsCoversShown(slots = 4, total = 3, withAdd = true))
+        assertEquals(1, detailsCoversShown(slots = 4, total = 1, withAdd = true))
+    }
+
+    @Test
+    fun four_slots_keep_room_for_the_count_and_the_add_tile_when_covers_do_not_fit() {
+        assertEquals(2, detailsCoversShown(slots = 4, total = 4, withAdd = true))
+        assertEquals(2, detailsCoversShown(slots = 4, total = 9, withAdd = true))
+    }
+
+    @Test
+    fun a_wide_row_still_shows_three_covers_at_most() {
+        assertEquals(3, detailsCoversShown(slots = 5, total = 4, withAdd = true))
+        assertEquals(3, detailsCoversShown(slots = 8, total = 10, withAdd = true))
+    }
+
+    @Test
+    fun a_very_narrow_row_gives_up_covers_before_it_overflows() {
+        assertEquals(1, detailsCoversShown(slots = 3, total = 3, withAdd = true))
+        assertEquals(0, detailsCoversShown(slots = 2, total = 2, withAdd = true))
+        assertEquals(0, detailsCoversShown(slots = 0, total = 2, withAdd = true))
+    }
+
+    @Test
+    fun a_row_without_the_add_tile_gives_its_slot_to_covers() {
+        assertEquals(1, detailsCoversShown(slots = 4, total = 1, withAdd = false))
+        assertEquals(3, detailsCoversShown(slots = 4, total = 4, withAdd = false))
+        assertEquals(3, detailsCoversShown(slots = 4, total = 3, withAdd = false))
+    }
+
+    @Test
     fun a_picker_tap_removes_only_when_the_album_holds_the_whole_cloud_selection() {
         assertTrue(pickerTapRemoves(AlbumMembership.All, allInCloud = true, album = summer))
         assertFalse(pickerTapRemoves(AlbumMembership.Some(1, 2), allInCloud = true, album = summer))

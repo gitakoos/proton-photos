@@ -42,7 +42,9 @@ import androidx.room.Index
  * repeat "find more" run does not re-scan the whole faceless set from zero.
  *
  * [skipped] marks a photo the walk gave up on because its source could not be read: it still counts as
- * scanned here, but it is never handed to another device as a scanned photo.
+ * scanned here, but it is never handed to another device as a scanned photo. [skipReason] is why, a
+ * [eu.akoos.photos.util.SourceSkipReason] code (null on a marker written without one), and [skipRevision]
+ * the Drive revision the walk read, so a new revision of the photo is read again.
  */
 @Entity(
     tableName = "face_scan",
@@ -56,4 +58,6 @@ data class FaceScanEntity(
     val hiResScanned: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val skipped: Boolean = false,
+    val skipReason: Int? = null,
+    val skipRevision: String? = null,
 )

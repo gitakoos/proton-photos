@@ -22,10 +22,7 @@
 
 package eu.akoos.photos.presentation.editor
 
-import eu.akoos.photos.domain.repository.DrivePhotoRepository.AddPhotosToAlbumResult
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pins the registry an open viewer reads editor copies from, and when an album add counts as done. */
@@ -63,20 +60,5 @@ class EditorSavedCopiesTest {
         EditorSavedCopies.record(setOf(""), "copy-2", copyIsLocal = false)
 
         assertEquals(before, EditorSavedCopies.latestSeq())
-    }
-
-    @Test
-    fun `an album add that returned without the link failing succeeded`() {
-        assertTrue(albumAddSucceeded(Result.success(AddPhotosToAlbumResult(listOf("n"), emptyList())), "n"))
-    }
-
-    @Test
-    fun `an album add that reports the link as failed did not succeed`() {
-        assertFalse(albumAddSucceeded(Result.success(AddPhotosToAlbumResult(emptyList(), listOf("n"))), "n"))
-    }
-
-    @Test
-    fun `an album add that threw did not succeed`() {
-        assertFalse(albumAddSucceeded(Result.failure(IllegalStateException("offline")), "n"))
     }
 }

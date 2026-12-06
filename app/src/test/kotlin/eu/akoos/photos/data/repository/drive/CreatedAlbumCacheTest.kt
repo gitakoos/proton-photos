@@ -27,6 +27,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import eu.akoos.photos.data.db.dao.TestDatabase
 import eu.akoos.photos.data.db.entity.CloudAlbumEntity
+import eu.akoos.photos.data.hidden.GoneHiddenAlbums
 import eu.akoos.photos.domain.entity.Album
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -94,7 +95,8 @@ class CreatedAlbumCacheTest {
         db.cloudAlbumDao().rename("a", "Road trip")
         assertEquals(listOf("Road trip", "Pets"), pickerNames())
 
-        AlbumCacheCleanup(db.photoListingDao(), db.cloudAlbumDao(), db.albumPhotoMembershipDao())
+        val goneHidden = GoneHiddenAlbums(ApplicationProvider.getApplicationContext(), db.albumPhotoMembershipDao())
+        AlbumCacheCleanup(db.photoListingDao(), db.cloudAlbumDao(), db.albumPhotoMembershipDao(), goneHidden)
             .dropCachedAlbum(UserId("user1"), "b")
         assertEquals(listOf("Road trip"), pickerNames())
     }

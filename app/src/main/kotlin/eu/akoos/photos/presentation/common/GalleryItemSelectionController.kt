@@ -328,15 +328,15 @@ class GalleryItemSelectionController @AssistedInject constructor(
     }
 
     // ── Add to album ────────────────────────────────────────────────────────────────────────────
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) {
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) {
         val items = selection.value.toList()
-        if (items.isEmpty()) return onResult(0, 0)
+        if (items.isEmpty()) return onResult(0, 0, 0)
         scope.launch {
-            val userId = accountManager.getPrimaryUserId().first() ?: return@launch onResult(0, 0)
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch onResult(0, 0, 0)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
             if (joined > 0) albumListEvents.notifyChanged()
             selection.clear()
-            onResult(joined, queued)
+            onResult(joined, queued, already)
         }
     }
 
@@ -347,25 +347,26 @@ class GalleryItemSelectionController @AssistedInject constructor(
      */
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) {
         val trimmed = ProtonPhotosStorage.sanitize(name)
-        if (trimmed.isEmpty()) return onResult(0, 0, context.getString(R.string.albums_name_empty))
+        if (trimmed.isEmpty()) return onResult(0, 0, 0, context.getString(R.string.albums_name_empty))
         val items = selection.value.toList()
-        if (items.isEmpty()) return onResult(0, 0, null)
-        scope.launch {
+        if (items.isEmpty()) return onResult(0, 0, 0, null)
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        scope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first()
-                ?: return@launch onResult(0, 0, context.getString(R.string.viewer_not_signed_in))
+                ?: return@launch onResult(0, 0, 0, context.getString(R.string.viewer_not_signed_in))
             val albumLinkId = try {
                 driveRepo.createDriveAlbum(userId, trimmed).linkId
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                onResult(0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
+                onResult(0, 0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
                 return@launch
             }
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
             selection.clear()
-            onResult(joined, queued, null)
+            onResult(joined, queued, already, null)
             // The refresh writes the new album into the cached list the picker and the Albums page
             // read, so both show it at once; the notice makes the open Albums page reload too.
             runCatching { driveRepo.loadAlbums(userId) }
@@ -375,12 +376,12 @@ class GalleryItemSelectionController @AssistedInject constructor(
     }
 
     /** The one add body both album routes share: cloud-backed photos join now, device-only ones are
-     *  queued to upload and join after. Returns (joined now, queued for after). */
+     *  queued to upload and join after. Returns (joined now, queued for after, already in the album). */
     private suspend fun addItemsToAlbum(
         userId: UserId,
         albumLinkId: String,
         items: List<GalleryItem>,
-    ): Pair<Int, Int> {
+    ): Triple<Int, Int, Int> {
         val cloudLinkIds = items.mapNotNull { item ->
             when (item) {
                 is GalleryItem.Synced    -> item.cloud.linkId
@@ -389,10 +390,13 @@ class GalleryItemSelectionController @AssistedInject constructor(
             }
         }
         val localUris = items.mapNotNull { (it as? GalleryItem.LocalOnly)?.local?.uri }
-        val joined = if (cloudLinkIds.isNotEmpty()) {
+        val cloud = if (cloudLinkIds.isNotEmpty()) {
             val outcome = try {
                 val result = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                addToAlbumOutcome(cloudLinkIds.size, result.succeededLinkIds.size, result.failedLinkIds.size, threw = false)
+                addToAlbumOutcome(
+                    cloudLinkIds.size, result.newlyAdded, result.failedLinkIds.size, threw = false,
+                    already = result.alreadyLinkIds.size,
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -404,12 +408,12 @@ class GalleryItemSelectionController @AssistedInject constructor(
                     context.resources.getQuantityString(R.plurals.viewer_add_photos_failed, outcome.failed, outcome.failed),
                 )
             }
-            outcome.added
-        } else 0
+            outcome
+        } else AddToAlbumOutcome(added = 0, failed = 0)
         val queued = if (localUris.isNotEmpty()) {
             forceUploadLocalUris.queueForAlbum(userId, albumLinkId, localUris)
         } else 0
-        return joined to queued
+        return Triple(cloud.added, queued, cloud.already)
     }
 
     // ── Back up (upload the not-yet-backed-up local items) ──────────────────────────────────────

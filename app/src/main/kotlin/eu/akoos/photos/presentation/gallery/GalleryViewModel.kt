@@ -142,7 +142,7 @@ private data class GallerySources(
 )
 
 /**
- * Bucket [items] into ("MMMM yyyy", items) pairs in first-seen order. Label format, locale and
+ * Bucket [items] into ([monthYearFormat] label, items) pairs in first-seen order. Label format, locale and
  * first-seen order are identical to a per-photo `format`, so the timeline is unchanged; see
  * [groupByLabel] for why each day is formatted only once.
  */
@@ -1580,6 +1580,8 @@ class GalleryViewModel @Inject constructor(
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching { cloudRepo.backfillLocalExif(userId) }
                     }
+                    // The cloud photos' places for the map, on the walk's own scope and behind the health gate.
+                    cloudRepo.startCloudGpsBackfill(userId, respectHealthGate = true)
                     // Index faces for the People grouping. The scheduler no-ops when the AI features
                     // are off, paused, or the models are absent; gate on the master and face switches
                     // here so the common (faces-off) path never even launches a coroutine that returns
@@ -2596,6 +2598,8 @@ class GalleryViewModel @Inject constructor(
      *  photo's public link. No-op if no link exists yet. */
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     /** The live public-link URL if one is currently active, for the screen's copy-to-clipboard. */
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 
@@ -2635,7 +2639,8 @@ class GalleryViewModel @Inject constructor(
     ) {
         val items = _uiState.value.selectedItems.toList()
         if (items.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first()
 
@@ -2686,12 +2691,14 @@ class GalleryViewModel @Inject constructor(
     ): AddToAlbumState {
         var cloudAdded = 0
         var cloudFailed = 0
+        var cloudAlready = 0
         if (cloudLinkIds.isNotEmpty()) {
             if (userId == null) return AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))
             try {
                 val r = cloudRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                cloudAdded = r.succeededLinkIds.size
+                cloudAdded = r.newlyAdded
                 cloudFailed = r.failedLinkIds.size
+                cloudAlready = r.alreadyLinkIds.size
                 // Wake the Albums grid so the target album's cover + count refresh without a
                 // manual pull-to-refresh now that it gained photos.
                 if (cloudAdded > 0) albumListEvents.notifyChanged()
@@ -2708,7 +2715,7 @@ class GalleryViewModel @Inject constructor(
         val localQueued = if (userId != null && localUris.isNotEmpty()) {
             queueLocalAddsToAlbum(userId, albumLinkId, localUris)
         } else 0
-        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName)
+        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName, already = cloudAlready)
     }
 
     /**
@@ -2741,7 +2748,8 @@ class GalleryViewModel @Inject constructor(
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.gallery_select_photos_first))) }
             return
         }
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))) }

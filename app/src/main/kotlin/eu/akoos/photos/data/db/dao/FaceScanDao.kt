@@ -23,10 +23,14 @@
 package eu.akoos.photos.data.db.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
 import eu.akoos.photos.data.db.entity.FaceScanEntity
+import eu.akoos.photos.util.SkippedMarker
 import eu.akoos.photos.util.forEachSqlChunk
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface FaceScanDao {
@@ -59,6 +63,26 @@ interface FaceScanDao {
      *  [afterKey]. */
     @Query("SELECT * FROM face_scan WHERE userId = :userId AND photoKey > :afterKey ORDER BY photoKey LIMIT :limit")
     suspend fun markersAfter(userId: String, afterKey: String, limit: Int): List<FaceScanEntity>
+
+    /** The account's photos the walk settled without reading them, each with why and the revision it read. */
+    @Query("SELECT photoKey, skipReason, skipRevision FROM face_scan WHERE userId = :userId AND skipped = 1")
+    suspend fun skippedMarkers(userId: String): List<SkippedMarker>
+
+    /** [skippedMarkers], kept current. */
+    @Query("SELECT photoKey, skipReason, skipRevision FROM face_scan WHERE userId = :userId AND skipped = 1")
+    fun observeSkippedMarkers(userId: String): Flow<List<SkippedMarker>>
+
+    /** One photo's skipped marker, or null when the walk has not settled it without reading it. */
+    @Query("SELECT photoKey, skipReason, skipRevision FROM face_scan WHERE userId = :userId AND photoKey = :photoKey AND skipped = 1")
+    suspend fun skippedMarker(userId: String, photoKey: String): SkippedMarker?
+
+    /** Writes the markers of photos that hold none yet, leaving every marker already there as it is. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(scans: List<FaceScanEntity>)
+
+    /** Drops one photo's marker when it is a skipped one, so the walk reads the photo again. */
+    @Query("DELETE FROM face_scan WHERE userId = :userId AND photoKey = :photoKey AND skipped = 1")
+    suspend fun deleteSkipped(userId: String, photoKey: String)
 
     /** Whether one photo has already been scanned, so an on-demand pass can skip a photo the walk (or an
      *  earlier on-demand pass) already looked at. */

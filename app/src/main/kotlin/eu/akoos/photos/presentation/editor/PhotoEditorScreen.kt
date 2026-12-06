@@ -137,7 +137,6 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -442,33 +441,16 @@ fun PhotoEditorScreen(
         }
     }
 
-    // OS consent dialog for deleting the original device file after a Synced + Overwrite
-    // fallback-to-Copy. The VM surfaces createDeleteRequest's PendingIntent; on either
-    // Allow or Deny the system has actioned the choice by the time we get the callback,
-    // so we just clear the pending state and let the saveResult Effect run as usual.
-    val deletePermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
-    ) { _ -> vm.onDeletePermissionResolved() }
-    androidx.compose.runtime.LaunchedEffect(state.pendingDeleteIntent) {
-        val pi = state.pendingDeleteIntent ?: return@LaunchedEffect
-        appLock.runWhenOpen {
-            deletePermissionLauncher.launch(
-                androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build()
-            )
-        }
-    }
-
-    // Navigate away after a successful save. SuccessAsCopy gets a toast so the user knows
-    // the original wasn't replaced. Gate on pendingDeleteIntent: if the VM surfaced an
-    // OS delete-consent dialog (Synced + fallback case), we must wait for it to resolve
-    // before navigating, otherwise the screen pops back while the system prompt is still
-    // building and the user never sees the Allow/Deny choice.
+    // Navigate away after a successful save, with a short toast that says which save it was. SuccessAsCopy
+    // says why a Replace became a copy.
     val saveContext = androidx.compose.ui.platform.LocalContext.current
     val saveResources = androidx.compose.ui.platform.LocalResources.current
-    androidx.compose.runtime.LaunchedEffect(state.saveResult, state.pendingDeleteIntent) {
-        if (state.pendingDeleteIntent != null) return@LaunchedEffect
-        when (state.saveResult) {
+    androidx.compose.runtime.LaunchedEffect(state.saveResult) {
+        when (val result = state.saveResult) {
             is SaveResult.Success -> {
+                result.messageRes?.let {
+                    android.widget.Toast.makeText(saveContext, saveResources.getString(it), android.widget.Toast.LENGTH_SHORT).show()
+                }
                 vm.consumeSaveResult()
                 onSaved()
             }
@@ -960,10 +942,10 @@ private fun SaveSheet(
     onCancel: () -> Unit,
 ) {
     val isCloud = source is EditorSource.Cloud
-    // Synced photo = device-source + has cloud counterpart. The edit fans out to both
-    // sides on save, so the subtitle has to mention "both" instead of just the
-    // device-side phrasing.
     val isSynced = !isCloud && hasCloudCounterpart
+    val choices = saveChoicesFor(
+        editorSourceKind(isExternal = source is EditorSource.External, isCloud = isCloud, hasCloudCounterpart = hasCloudCounterpart),
+    )
     // Export options for a COPY. The format picker is offered only for a device-only, non-synced photo:
     // a cloud copy is JPEG, and a synced photo's copy keeps the source's format on the device and on Drive.
     val formatPickable = !isCloud && !isSynced
@@ -987,17 +969,6 @@ private fun SaveSheet(
         Text(
             stringResource(R.string.editor_save_edits),
             color = FgPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            stringResource(
-                when {
-                    isCloud  -> R.string.editor_save_sheet_cloud
-                    isSynced -> R.string.editor_save_sheet_synced
-                    else     -> R.string.editor_save_sheet_device
-                }
-            ),
-            color = FgMute, fontSize = 13.sp,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -1030,32 +1001,17 @@ private fun SaveSheet(
         }
         Spacer(Modifier.height(14.dp))
 
-        // A new Copy is the only save option for a cloud-backed photo: the original always
-        // survives and a fresh file is uploaded. Overwrite of a foreign device URI (camera roll,
-        // screenshots) may need a one-time MediaStore write consent, and an un-overwritable format
-        // (RAW/HEIC/GIF) is coerced to a JPEG copy with a toast.
         SaveOptionRow(
-            icon = if (isCloud) Icons.Default.CloudUpload else Icons.Default.ContentCopy,
-            title = stringResource(if (isCloud) R.string.editor_save_as_new_copy else R.string.video_editor_save_copy),
-            subtitle = stringResource(
-                when {
-                    isCloud  -> R.string.editor_save_copy_subtitle_cloud
-                    isSynced -> R.string.editor_save_copy_subtitle_synced
-                    else     -> R.string.editor_save_copy_subtitle_device
-                }
-            ),
+            icon = Icons.Default.ContentCopy,
+            title = stringResource(R.string.editor_save_as_copy),
             onClick = { onPicked(SaveMode.Copy, format, quality, maxDim) },
         )
-        // Overwrite is offered ONLY for a device-only photo (a genuine in-place file write). A
-        // cloud-backed photo (cloud-only or synced) is never overwritten in place: the Photos
-        // backend refuses a second revision on a photo link, so the only cloud save is a new copy.
-        if (!isCloud && !isSynced) {
+        if (SaveMode.Overwrite in choices) {
             Spacer(Modifier.height(12.dp))
             SaveOptionRow(
                 icon = Icons.Default.Save,
-                title = stringResource(R.string.editor_save_overwrite),
-                subtitle = stringResource(R.string.editor_save_overwrite_subtitle_device),
-                // Overwrite keeps the source format and full resolution; only the JPEG quality applies.
+                title = stringResource(R.string.editor_replace_original),
+                // A replace keeps the source format and full resolution; only the quality applies.
                 onClick = { onPicked(SaveMode.Overwrite, Bitmap.CompressFormat.JPEG, quality, null) },
             )
         }

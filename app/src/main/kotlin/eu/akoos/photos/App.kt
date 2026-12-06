@@ -107,6 +107,9 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
     private val sharedBackupScheduler: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler get() = sharedBackupSchedulerLazy.get()
 
     @Inject
+    lateinit var accountChoiceRestoreLazy: dagger.Lazy<eu.akoos.photos.data.preferences.AccountChoiceRestore>
+
+    @Inject
     lateinit var localEncryptionLazy: dagger.Lazy<eu.akoos.photos.data.localcrypto.LocalEncryptionCoordinator>
     private val localEncryption: eu.akoos.photos.data.localcrypto.LocalEncryptionCoordinator get() = localEncryptionLazy.get()
 
@@ -137,7 +140,6 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         // The :crypto process shares this Application but must skip the main-process init below
         // (WorkManager schedules, lifecycle observer, receivers, Coil) to avoid duplicate workers.
         if (!isMainProcess()) return
-        if (Build.VERSION.SDK_INT >= 34) eu.akoos.photos.data.importer.ZipEntryNames.install()
         // Before any screen reads the settings: whether they are held back, so the lock and the cover fail closed.
         eu.akoos.photos.data.localcrypto.SettingsLock.attach(this)
         // A settings change that could not be saved encrypted is not saved at all; the user is told so.
@@ -164,6 +166,8 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         autoSaveCoordinator.start()
         // Watches the data the shared backup keeps on Drive and runs a round at start while it is on.
         sharedBackupScheduler.start()
+        // An account signing back in gets the folder, album and view choices its sign-out set aside.
+        accountChoiceRestoreLazy.get().start()
         // Drop crash records left over from a version this build replaced, so a diagnostics bundle copied
         // after an update carries only this build's crashes rather than a prior version's history. Keeps
         // this version's own blocks, so a real crash from an earlier session on this build survives.
@@ -230,6 +234,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         val shedFrom = android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         if (level >= shedFrom) {
             imageLoader.memoryCache?.clear()
+            eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
             staticImageLoader.memoryCache?.clear()
         }
     }
@@ -632,6 +637,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
                             val ratio = eu.akoos.photos.util.PerfDiagnostics.heapUsedRatio()
                             if (ratio >= HEAP_RELIEF_HIGH_RATIO && !relievedWhileHigh) {
                                 imageLoader.memoryCache?.clear()
+                                eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
                                 staticImageLoader.memoryCache?.clear()
                                 eu.akoos.photos.util.PerfDiagnostics.recordHeapRelief()
                                 relievedWhileHigh = true
@@ -672,6 +678,9 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 add(UltraHdrDecoder.Factory())
             }
+            // JPEG XL, and RAW files Android cannot read itself; each claims a source only by its own bytes.
+            add(eu.akoos.photos.data.image.JxlStillDecoder.Factory())
+            add(eu.akoos.photos.data.image.RawPreviewDecoder.Factory())
             add(VideoFrameDecoder.Factory())
             if (animated) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

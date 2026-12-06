@@ -60,7 +60,10 @@ data class ListedPhotoFacts(
 )
 
 /** Thrown when the SDK cannot give a whole, matching list or thumbnail, so the app's own read answers instead. */
-class SdkListingException(message: String) : IllegalStateException(message)
+open class SdkListingException(message: String) : IllegalStateException(message)
+
+/** Thrown when the SDK gave no thumbnail for a photo, which may be one Drive holds none of that type for. */
+class SdkThumbnailMissingException(message: String) : SdkListingException(message)
 
 /**
  * Library reads through the Drive SDK's Photos client: the timeline, this user's albums, an album's photos
@@ -200,10 +203,13 @@ internal fun AlbumDto.toListedAlbum(): ListedAlbum = ListedAlbum(
  */
 internal fun SdkListedPhoto.toAlbumChild(): AlbumChild = AlbumChild(linkId = linkId, captureTime = captureTime, addedTime = null)
 
-/** The bytes of [linkId]'s thumbnail among [thumbnails]; a missing, failed or empty one throws. */
+/**
+ * The bytes of [linkId]'s thumbnail among [thumbnails]. One that did not come back, or came back failed,
+ * throws [SdkThumbnailMissingException]; one that came back empty throws [SdkListingException].
+ */
 internal fun thumbnailBytesOf(thumbnails: List<FileThumbnail>, linkId: String): ByteArray {
     val match = thumbnails.firstOrNull { (it.uid as? LegacyNodeUid)?.linkId == linkId }
-        ?: throw SdkListingException("the thumbnail did not come back")
-    return match.result.getOrNull()?.takeIf { it.isNotEmpty() }
-        ?: throw SdkListingException("the thumbnail came back empty")
+        ?: throw SdkThumbnailMissingException("the thumbnail did not come back")
+    val bytes = match.result.getOrNull() ?: throw SdkThumbnailMissingException("the thumbnail came back failed")
+    return bytes.takeIf { it.isNotEmpty() } ?: throw SdkListingException("the thumbnail came back empty")
 }

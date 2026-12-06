@@ -80,6 +80,21 @@ sealed interface AlbumActionResult {
     data class Failed(val message: String) : AlbumActionResult
 }
 
+enum class AlbumBulkKind { Delete, Download }
+
+data class AlbumBulkRun(val kind: AlbumBulkKind, val done: Int, val total: Int)
+
+/** What a bulk action on selected albums reports once it is over. */
+sealed interface AlbumBulkOutcome {
+    data class Deleted(val count: Int) : AlbumBulkOutcome
+    data class DeletePartial(val ok: Int, val total: Int) : AlbumBulkOutcome
+    data class Hidden(val count: Int) : AlbumBulkOutcome
+    data object DownloadStarted : AlbumBulkOutcome
+    data class Partial(val ok: Int, val total: Int) : AlbumBulkOutcome
+    /** Nothing was left to do, such as a download whose photos are all hidden. */
+    data object Settled : AlbumBulkOutcome
+}
+
 /** A MediaStore bucket surfaced as a card under the "Folders on this device" section. */
 data class DeviceFolder(
     val name: String,
@@ -139,6 +154,11 @@ data class AlbumsUiState(
     /** The order [albums] is sorted by, published with the list it ordered so the grid sees a new
      *  order and its effect together. Null until the store delivers it. */
     val albumSortMode: AlbumSortMode? = null,
+    /** A delete or a download running over a selection of albums, with how far it got. */
+    val bulkRun: AlbumBulkRun? = null,
+    /** The albums of the last bulk delete the server held back, because they hold the only copy of
+     *  some photos. Empty unless the user still has to decide about them. */
+    val bulkStranded: List<String> = emptyList(),
 ) {
     /** Cloud albums hidden client-side drop off the Albums grid. */
     val visibleCloudAlbums: List<Album> get() = albums.filter { it.linkId !in hiddenAlbumIds }
@@ -174,6 +194,7 @@ class AlbumsViewModel @Inject constructor(
     private val albumOrder: eu.akoos.photos.data.albumorder.AlbumOrderRepository,
     private val sharedBackup: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler,
     private val cloudTrash: eu.akoos.photos.data.repository.drive.CloudTrashService,
+    private val galleryDownloads: eu.akoos.photos.presentation.common.GalleryDownloads,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AlbumsUiState())
@@ -222,6 +243,9 @@ class AlbumsViewModel @Inject constructor(
     // A newer load replaces an older one still in flight, so a slower, older answer never lands last.
     private var loadJob: kotlinx.coroutines.Job? = null
     private var membershipPrefetchJob: kotlinx.coroutines.Job? = null
+
+    private val _bulkOutcome = MutableSharedFlow<AlbumBulkOutcome>(extraBufferCapacity = 4)
+    val bulkOutcome: SharedFlow<AlbumBulkOutcome> = _bulkOutcome.asSharedFlow()
 
     init {
         observeSortMode()
@@ -725,6 +749,101 @@ class AlbumsViewModel @Inject constructor(
 
     fun dismissDeleteWouldLosePhotos() =
         _uiState.update { it.copy(deleteWouldLosePhotosFor = null) }
+
+    /**
+     * Deletes the albums one request each, as [deleteAlbum] does. Asked first without
+     * [deletePhotosToo], so an album holding the only copy of some photos is held back in
+     * [AlbumsUiState.bulkStranded] and asked about once for all of them.
+     */
+    fun deleteAlbums(ids: List<String>, deletePhotosToo: Boolean = false) {
+        if (ids.isEmpty() || _uiState.value.bulkRun != null) return
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            _uiState.update { it.copy(bulkRun = AlbumBulkRun(AlbumBulkKind.Delete, 0, ids.size), bulkStranded = emptyList()) }
+            try {
+                val run = AlbumBulk.runInTurn(
+                    ids,
+                    { id ->
+                        try {
+                            driveRepo.deleteAlbum(userId, id, deletePhotosToo)
+                            true
+                        } catch (e: eu.akoos.photos.domain.entity.AlbumDeleteWouldLosePhotos) {
+                            false
+                        }
+                    },
+                    onProgress = { done, total ->
+                        _uiState.update { it.copy(bulkRun = AlbumBulkRun(AlbumBulkKind.Delete, done, total)) }
+                    },
+                )
+                val sorted = AlbumBulk.sortDeletes(run)
+                val gone = sorted.deleted.toSet()
+                _uiState.update { state ->
+                    state.copy(albums = state.albums.filterNot { it.linkId in gone }, bulkStranded = sorted.stranded)
+                }
+                when {
+                    sorted.failed.isNotEmpty() -> _bulkOutcome.emit(AlbumBulkOutcome.DeletePartial(sorted.deleted.size, ids.size))
+                    sorted.deleted.isNotEmpty() -> _bulkOutcome.emit(AlbumBulkOutcome.Deleted(sorted.deleted.size))
+                    else -> _bulkOutcome.emit(AlbumBulkOutcome.Settled)
+                }
+            } finally {
+                _uiState.update { it.copy(bulkRun = null) }
+            }
+        }
+    }
+
+    fun dismissBulkStranded() = _uiState.update { it.copy(bulkStranded = emptyList()) }
+
+    /** [hideAlbum] for a selection, in one write. */
+    fun hideAlbums(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            HiddenCloudPhotos.hideAlbums(context, ids)
+            _bulkOutcome.emit(AlbumBulkOutcome.Hidden(ids.size))
+        }
+    }
+
+    /**
+     * Hands each album to the background album download, into its own folder as the album screen's
+     * Download all does, with the hidden photos left out.
+     */
+    fun downloadAlbums(albums: List<Album>) {
+        if (albums.isEmpty() || _uiState.value.bulkRun != null) return
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            _uiState.update { it.copy(bulkRun = AlbumBulkRun(AlbumBulkKind.Download, 0, albums.size)) }
+            try {
+                val hidden = runCatching {
+                    (context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS] ?: emptySet()) +
+                        driveRepo.observeHiddenAlbumMemberLinkIds().first()
+                }.getOrDefault(emptySet())
+                val byId = albums.associateBy { it.linkId }
+                val run = AlbumBulk.runInTurn(
+                    albums.map { it.linkId },
+                    { id ->
+                        val members = driveRepo.loadAlbumChildren(userId, id).map { it.linkId }
+                        val wanted = AlbumBulk.photosToDownload(members, hidden)
+                        if (wanted.isNotEmpty()) {
+                            val name = eu.akoos.photos.util.ProtonPhotosStorage.sanitize(byId.getValue(id).name)
+                            check(galleryDownloads.enqueueAlbumDownload(id, name, wanted).await())
+                        }
+                        wanted.size
+                    },
+                    onProgress = { done, total ->
+                        _uiState.update { it.copy(bulkRun = AlbumBulkRun(AlbumBulkKind.Download, done, total)) }
+                    },
+                )
+                _bulkOutcome.emit(
+                    when {
+                        run.failed.isNotEmpty() -> AlbumBulkOutcome.Partial(run.ok.size, albums.size)
+                        run.ok.any { it.second > 0 } -> AlbumBulkOutcome.DownloadStarted
+                        else -> AlbumBulkOutcome.Settled
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(bulkRun = null) }
+            }
+        }
+    }
 
     /**
      * Hide a cloud album client-side by adding its linkId to [SettingsKeys.HIDDEN_ALBUM_IDS]. The

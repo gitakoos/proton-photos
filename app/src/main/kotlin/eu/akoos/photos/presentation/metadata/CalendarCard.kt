@@ -96,16 +96,24 @@ internal fun monthCells(year: Int, month: Int, firstDayOfWeek: DayOfWeek): List<
     return cells
 }
 
-/** Whether [day] may be picked: every day is, unless a [latest] day closes the ones after it. */
-internal fun isDayEnabled(day: LocalDate, latest: LocalDate?): Boolean = latest == null || !day.isAfter(latest)
+/** Whether [day] may be picked: every day is, unless [earliest] or [latest] closes the ones before or after it. */
+internal fun isDayEnabled(day: LocalDate, latest: LocalDate?, earliest: LocalDate? = null): Boolean =
+    (latest == null || !day.isAfter(latest)) && (earliest == null || !day.isBefore(earliest))
 
 /**
  * A light calendar card: a month grid with previous and next buttons, and a month and year chooser behind
  * the title. [selectedDay] and the value passed to [onPick] are UTC midnights of the calendar day, the
- * convention the date and time fields use. Days after [latest] are shown dimmed and cannot be picked.
+ * convention the date and time fields use. Days after [latest] or before [earliest] are shown dimmed and
+ * cannot be picked.
  */
 @Composable
-internal fun CalendarCard(selectedDay: Long, latest: LocalDate?, onPick: (Long) -> Unit, modifier: Modifier = Modifier) {
+internal fun CalendarCard(
+    selectedDay: Long,
+    latest: LocalDate?,
+    onPick: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    earliest: LocalDate? = null,
+) {
     val colors = AppColors.current
     val shape = RoundedCornerShape(14.dp)
     val locale = LocalLocale.current.platformLocale
@@ -114,6 +122,7 @@ internal fun CalendarCard(selectedDay: Long, latest: LocalDate?, onPick: (Long) 
     var monthMode by remember { mutableStateOf(false) }
     val today = remember { LocalDate.now() }
     val lastMonth = latest?.let { YearMonth.from(it) }
+    val firstMonth = earliest?.let { YearMonth.from(it) }
     val titleFormatter = remember(locale) {
         DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale)
     }
@@ -144,7 +153,8 @@ internal fun CalendarCard(selectedDay: Long, latest: LocalDate?, onPick: (Long) 
             }
             Box(Modifier.weight(1f))
             if (!monthMode) {
-                StepButton(Icons.Default.ChevronLeft, enabled = shown.year > FIRST_YEAR || shown.monthValue > 1) {
+                val canGoBack = if (firstMonth != null) shown.isAfter(firstMonth) else shown.year > FIRST_YEAR || shown.monthValue > 1
+                StepButton(Icons.Default.ChevronLeft, enabled = canGoBack) {
                     shown = shown.minusMonths(1)
                 }
                 StepButton(Icons.Default.ChevronRight, enabled = lastMonth == null || shown.isBefore(lastMonth)) {
@@ -159,7 +169,7 @@ internal fun CalendarCard(selectedDay: Long, latest: LocalDate?, onPick: (Long) 
                     monthMode = false
                 }
             } else {
-                DayGrid(shown, selected, today, latest, locale) { onPick(dateToUtcMillis(it)) }
+                DayGrid(shown, selected, today, latest, earliest, locale) { onPick(dateToUtcMillis(it)) }
             }
         }
     }
@@ -189,6 +199,7 @@ private fun DayGrid(
     selected: LocalDate,
     today: LocalDate,
     latest: LocalDate?,
+    earliest: LocalDate?,
     locale: Locale,
     onDay: (LocalDate) -> Unit,
 ) {
@@ -217,7 +228,7 @@ private fun DayGrid(
                                 day = day,
                                 isSelected = day == selected,
                                 isToday = day == today,
-                                enabled = isDayEnabled(day, latest),
+                                enabled = isDayEnabled(day, latest, earliest),
                                 description = dateFormat.format(day),
                                 onClick = { onDay(day) },
                             )

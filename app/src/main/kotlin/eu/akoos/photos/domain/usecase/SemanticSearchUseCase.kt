@@ -26,17 +26,24 @@ import android.content.Context
 import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.ImageEmbeddingRow
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.semantic.ClipBpeTokenizer
 import eu.akoos.photos.data.semantic.ClipTextEncoder
 import eu.akoos.photos.data.semantic.SemanticModelManager
+import eu.akoos.photos.data.semantic.SemanticVectorCache
+import eu.akoos.photos.data.semantic.VECTOR_LOAD_PAGE
 import eu.akoos.photos.util.SemanticDiagnostics
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -49,10 +56,6 @@ import javax.inject.Singleton
 /** One search result: the photo's [ImageEmbeddingDao] key, joinable straight back to the timeline, and
  *  its cosine [score] against the query (higher is closer). */
 data class SemanticHit(val photoKey: String, val score: Float)
-
-/** Photos scored per page against the query, so a large library streams through a bounded heap rather
- *  than loading every stored embedding at once. */
-private const val PAGE_SIZE = 2000
 
 /** Most matches a search returns, the top-K cap. Two hundred is more than a result grid ever shows at
  *  once yet keeps the returned list and its sort cheap. */
@@ -78,8 +81,9 @@ private const val MIN_SCORE = 0.225f
  *
  * A search is dark until it can work: a blank query, the text model not yet on the device, or nothing
  * indexed for the account each return no results rather than an error. The heavy work runs on
- * [Dispatchers.Default], and the stored embeddings are scored a page at a time through a bounded top-K
- * heap so even a fifty-thousand-photo library never materialises every vector at once.
+ * [Dispatchers.Default]. While Search is open the vectors are held at half precision by
+ * [SemanticVectorCache]; their scores pick the candidates and only those are scored exactly from the
+ * database. With no room for that copy the stored embeddings are scored a page at a time instead.
  *
  * The tokenizer and the text encoder are opened once and reused across searches (the encoder holds a
  * native session that costs far more to open than to run), and every use of them is serialised, since
@@ -89,12 +93,15 @@ private const val MIN_SCORE = 0.225f
 class SemanticSearchUseCase @Inject constructor(
     @ApplicationContext private val context: Context,
     private val imageEmbeddingDao: ImageEmbeddingDao,
+    private val vectorCache: SemanticVectorCache,
 ) {
     private val modelManager by lazy { SemanticModelManager(context) }
 
     /** Serialises query embedding, so the shared tokenizer and text session are never entered
      *  concurrently, and guards the lazy build of both. */
     private val embedLock = Mutex()
+
+    private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private var tokenizer: ClipBpeTokenizer? = null
     private var textEncoder: ClipTextEncoder? = null
@@ -119,7 +126,7 @@ class SemanticSearchUseCase @Inject constructor(
                 val queryVector = embedQuery(query, textModel)
                 val embedMs = SystemClock.elapsedRealtime() - embedStart
                 val rankStart = SystemClock.elapsedRealtime()
-                val hits = rankStored(account, queryVector, limit)
+                val hits = rank(account, scanned, queryVector, limit)
                 SemanticDiagnostics.recordSearch(embedMs, SystemClock.elapsedRealtime() - rankStart, scanned, hits.size)
                 hits
             } catch (e: CancellationException) {
@@ -146,33 +153,71 @@ class SemanticSearchUseCase @Inject constructor(
         }
     }
 
+    /** Loads the account's vectors and runs the text encoder once in the background, when the text model
+     *  is on the device, so the first query waits for neither. */
+    fun warmUp(userId: UserId?) {
+        warmScope.launch {
+            // A failed warm-up only means the first query loads what it needs itself.
+            runCatching {
+                val textModel = modelManager.textModelFile() ?: return@runCatching
+                vectorCache.warm(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
+                // The encoder's first run costs several times a later one, so it runs once here.
+                embedQuery("photo", textModel)
+            }
+        }
+    }
+
+    /** Stops a warm-up still running and lets the vectors held for content search go. */
+    fun releaseVectors() {
+        warmScope.coroutineContext.cancelChildren()
+        vectorCache.release()
+    }
+
     /** [search] returning just the photo keys, for a caller that only needs the ranking. */
     suspend fun searchKeys(query: String, userId: UserId?, limit: Int = DEFAULT_LIMIT): List<String> =
         search(query, userId, limit).map { it.photoKey }
 
     /**
+     * The best [limit] stored embeddings of the account against [queryVector]. The held vectors pick the
+     * candidates and those are scored exactly, which gives the same hits as scoring every row; without
+     * held vectors of this width every row is scored from the database.
+     */
+    private suspend fun rank(account: String, rows: Int, queryVector: FloatArray, limit: Int): List<SemanticHit> {
+        val vectors = vectorCache.vectorsFor(account, rows)
+        if (vectors == null || vectors.dim != queryVector.size) return rankStored(account, queryVector, limit)
+        currentCoroutineContext().ensureActive()
+        val candidates = vectors.candidates(queryVector, limit, MIN_SCORE)
+        val heap = TopKAccumulator(limit, MIN_SCORE)
+        scoreRows(imageEmbeddingDao.embeddingsOf(account, candidates), queryVector, heap)
+        return heap.sorted()
+    }
+
+    /**
      * Scores every stored embedding for the account against [queryVector], a page at a time, keeping a
-     * bounded top-K. Only [PAGE_SIZE] rows and the [limit]-sized heap are ever resident, so the working
-     * set stays flat as the library grows. Cancellation is checked per page.
+     * bounded top-K. Only one page and the [limit]-sized heap are ever resident, so the working set stays
+     * flat as the library grows. Cancellation is checked per page.
      */
     private suspend fun rankStored(account: String, queryVector: FloatArray, limit: Int): List<SemanticHit> {
         val heap = TopKAccumulator(limit, MIN_SCORE)
-        var offset = 0
+        var afterKey = ""
         while (true) {
             currentCoroutineContext().ensureActive()
-            val page = imageEmbeddingDao.embeddingsPaged(account, PAGE_SIZE, offset)
-            if (page.isEmpty()) break
-            for (row in page) {
-                val vector = unpackSemanticEmbedding(row.embedding)
-                // A blob that is not this model's width (a stale or corrupt row) is skipped by the width
-                // guard rather than ranked, keeping the semantic rail independent of the face model's dim.
-                if (vector.size != queryVector.size) continue
-                heap.offer(row.photoKey, cosineSimilarity(queryVector, vector))
-            }
-            if (page.size < PAGE_SIZE) break
-            offset += PAGE_SIZE
+            val page = imageEmbeddingDao.pageAfterKey(account, afterKey, VECTOR_LOAD_PAGE)
+            scoreRows(page, queryVector, heap)
+            if (page.size < VECTOR_LOAD_PAGE) break
+            afterKey = page.last().photoKey
         }
         return heap.sorted()
+    }
+
+    private fun scoreRows(rows: List<ImageEmbeddingRow>, queryVector: FloatArray, heap: TopKAccumulator) {
+        for (row in rows) {
+            val vector = unpackSemanticEmbedding(row.embedding)
+            // A blob that is not this model's width (a stale or corrupt row) is skipped by the width
+            // guard rather than ranked, keeping the semantic rail independent of the face model's dim.
+            if (vector.size != queryVector.size) continue
+            heap.offer(row.photoKey, cosineSimilarity(queryVector, vector))
+        }
     }
 
     /** The L2-normalised text embedding of [query], through the reused tokenizer and text encoder.

@@ -168,4 +168,28 @@ class SharedCachePaintTest {
 
         assertEquals(current, mergeResolvedCovers(current, emptyMap()))
     }
+
+    // ── What a shared-with-me refresh leaves on screen ──────────────────────────
+
+    @Test
+    fun `a refresh that listed albums replaces the ones on screen`() {
+        val onScreen = listOf(album("old", sharedBy = "ann@example.com"))
+        val listed = listOf(album("new", sharedBy = "ann@example.com"))
+
+        assertEquals(listed, sharedWithMeAfterRefresh(Result.success(listed), onScreen))
+    }
+
+    @Test
+    fun `a refresh that listed none clears the albums on screen`() {
+        val onScreen = listOf(album("revoked", sharedBy = "ann@example.com"))
+
+        assertEquals(emptyList<Album>(), sharedWithMeAfterRefresh(Result.success(emptyList()), onScreen))
+    }
+
+    @Test
+    fun `a failed refresh keeps the albums on screen`() {
+        val onScreen = listOf(album("s1", sharedBy = "ann@example.com"))
+
+        assertEquals(onScreen, sharedWithMeAfterRefresh(Result.failure(java.io.IOException("offline")), onScreen))
+    }
 }

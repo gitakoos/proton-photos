@@ -30,7 +30,7 @@ data class GalleryUiState(
     val isLoading: Boolean = true,
     val items: List<GalleryItem> = emptyList(),
     val filteredItems: List<GalleryItem> = emptyList(),
-    /** Month buckets of [filteredItems] ("MMMM yyyy" label → items, encounter order) precomputed
+    /** Month buckets of [filteredItems] ([monthYearFormat] label → items, encounter order) precomputed
      *  off the main thread in the ViewModel. The timeline grid iterates this directly instead of
      *  running SimpleDateFormat per item inside composition on every list re-emission. */
     val monthGroups: List<Pair<String, List<GalleryItem>>> = emptyList(),
@@ -183,8 +183,15 @@ sealed class AddToAlbumState {
     data object Idle : AddToAlbumState()
     data object Working : AddToAlbumState()
     /** [cloudAdded] attached to a cloud album; [localMoved] queued to back up then join; [skipped]
-     *  the target couldn't accept. Surfaced as a partial-success snackbar for mixed selections. */
-    data class Done(val cloudAdded: Int, val localMoved: Int, val skipped: Int, val albumName: String) : AddToAlbumState()
+     *  the target couldn't accept; [already] the album held before. Surfaced as a partial-success
+     *  snackbar for mixed selections. */
+    data class Done(
+        val cloudAdded: Int,
+        val localMoved: Int,
+        val skipped: Int,
+        val albumName: String,
+        val already: Int = 0,
+    ) : AddToAlbumState()
     data class Failed(val message: String) : AddToAlbumState()
 }
 
@@ -242,6 +249,8 @@ data class ContentFilter(
     // them, or every one when [labelsMatchAll] is set. Set them through [withLabels].
     val labelKeys: Set<String> = emptySet(),
     val labelsMatchAll: Boolean = false,
+    // Search's file-name pills, as typed: a photo's file name must hold every one, folded as a typed `name:` term.
+    val nameTerms: List<String> = emptyList(),
 ) {
     /** This filter narrowed to [keys]; matching every label only means something with two or more. */
     fun withLabels(keys: Set<String>, matchAll: Boolean = labelsMatchAll): ContentFilter =

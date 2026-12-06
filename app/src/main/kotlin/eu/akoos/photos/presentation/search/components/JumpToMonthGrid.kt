@@ -170,7 +170,8 @@ private fun MonthTile(
             set(Calendar.MONTH, bucket.month - 1)
             set(Calendar.DAY_OF_MONTH, 1)
         }
-        SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(cal.time)
+        val locale = Locale.getDefault()
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMM"), locale).format(cal.time)
     }
 
     Box(

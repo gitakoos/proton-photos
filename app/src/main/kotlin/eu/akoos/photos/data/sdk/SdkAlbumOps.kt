@@ -50,11 +50,16 @@ class SdkAlbumOps @Inject constructor(
             uid.linkId
         } ?: throw SdkAlbumException("the SDK cannot run on this device")
 
+    /**
+     * Adds photos to an album on [volumeId] and answers the ones the server refused. A photo the album
+     * already holds is not refused: it goes to [onDone] and to [onAlready].
+     */
     suspend fun addPhotos(
         userId: UserId,
         volumeId: String,
         albumLinkId: String,
         photoLinkIds: List<String>,
+        onAlready: (linkId: String) -> Unit = {},
         onDone: (linkId: String) -> Unit = {},
     ): Set<String> =
         clientProvider.withPhotosClient(userId) { client ->
@@ -62,6 +67,7 @@ class SdkAlbumOps @Inject constructor(
                 client.addPhotosToAlbum(nodeUid(volumeId, albumLinkId), photoLinkIds.map { nodeUid(volumeId, it) }),
                 onDone,
                 countsAsDone = ::alreadyInAlbum,
+                onCountedAsDone = onAlready,
             )
         } ?: throw SdkAlbumException("the SDK cannot run on this device")
 
@@ -137,15 +143,19 @@ class SdkAlbumOps @Inject constructor(
         results: Flow<NodeResultPair>,
         onDone: (String) -> Unit,
         countsAsDone: (ProtonSdkError?) -> Boolean,
+        onCountedAsDone: (String) -> Unit = {},
     ): Set<String> {
         val refused = mutableSetOf<String>()
         results.collect { result ->
             val linkId = (result.nodeUid as LegacyNodeUid).linkId
-            if (result is NodeResultPair.Failure && !countsAsDone(result.error.error)) {
-                refused += linkId
-            } else {
-                onDone(linkId)
+            if (result is NodeResultPair.Failure) {
+                if (!countsAsDone(result.error.error)) {
+                    refused += linkId
+                    return@collect
+                }
+                onCountedAsDone(linkId)
             }
+            onDone(linkId)
         }
         return refused
     }
@@ -156,8 +166,13 @@ class SdkAlbumOps @Inject constructor(
 /** Thrown when the SDK cannot do the album change, so the caller's own request does it instead. */
 class SdkAlbumException(message: String) : IllegalStateException(message)
 
-/** Whether the SDK refused a photo only because the album already holds it. */
-internal fun alreadyInAlbum(error: ProtonSdkError?): Boolean = error?.type == "PhotoAlreadyInTargetException"
+/** The API's "already exists" code, which an add answers for a photo the album already holds. */
+private const val ALREADY_EXISTS_CODE = 2500L
+
+/** Whether the SDK or the server refused a photo only because the album already holds it. */
+internal fun alreadyInAlbum(error: ProtonSdkError?): Boolean =
+    error?.type == "PhotoAlreadyInTargetException" ||
+        (error?.domain == ProtonSdkError.ErrorDomain.Api && error.primaryCode == ALREADY_EXISTS_CODE)
 
 /** Whether a refused album delete means the album holds photos that exist nowhere else. */
 internal fun holdsPhotosNowhereElse(error: ProtonSdkError?): Boolean =

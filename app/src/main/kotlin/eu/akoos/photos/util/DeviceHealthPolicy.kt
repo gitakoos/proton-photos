@@ -225,6 +225,7 @@ class DeviceHealthPolicy @Inject constructor(
     private val interacting = MutableStateFlow(false)
 
     private val lastInteractionMs = AtomicLong(0L)
+    private val scrollQuiet = ScrollQuietGate(now = SystemClock::elapsedRealtime)
     @Volatile private var idleJob: Job? = null
 
     /** Live device conditions, always readable synchronously via `.value`. */
@@ -356,6 +357,12 @@ class DeviceHealthPolicy @Inject constructor(
             }
         }
     }
+
+    /** Records that a finger moved over the screen, a scroll, a fling or a pinch, from `dispatchTouchEvent`. */
+    fun markScrollMove() = scrollQuiet.markMove()
+
+    /** Suspends while the user scrolls, so a model walk starts its next photo only once the screen is still. */
+    suspend fun awaitScrollQuiet() = scrollQuiet.awaitQuiet()
 
     private fun readThermal(): ThermalState =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {

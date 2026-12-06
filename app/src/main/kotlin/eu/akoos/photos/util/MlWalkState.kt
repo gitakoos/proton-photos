@@ -35,7 +35,7 @@ import java.nio.file.StandardCopyOption
 
 /** One photo's transient-failure record as it sits on disk: how many failures in a row, and when it is due
  *  again on the wall clock, since the elapsed-time clock a running book keeps does not outlive a boot. */
-class RetryRecord(val key: String, val attempts: Int, val dueEpochMs: Long)
+class RetryRecord(val key: String, val attempts: Int, val dueEpochMs: Long, val cause: RetryCause = RetryCause.OTHER)
 
 /**
  * What a background model walk (faces, semantic search) keeps between process starts, so a process the
@@ -129,7 +129,7 @@ class MlWalkStateStore(private val file: File, private val appVersion: Int) {
 
     companion object {
         private const val MAGIC = "PPMLWALK"
-        private const val FORMAT = 3
+        private const val FORMAT = 5
 
         internal fun encode(output: DataOutputStream, state: MlWalkState, appVersion: Int) {
             output.writeUTF(MAGIC)
@@ -142,6 +142,7 @@ class MlWalkStateStore(private val file: File, private val appVersion: Int) {
                 output.writeUTF(record.key)
                 output.writeInt(record.attempts)
                 output.writeLong(record.dueEpochMs)
+                output.writeInt(record.cause.code)
             }
             output.writeLong(state.lastFailedRegroupEpochMs ?: NONE)
             output.writeLong(state.lastRegroupEndEpochMs ?: NONE)
@@ -161,7 +162,9 @@ class MlWalkStateStore(private val file: File, private val appVersion: Int) {
             val count = input.readInt()
             if (count < 0 || count > MAX_PERSISTED_RETRIES) return null
             val retries = ArrayList<RetryRecord>(count)
-            repeat(count) { retries.add(RetryRecord(input.readUTF(), input.readInt(), input.readLong())) }
+            repeat(count) {
+                retries.add(RetryRecord(input.readUTF(), input.readInt(), input.readLong(), RetryCause.fromCode(input.readInt())))
+            }
             val failed = input.readLong().takeIf { it != NONE }
             val end = input.readLong().takeIf { it != NONE }
             val duration = input.readLong()

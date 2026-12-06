@@ -151,8 +151,10 @@ data class VideoEditorUiState(
     val saveStage: VideoSaveStage = VideoSaveStage.Idle,
     /** How the editor was entered — drives the save dispatch (device copy / cloud upload). */
     val source: VideoEditorSource? = null,
-    /** Latched after an [VideoEditorSource.External] save so the screen can show "Saved a copy". */
+    /** Latched after an [VideoEditorSource.External] save so the screen can show "Saved as a copy". */
     val savedAsCopy: Boolean = false,
+    /** The system consent to write over a device video the app does not own, for a Replace the original. */
+    val pendingWriteIntent: android.app.PendingIntent? = null,
     /** One-shot result of a still-frame grab, surfaced by the screen as a toast then consumed. */
     val frameGrabResult: FrameGrabResult? = null,
 )
@@ -186,7 +188,8 @@ fun VideoEditorUiState.effectiveColorMatrix4x4(): FloatArray? =
     effectiveColorMatrix4x5()?.let { colorMatrix4x5To4x4ColumnMajor(it) }
 
 sealed class VideoSaveResult {
-    data class Success(val uri: Uri?) : VideoSaveResult()
+    /** [messageRes] is the short toast that says which save it was, null for none. */
+    data class Success(val uri: Uri?, val messageRes: Int? = null) : VideoSaveResult()
     /** [message] is shown to the user. [asDialog] surfaces it in the bottom-sheet dialog for a genuine
      *  blocking failure (e.g. no internet on a cloud edit); the default keeps the existing toast + inline
      *  label, which suits the other, less severe save outcomes. */
@@ -591,6 +594,11 @@ class VideoEditorViewModel @Inject constructor(
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     // Tells the user when the upload of a cloud-only edit fails after the editor already closed.
     private val editUploadNotifier: eu.akoos.photos.data.notification.EditUploadFailedNotifier,
+    private val staleUploadClaims: eu.akoos.photos.domain.usecase.StaleUploadClaims,
+    private val copyCarry: eu.akoos.photos.domain.usecase.CarryOverToCopy,
+    private val replaceCarry: eu.akoos.photos.domain.usecase.CarryOverToReplacement,
+    private val linkCheck: eu.akoos.photos.domain.usecase.CloudLinkCheck,
+    private val syncedReplace: eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VideoEditorUiState())
@@ -1706,11 +1714,17 @@ class VideoEditorViewModel @Inject constructor(
     }
 
     /**
-     * Save the edit as a new file. A video edit never writes back over its source: the save sheet
-     * offers copy only, so the device leg inserts a fresh MediaStore entry and the cloud leg uploads
-     * a new linkId, leaving the original in place either way.
+     * Saves the edit per [mode], the same way the photo editor does: [SaveMode.Copy] saves a new file beside
+     * the original and carries the original's albums, favourite and labels over to it; [SaveMode.Overwrite]
+     * (Replace the original) puts the edit in the original's place per [replaceRouteFor]. The editor writes
+     * MP4, so an original in another container gets a copy instead.
      */
-    fun save() {
+    fun save(
+        mode: SaveMode = SaveMode.Copy,
+        allowWriteRequestRecovery: Boolean = true,
+        /** The message a copy reports instead of the plain one, for a Replace that fell back to a copy. */
+        copyMessageRes: Int? = null,
+    ) {
         val s = _state.value
         val sourceUri = s.sourceUri ?: return
         if (s.isSaving) return
@@ -1764,6 +1778,22 @@ class VideoEditorViewModel @Inject constructor(
             // inside the cloud-fanout path — which doubled CPU + battery on every save AND
             // doubled the cryptoLock-holding encrypt phase that starves gallery decrypts.
             val isSynced = cloudPhoto == null && counterpart != null
+            val kind = editorSourceKind(
+                isExternal = s.source is VideoEditorSource.External,
+                isCloud = cloudPhoto != null,
+                hasCloudCounterpart = counterpart != null,
+            )
+            val route = if (mode == SaveMode.Overwrite) replaceRouteFor(kind, videoOverwritable(s.mimeType, s.displayName)) else null
+            val replacing = route != null && route != ReplaceRoute.SAVE_AS_COPY
+            val coercedToCopy = route == ReplaceRoute.SAVE_AS_COPY && kind != EditorSourceKind.FOREIGN
+            val doneMessageRes = when {
+                replacing -> R.string.editor_replaced
+                coercedToCopy -> R.string.editor_video_replace_coerced_to_copy
+                s.source is VideoEditorSource.External -> null
+                else -> copyMessageRes ?: R.string.editor_saved_as_copy
+            }
+            // Set when a refused in-place write has no consent route: the save then runs again as a copy.
+            var fallBackToCopy = false
             // Single timestamp shared across the device save AND any cloud-counterpart
             // upload for Synced videos. Used to derive both the stamped filename and the
             // DATE_TAKEN / captureTime metadata so ReconcileSyncStateUseCase.byNameAndDate
@@ -1804,6 +1834,21 @@ class VideoEditorViewModel @Inject constructor(
                         }
                         return@launch
                     }
+                }
+                // A synced replace writes the device file first, so with no internet Drive would be left behind.
+                if (route == ReplaceRoute.OVERWRITE_DEVICE_AND_REPLACE_ON_DRIVE && !networkObserver.currentlyValidated()) {
+                    _state.update {
+                        it.copy(
+                            isSaving = false,
+                            saveResult = VideoSaveResult.Failed(
+                                context.getString(R.string.editor_save_failed_no_network),
+                                asDialog = true,
+                            ),
+                            saveProgress = null,
+                            saveStage = VideoSaveStage.Idle,
+                        )
+                    }
+                    return@launch
                 }
                 // Cloud video edit: mux the .mp4 in cache HERE (viewModelScope, so the local
                 // re-encode finishes before returning), then run the network upload in appScope
@@ -1858,8 +1903,12 @@ class VideoEditorViewModel @Inject constructor(
                         val uploadUri = Uri.fromFile(cloudTempFile).toString()
                         val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(uploadUri))
                         try {
-                            val newLinkId = uploadCloudEdit(s, cloudPhoto, editTimestampMs, cloudCaptureMs, cloudTempFile, userId)
-                            EditorSavedCopies.record(setOf(cloudPhoto.linkId), newLinkId, copyIsLocal = false)
+                            if (replacing) {
+                                replaceVideoOnDrive(s, cloudPhoto, cloudCaptureMs, cloudTempFile, userId)
+                            } else {
+                                val newLinkId = uploadCloudEdit(s, cloudPhoto, editTimestampMs, cloudCaptureMs, cloudTempFile, userId)
+                                EditorSavedCopies.record(setOf(cloudPhoto.linkId), newLinkId, copyIsLocal = false)
+                            }
                             transferCenter.progress(tid, 1)
                             transferCenter.log(
                                 TransferCenter.Kind.UPLOAD, count = 1,
@@ -1883,12 +1932,12 @@ class VideoEditorViewModel @Inject constructor(
                             cloudTempFile.delete()
                         }
                     }
-                    // Optimistic: the editor closes now; the linkId create and album re-attach
-                    // both run in the appScope block above.
+                    // Optimistic: the editor closes now; the upload and what the copy carries over both run in
+                    // the appScope block above.
                     _state.update {
                         it.copy(
                             isSaving = false,
-                            saveResult = VideoSaveResult.Success(null),
+                            saveResult = VideoSaveResult.Success(null, doneMessageRes),
                             saveProgress = null,
                             saveStage = VideoSaveStage.Idle,
                         )
@@ -1914,8 +1963,29 @@ class VideoEditorViewModel @Inject constructor(
                 // Reconcile later maps this bare sha1 to the cloud HMAC to re-pair the two as
                 // Synced; a blank localHash here would strand the edit as a split device/cloud pair.
                 val syncedLocalHash: String? = syncedTempFile?.let { sha1(it) }
-                val result = if (syncedTempFile != null) {
-                    saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile)
+                // The edited copy is claimed for the upload below the moment the media index names it,
+                // before any sync pass can list it (see [EditUploadClaim]).
+                val editUserId = if (syncedTempFile != null && counterpart != null) {
+                    accountManager.getPrimaryUserId().first()
+                } else {
+                    null
+                }
+                // A replace keeps the device file's own row, which the Drive replacement moves to the new link.
+                val editClaim = editUserId?.takeIf { !replacing }?.let {
+                    EditUploadClaim(syncStateRepo, staleUploadClaims, it, queueForRetry = true)
+                }
+                val result = if (syncedTempFile != null && replacing) {
+                    overwriteDeviceVideo(sourceUri, syncedTempFile)
+                    VideoSaveResult.Success(Uri.parse(sourceUri))
+                } else if (syncedTempFile != null) {
+                    try {
+                        saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile) { uri ->
+                            editClaim?.claim(uri.toString(), syncedLocalHash.orEmpty(), syncedTempFile.length())
+                        }
+                    } catch (e: Exception) {
+                        editClaim?.release()
+                        throw e
+                    }
                 } else {
                     // Device-only: no cloud sibling carries this video's date, so the source itself is
                     // the only place the ORIGINAL capture instant lives, and the paths below stamp it
@@ -1923,6 +1993,7 @@ class VideoEditorViewModel @Inject constructor(
                     // Read inside this branch so the cloud and synced saves never pay for it.
                     val deviceCaptureMs = deviceSourceCaptureMs(Uri.parse(sourceUri), editTimestampMs)
                     when {
+                        replacing -> replaceDeviceVideo(s, sourceUri, finalRotation, needsReencode, deviceCaptureMs)
                         s.isMultiSource -> saveMultiSource(s, editTimestampMs, deviceCaptureMs)
                         needsReencode -> saveReencoded(s, finalRotation, editTimestampMs, deviceCaptureMs)
                         else -> saveStreamCopy(s, finalRotation, editTimestampMs, deviceCaptureMs)
@@ -1932,31 +2003,41 @@ class VideoEditorViewModel @Inject constructor(
                     is VideoSaveResult.Success -> result.uri
                     is VideoSaveResult.Failed -> null
                 }
+                // Synced video, Replace: the device file holds the edit now, and Drive gets a new video in the
+                // original's place with the device file paired to it. appScope owns the temp file from here.
+                if (syncedTempFile != null && counterpart != null && savedUri != null && replacing) {
+                    syncedTempHandedOff = true
+                    appScope.launch {
+                        val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(sourceUri))
+                        try {
+                            val landed = replaceVideoSyncedOnDrive(s, counterpart, sourceUri, syncedTempFile, syncedLocalHash.orEmpty())
+                            transferCenter.progress(tid, 1)
+                            if (landed) {
+                                transferCenter.log(
+                                    TransferCenter.Kind.UPLOAD, count = 1,
+                                    name = context.getString(R.string.activity_hist_edited), uris = listOf(sourceUri),
+                                )
+                            }
+                        } finally {
+                            transferCenter.finish(tid)
+                            syncedTempFile.delete()
+                        }
+                    }
+                }
                 // Synced video path: push the SAME bytes that just landed locally up to
                 // the cloud counterpart, but do NOT await the network upload here (that is the
-                // freeze). Seed the UPLOADING placeholder inline (the MediaStore insert above
-                // fired the OS-level content observer BackgroundSyncService listens on; without
-                // this row SyncWorker would race the fanout and upload the same edited bytes a
-                // second time), then run the upload in appScope so the editor returns immediately.
-                // On success the row goes SYNCED; on ANY failure it drops to LOCAL_ONLY (never
-                // left stuck at UPLOADING) so the normal SyncWorker retries it, no lost edit.
+                // freeze). The copy's UPLOADING row ([EditUploadClaim]) was written while the media
+                // index still held the copy pending; reconcile and SyncWorker skip UPLOADING, so the
+                // backup never uploads the same edited bytes a second time. The upload runs in
+                // appScope so the editor returns immediately. On success the row goes SYNCED; on ANY
+                // failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so the normal
+                // SyncWorker retries it, no lost edit.
                 if (syncedTempFile != null && counterpart != null && savedUri != null &&
-                    result !is VideoSaveResult.Failed) {
-                    val userId = accountManager.getPrimaryUserId().first()
-                    if (userId != null) {
+                    result !is VideoSaveResult.Failed && editClaim != null) {
+                    editUserId?.let { userId ->
                         val savedUriStr = savedUri.toString()
-                        val placeholderState = SyncState(
-                            localUri = savedUriStr,
-                            cloudFileId = null,
-                            localHash = syncedLocalHash.orEmpty(),
-                            cloudHash = null,
-                            status = SyncStatus.UPLOADING,
-                            lastSyncAttemptMs = System.currentTimeMillis(),
-                            lastSyncSuccessMs = null,
-                            backedUpAtMs = null,
-                            sizeBytes = syncedTempFile.length(),
-                        )
-                        runCatching { syncStateRepo.upsert(placeholderState, userId) }
+                        val placeholderState = editClaim.placeholder?.takeIf { it.localUri == savedUriStr }
+                            ?: editClaim.claim(savedUriStr, syncedLocalHash.orEmpty(), syncedTempFile.length())
                         // appScope owns the temp file from here; clear the viewModelScope finally's
                         // claim so the background upload can still read it after save() returns.
                         syncedTempHandedOff = true
@@ -1986,6 +2067,7 @@ class VideoEditorViewModel @Inject constructor(
                                         ),
                                         userId,
                                     )
+                                    syncStateRepo.clearQueuedForSynced(savedUriStr)
                                 }
                             } catch (t: Throwable) {
                                 // Demote to LOCAL_ONLY so the background SyncWorker retries instead
@@ -1996,6 +2078,12 @@ class VideoEditorViewModel @Inject constructor(
                                     syncStateRepo.upsert(
                                         placeholderState.copy(status = SyncStatus.LOCAL_ONLY),
                                         userId,
+                                    )
+                                    // Queued as the editor's, so the next pass retries it with backup off too.
+                                    syncStateRepo.markQueued(
+                                        savedUriStr,
+                                        eu.akoos.photos.domain.entity.QueueSource.EDITOR,
+                                        System.currentTimeMillis(),
                                     )
                                 }
                             } finally {
@@ -2014,14 +2102,38 @@ class VideoEditorViewModel @Inject constructor(
                     invalidateImageCache(savedUri)
                     if (s.source !is VideoEditorSource.External) {
                         recordDeviceEditCopy(context.contentResolver, setOfNotNull(s.sourceUri, counterpart?.linkId), savedUri)
+                        if (!replacing) copyCarry.toDeviceCopy(listOfNotNull(sourceUri, counterpart?.linkId), savedUri.toString())
                     }
                 }
-                result
+                if (result is VideoSaveResult.Success) result.copy(messageRes = doneMessageRes) else result
+            } catch (e: SecurityException) {
+                // A device video the app does not own: ask for one-shot consent to write over it. With no way
+                // to ask, the edit is saved as a copy and the original stays where it is.
+                if (replacing && s.source is VideoEditorSource.Local) {
+                    val request = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowWriteRequestRecovery) {
+                        runCatching { MediaStore.createWriteRequest(context.contentResolver, listOf(Uri.parse(sourceUri))) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (request != null) {
+                        _state.update {
+                            it.copy(isSaving = false, saveProgress = null, saveStage = VideoSaveStage.Idle, pendingWriteIntent = request)
+                        }
+                        return@launch
+                    }
+                    fallBackToCopy = true
+                }
+                VideoSaveResult.Failed(context.getString(R.string.editor_no_permission))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 VideoSaveResult.Failed(eu.akoos.photos.util.sanitizeErrorMessage(e.message ?: context.getString(R.string.editor_save_failed)))
             } finally {
                 if (!syncedTempHandedOff) syncedTempFile?.delete()
+            }
+            if (fallBackToCopy) {
+                _state.update { it.copy(isSaving = false, saveProgress = null, saveStage = VideoSaveStage.Idle) }
+                save(SaveMode.Copy, copyMessageRes = R.string.editor_saved_as_copy_toast)
+                return@launch
             }
             val markCopied = s.source is VideoEditorSource.External && saveResult is VideoSaveResult.Success
             _state.update {
@@ -2164,8 +2276,9 @@ class VideoEditorViewModel @Inject constructor(
         s: VideoEditorUiState,
         editTimestampMs: Long,
         tempFile: File,
+        whilePending: suspend (Uri) -> Unit,
     ): VideoSaveResult = withContext(Dispatchers.IO) {
-        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs)
+        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs, whilePending)
         VideoSaveResult.Success(uri)
     }
 
@@ -2220,7 +2333,7 @@ class VideoEditorViewModel @Inject constructor(
             // The stripped copy is throwaway; the caller-owned [tempFile] must survive for the device row.
             if (uploadFile !== tempFile) uploadFile.delete()
         }
-        sourceCloudAlbumLinkId?.let { albumId -> addCopyToSourceAlbum(userId, albumId, newLinkId) }
+        carryToDriveCopy(userId, cloud, newLinkId, labels = false)
         newLinkId
     }
 
@@ -2305,11 +2418,212 @@ class VideoEditorViewModel @Inject constructor(
         tempFile
     }
 
-    /** Puts the edited copy into the album the video was edited from, and tells the user when it stays out. */
-    private suspend fun addCopyToSourceAlbum(userId: me.proton.core.domain.entity.UserId, albumId: String, linkId: String) {
-        val outcome = runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(linkId)) }
-        if (outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException) return
-        if (!albumAddSucceeded(outcome, linkId)) editUploadNotifier.notifyAlbumAddFailed()
+    /** Gives the Drive copy [copyLinkId] the albums, favourite and labels of [original], and tells the user when
+     *  it stays out of an album. [labels] is false when they went onto the device copy already. */
+    private suspend fun carryToDriveCopy(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        labels: Boolean = true,
+    ) {
+        if (!copyCarry.toDriveCopy(userId, original, copyLinkId, sourceCloudAlbumLinkId, labels)) {
+            editUploadNotifier.notifyAlbumAddFailed()
+        }
+    }
+
+    /**
+     * A replace whose Drive copy is up but whose original stays (the copy missed an album, or the trash was
+     * refused): the copy is kept as a copy of the original. One that has not taken the original's favourite
+     * and labels yet gets them now, and the user is told the original was kept.
+     */
+    private suspend fun originalKept(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        carriedOver: Boolean,
+        albumMissed: Boolean,
+    ) {
+        EditorSavedCopies.record(setOf(original.linkId), copyLinkId, copyIsLocal = false)
+        if (!carriedOver) copyCarry.toDriveCopy(userId, original, copyLinkId, sourceCloudAlbumLinkId)
+        editUploadNotifier.notifyOriginalKept(albumMissed)
+    }
+
+    /**
+     * Replace the original for a video only in Drive: the muxed edit in [tempFile], under the original's name
+     * and capture time, replaces it through [CloudPhotoReplacement]. Throws when nothing reached Drive, so the
+     * caller keeps the edit in the gallery. The caller owns [tempFile].
+     */
+    private suspend fun replaceVideoOnDrive(
+        s: VideoEditorUiState,
+        cloudPhoto: CloudPhoto,
+        captureTimestampMs: Long,
+        tempFile: File,
+        userId: me.proton.core.domain.entity.UserId,
+    ) = withContext(Dispatchers.IO) {
+        val prepare = eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Prepare { _ ->
+            val (uploadFile, captureMs) = stripCopyForCloudUpload(tempFile, captureTimestampMs)
+            eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Prepared(
+                file = uploadFile,
+                item = LocalMediaItem(
+                    uri = Uri.fromFile(uploadFile).toString(),
+                    dateTaken = captureMs,
+                    displayName = cloudPhoto.displayName,
+                    mimeType = "video/mp4",
+                    sizeBytes = uploadFile.length(),
+                    bucketName = null,
+                    width = s.sourceWidth,
+                    height = s.sourceHeight,
+                    duration = editedDurationOf(s),
+                ),
+                xAttr = eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(),
+            )
+        }
+        val replacement = eu.akoos.photos.domain.usecase.CloudPhotoReplacement(context, cloudRepo, replaceCarry, linkCheck::isLive)
+        when (val r = replacement.replace(userId, cloudPhoto, prepare)) {
+            is eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Success -> Unit
+            eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Skipped -> error("nothing was uploaded")
+            is eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Failed -> {
+                val copy = r.copyLinkId ?: throw java.io.IOException(r.reason)
+                originalKept(userId, cloudPhoto, copy, r.carriedOver, r.albumMissed)
+            }
+        }
+    }
+
+    /**
+     * Replace the original for a video on the device and in Drive, once the device file holds the edit made in
+     * [editedFile]: those bytes, put through the upload strip, replace the Drive video, and the device file is
+     * paired to the new one. A replace that does not land leaves the device file paired to the original Drive
+     * video, which then keeps the version before the edit. The caller owns [editedFile]. Returns whether it landed.
+     */
+    private suspend fun replaceVideoSyncedOnDrive(
+        s: VideoEditorUiState,
+        cloud: CloudPhoto,
+        deviceUri: String,
+        editedFile: File,
+        deviceSha1: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            val (uploadFile, captureMs) = stripCopyForCloudUpload(editedFile, cloud.captureTime * 1000L)
+            try {
+                syncedReplace.replaceWithEdit(
+                    cloud, deviceUri,
+                    eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.EditedUpload(
+                        file = uploadFile,
+                        item = LocalMediaItem(
+                            uri = Uri.fromFile(uploadFile).toString(),
+                            dateTaken = captureMs,
+                            displayName = cloud.displayName,
+                            mimeType = "video/mp4",
+                            sizeBytes = uploadFile.length(),
+                            bucketName = null,
+                            width = s.sourceWidth,
+                            height = s.sourceHeight,
+                            duration = editedDurationOf(s),
+                        ),
+                        xAttr = eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(),
+                        sha1 = if (uploadFile === editedFile) deviceSha1 else sha1(uploadFile),
+                        deviceSha1 = deviceSha1,
+                        deviceSizeBytes = editedFile.length(),
+                    ),
+                )
+            } finally {
+                if (uploadFile !== editedFile) uploadFile.delete()
+            }
+        }
+        result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+        val failed = when (val r = result.getOrNull()) {
+            eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.Success,
+            eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.NothingToDo,
+            -> return@withContext true
+            is eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.Failed -> r
+            null -> null
+        }
+        val copy = failed?.copyLinkId
+        val userId = accountManager.getPrimaryUserId().first()
+        if (copy != null && userId != null) {
+            originalKept(userId, cloud, copy, carriedOver = false, albumMissed = failed?.albumMissed == true)
+        } else {
+            // The device file holds the edit; Drive keeps the version before it.
+            editUploadNotifier.notifyFailed(keptOnDevice = true)
+        }
+        false
+    }
+
+    /** The edited video's length as an upload of it reports it. */
+    private fun editedDurationOf(s: VideoEditorUiState): Long = (s.trimEndMs - s.trimStartMs).coerceAtLeast(0L)
+
+    /** Replace the original for a video only on this device: the edit is muxed apart, then written over it. */
+    private suspend fun replaceDeviceVideo(
+        s: VideoEditorUiState,
+        sourceUri: String,
+        finalRotation: Int,
+        needsReencode: Boolean,
+        captureTimestampMs: Long,
+    ): VideoSaveResult {
+        val tempFile = createTempMuxFile()
+        try {
+            produceEditedTempFile(s, tempFile, finalRotation, needsReencode)
+            eu.akoos.photos.util.Mp4CreationTime.stamp(tempFile, captureTimestampMs)
+            mirrorStripVideoLocal(tempFile, captureTimestampMs)
+            overwriteDeviceVideo(sourceUri, tempFile)
+            return VideoSaveResult.Success(Uri.parse(sourceUri))
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    /**
+     * Writes [edited] over the device video at [uri] (a vaulted one through its plaintext, sealed back after).
+     * The original is backed up first and put back when the write fails part way. Throws [SecurityException],
+     * before anything is written, for a video the app may not write.
+     */
+    private fun overwriteDeviceVideo(uri: String, edited: File) {
+        eu.akoos.photos.data.localcrypto.VaultFiles.editingInPlace(
+            context,
+            uri,
+            changed = { true },
+            onError = { throw it },
+        ) { target ->
+            val targetUri = Uri.parse(target)
+            // Asks for write access without truncating, so a refusal leaves the original untouched.
+            context.contentResolver.openFileDescriptor(targetUri, "rw")?.close()
+                ?: error("the original video could not be opened")
+            val backup = File(eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context), "replace_${System.currentTimeMillis()}.bak")
+            try {
+                context.contentResolver.openInputStream(targetUri)?.use { input ->
+                    java.io.FileOutputStream(backup).use { input.copyTo(it) }
+                } ?: error("the original video could not be read")
+                try {
+                    context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                        edited.inputStream().use { it.copyTo(out) }
+                    } ?: error("the original video could not be written")
+                } catch (e: Exception) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                            backup.inputStream().use { it.copyTo(out) }
+                        }
+                    }
+                    throw e
+                }
+            } finally {
+                backup.delete()
+            }
+        }
+    }
+
+    /** The approval to write over a device video arrived: the Replace runs again, this time allowed to write. */
+    fun onWritePermissionGranted() {
+        _state.update { it.copy(pendingWriteIntent = null) }
+        save(SaveMode.Overwrite, allowWriteRequestRecovery = false)
+    }
+
+    fun onWritePermissionDenied() {
+        _state.update {
+            it.copy(
+                pendingWriteIntent = null,
+                saveResult = VideoSaveResult.Failed(context.getString(R.string.editor_save_cancelled)),
+            )
+        }
     }
 
     /**
@@ -2353,7 +2667,7 @@ class VideoEditorViewModel @Inject constructor(
             // The stripped copy is throwaway; the caller-owned [tempFile] must survive for its own cleanup.
             if (uploadFile !== tempFile) uploadFile.delete()
         }
-        sourceCloudAlbumLinkId?.let { albumId -> addCopyToSourceAlbum(userId, albumId, newLinkId) }
+        carryToDriveCopy(userId, cloudPhoto, newLinkId)
         newLinkId
     }
 
@@ -2489,11 +2803,13 @@ class VideoEditorViewModel @Inject constructor(
         }
     }
 
-    private fun insertReencodedCopy(
+    private suspend fun insertReencodedCopy(
         muxFile: File,
         displayName: String,
         mimeType: String,
         editTimestampMs: Long = System.currentTimeMillis(),
+        /** Runs once the copy has its uri and before it is published, so no sync pass lists it first. */
+        whilePending: suspend (Uri) -> Unit = {},
     ): Uri? {
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val outName = stampedEditName(displayName, editTimestampMs)
@@ -2514,6 +2830,7 @@ class VideoEditorViewModel @Inject constructor(
         }
         val uri = context.contentResolver.insert(collection, values)
             ?: error("MediaStore insert failed")
+        whilePending(uri)
         context.contentResolver.openOutputStream(uri)?.use { out ->
             muxFile.inputStream().use { it.copyTo(out) }
         } ?: error("openOutputStream returned null for $uri")

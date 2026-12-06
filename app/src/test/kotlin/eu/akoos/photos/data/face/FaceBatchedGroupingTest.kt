@@ -123,6 +123,7 @@ class FaceBatchedGroupingTest {
             mlWalkGate = mockk(relaxed = true),
             appDatabase = mockk(relaxed = true),
             accountManager = Provider { mockk(relaxed = true) },
+            cloudVideoOriginals = mockk(relaxed = true),
         )
     }
 

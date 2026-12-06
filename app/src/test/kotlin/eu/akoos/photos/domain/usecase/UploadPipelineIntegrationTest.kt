@@ -115,6 +115,7 @@ class UploadPipelineIntegrationTest {
     private lateinit var context: Context
 
     private lateinit var uploadUseCase: UploadPendingUseCase
+    private lateinit var staleClaims: StaleUploadClaims
     private lateinit var reconcileUseCase: ReconcileSyncStateUseCase
     private lateinit var forceUploadUseCase: ForceUploadLocalUrisUseCase
 
@@ -150,6 +151,7 @@ class UploadPipelineIntegrationTest {
         syncDao = db.syncStateDao()
         targetDao = db.uploadAlbumTargetDao()
         syncRepo = SyncStateRepositoryImpl(syncDao)
+        staleClaims = StaleUploadClaims(syncRepo)
 
         cloud = FakeDrivePhotoRepository()
         local = FakeLocalMediaRepository()
@@ -174,8 +176,11 @@ class UploadPipelineIntegrationTest {
             context = context,
             appScope = appScope,
             albumListEvents = albumEvents,
+            staleClaims = staleClaims,
         )
-        reconcileUseCase = ReconcileSyncStateUseCase(local, cloud, syncRepo, fakeCloudListing(), context, appScope)
+        reconcileUseCase = ReconcileSyncStateUseCase(
+            local, cloud, syncRepo, fakeCloudListing(), context, appScope, staleClaims = staleClaims,
+        )
         forceUploadUseCase = ForceUploadLocalUrisUseCase(context, syncRepo, cloud, targetDao)
     }
 
@@ -283,6 +288,93 @@ class UploadPipelineIntegrationTest {
         forceUploadUseCase.forceUpload(userId, listOf(uri))
         uploadUseCase(userId)
         assertEquals("the upload itself lands", 1, cloud.photos.value.size)
+    }
+
+    // ── A photo already on Drive under its own name and bytes is linked, not sent again ───────────
+
+    /** A Drive photo another app's backup left for [item], found by its exact name and SHA-1. */
+    private fun putOnDriveAlready(item: LocalMediaItem, linkId: String) {
+        cloud.add(
+            eu.akoos.photos.domain.entity.CloudPhoto(
+                linkId = linkId, shareId = "share", volumeId = volumeId, captureTime = item.dateTaken / 1000L,
+                displayName = item.displayName, mimeType = item.mimeType, sizeBytes = item.sizeBytes,
+                thumbnailUrl = null, revisionId = "rev-$linkId", contentHash = "drive-$linkId",
+            ),
+        )
+        cloud.alreadyOnDrive[item.displayName to sha1Of(item.uri.toByteArray())] = linkId
+    }
+
+    @Test
+    fun `a photo another app already backed up is linked to its Drive copy instead of uploaded`() = runTest {
+        val uri = "content://media/60"
+        val item = localItem(uri)
+        local.add(item)
+        putOnDriveAlready(item, "official-1")
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        val result = uploadUseCase(userId)
+
+        assertTrue("nothing is sent", "UPLOAD" !in cloud.callLog)
+        assertEquals("no second Drive copy", 1, cloud.photos.value.size)
+        assertEquals("counted like a finished upload", 1, result.successCount)
+        assertEquals("the heart and labels follow it", listOf(uri to "official-1"), cloud.carriedToExisting)
+        row(uri)!!.let {
+            assertEquals(SyncStatus.SYNCED, it.status)
+            assertEquals("official-1", it.cloudFileId)
+            assertEquals(eu.akoos.photos.domain.entity.LinkBasis.PROVEN, it.linkBasis)
+            assertEquals(sha1Of(uri.toByteArray()), it.localHash)
+            assertEquals(sha1Of(uri.toByteArray()), it.originalHash)
+            assertNotNull(it.backedUpAtMs)
+            assertTrue("off the queue", !it.queued)
+        }
+    }
+
+    @Test
+    fun `a same-named Drive photo with other bytes does not stop the upload`() = runTest {
+        val uri = "content://media/61"
+        val item = localItem(uri)
+        local.add(item)
+        cloud.alreadyOnDrive[item.displayName to sha1Of("other bytes".toByteArray())] = "other-1"
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(cloud.uploadedLinkIds.single(), row(uri)!!.cloudFileId)
+    }
+
+    @Test
+    fun `a failed already-on-Drive lookup uploads as before`() = runTest {
+        val uri = "content://media/62"
+        local.add(localItem(uri))
+        cloud.findUploadedError = IllegalStateException("lookup failed")
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+    }
+
+    @Test
+    fun `a Drive copy another device file is already linked to is not taken`() = runTest {
+        val uri = "content://media/63"
+        val item = localItem(uri)
+        local.add(item)
+        putOnDriveAlready(item, "taken-1")
+        syncRepo.upsert(
+            SyncState(
+                localUri = "content://media/elsewhere", cloudFileId = "taken-1", localHash = "", cloudHash = null,
+                status = SyncStatus.SYNCED, lastSyncAttemptMs = 0L, lastSyncSuccessMs = 0L, backedUpAtMs = 0L, sizeBytes = 1024L,
+            ),
+            userId,
+        )
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(cloud.uploadedLinkIds.single(), row(uri)!!.cloudFileId)
     }
 
     @Test
@@ -685,6 +777,111 @@ class UploadPipelineIntegrationTest {
         assertEquals(listOf("cloud-saved"), cloud.albumMembers(albumLinkId))
         assertTrue("target must be cleared once the photo joins", targetDao.getTargetsFor(uri).isEmpty())
         assertTrue(cloud.callLog.none { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor claim made before the first pass of the process is not reset and not uploaded again`() = runTest {
+        val uri = "content://media/e1"
+        local.add(localItem(uri))
+        // The editor seeds the row of the copy it uploads itself, before any pass has run since the start.
+        eu.akoos.photos.presentation.editor.EditUploadClaim(syncRepo, staleClaims, userId, queueForRetry = true)
+            .claim(uri)
+
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.UPLOADING, row(uri)!!.status)
+        assertTrue("the editor's copy must not upload a second time", cloud.callLog.none { it == "UPLOAD" })
+    }
+
+    /** Backup off (no folder selected) with the cloud listing settled, as on a device that never backs up. */
+    private suspend fun seedBackupOff() {
+        context.settingsDataStore.edit { p ->
+            p[SettingsKeys.SYNC_WIFI_ONLY] = false
+            p[SettingsKeys.SYNC_FOLDER_NAMES] = emptySet()
+            p[SettingsKeys.photoListingEverCompleteKey(userId.id, volumeId)] = true
+            p[SettingsKeys.pairingSettledKey(userId.id)] = true
+        }
+    }
+
+    /** The row an editor upload leaves when the process dies mid-upload: still claimed, with the editor's intent. */
+    private suspend fun interruptedEditorUpload(uri: String) {
+        syncRepo.upsert(localOnlyRow(uri).copy(status = SyncStatus.UPLOADING), userId)
+        syncRepo.markQueued(uri, QueueSource.EDITOR, System.currentTimeMillis() - 60_000L)
+    }
+
+    @Test
+    fun `an editor upload a process death interrupted goes to Drive once on the next start with backup off`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-interrupted"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+
+        // The next start: the gallery's reconcile, which wakes the upload run only for a queued row.
+        reconcileUseCase(userId).collectToEnd()
+        val afterReconcile = row(uri)!!
+        assertEquals(SyncStatus.LOCAL_ONLY, afterReconcile.status)
+        assertEquals(QueueSource.EDITOR, afterReconcile.queueSource)
+        assertTrue(afterReconcile.queued)
+        assertEquals(1, syncRepo.countPendingUploads(userId).first())
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor upload a process death interrupted goes to Drive once on the next start with its folder backed up`() = runTest {
+        seedBulkUploadGates()
+        val uri = "content://media/edit-interrupted-backup-on"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `a backed-up editor copy is not uploaded again by later passes with backup off`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-once"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor upload that reached Drive before the process died is linked, not uploaded again`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-landed"
+        val item = localItem(uri)
+        local.add(item)
+        interruptedEditorUpload(uri)
+        // The editor names its Drive copy like the device copy and gives it the same capture second; its
+        // bytes are encoded apart, so the hashes differ.
+        cloud.add(
+            eu.akoos.photos.domain.entity.CloudPhoto(
+                linkId = "edit-cloud", shareId = "share", volumeId = volumeId, captureTime = item.dateTaken / 1000L,
+                displayName = item.displayName, mimeType = item.mimeType, sizeBytes = 2048L,
+                thumbnailUrl = null, revisionId = "rev-edit-cloud", contentHash = "drive-edit-cloud",
+            ),
+        )
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals("edit-cloud", row(uri)!!.cloudFileId)
+        assertEquals(0, cloud.callLog.count { it == "UPLOAD" })
     }
 
     @Test

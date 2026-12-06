@@ -24,6 +24,9 @@
 
 package eu.akoos.photos.presentation.search
 
+import eu.akoos.photos.presentation.collage.COLLAGE_MAX_PHOTOS
+import eu.akoos.photos.presentation.collage.COLLAGE_MIN_PHOTOS
+import eu.akoos.photos.presentation.collage.isVideo
 import eu.akoos.photos.presentation.common.snackbarAboveBars
 import eu.akoos.photos.presentation.common.snackbarObstacle
 import android.app.Activity
@@ -87,7 +90,9 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.OfflinePin
@@ -108,7 +113,7 @@ import eu.akoos.photos.presentation.common.rememberGlassBackdrop
 import eu.akoos.photos.presentation.gallery.PersonTile
 import eu.akoos.photos.presentation.gallery.PersonUi
 import eu.akoos.photos.presentation.gallery.PhotoCell
-import eu.akoos.photos.presentation.gallery.RequestVisibleThumbnails
+import eu.akoos.photos.presentation.gallery.RequestVisibleThumbnailsByIndex
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
 import eu.akoos.photos.presentation.gallery.rememberSeamlessGrid
 import androidx.compose.material3.SnackbarHostState
@@ -248,8 +253,12 @@ class SearchPick(
 fun SearchScreen(
     onBack: () -> Unit,
     onPhotoClick: (List<GalleryItem>, Int) -> Unit,
+    /** A photo tapped in one of the idle page's rows, Recent or On this day, rather than in the results. */
+    onRowPhotoClick: (List<GalleryItem>, Int) -> Unit = onPhotoClick,
     /** Opens the date + place editor for the current selection, matching the timeline's entry. */
     onEditMetadata: (items: List<GalleryItem>) -> Unit = {},
+    /** Opens the collage editor with the selected photos. */
+    onCreateCollage: (items: List<GalleryItem>) -> Unit = {},
     /** Opens a matched person's page from the name suggestion row. */
     onOpenPerson: (Long) -> Unit = {},
     /** Opens one of the user's own cloud albums, from the Albums row or the album name matches. */
@@ -414,7 +423,8 @@ fun SearchScreen(
 
     // The pieces of the header, defined once so the picker can lay them out at the bottom instead.
     // Whatever already narrows the results is a pill in a row beneath the field: the chosen category (the
-    // rail steps aside for it), the type and storage filters and the date, each removable on its own.
+    // rail steps aside for it), the type and storage filters, the date and the file-name pills, each removable
+    // on its own.
     val searchLocale = appLocale()
     val categoryName = if (selectedCategory == GalleryFilter.All) null else categoryLabel(selectedCategory)
     val photosName = stringResource(R.string.gallery_filter_photos)
@@ -426,6 +436,7 @@ fun SearchScreen(
     // The chosen category takes the rail's own place as a pill; the other filters share the row above it.
     val categoryTerm = categoryName?.let { SearchFieldTerm(it) { vm.onCategorySelected(GalleryFilter.All) } }
     val labelPills = labelTerms(filter, labelUsage, vm::removeLabel)
+    val namePills = nameTerms(filter, vm::removeNameTerm)
     val filterTerms = buildList {
         searchScope?.let { add(SearchFieldTerm(it.name) { vm.setScope(null) }) }
         addAll(labelPills)
@@ -446,6 +457,7 @@ fun SearchScreen(
                 vm.setContentFilter(filter.copy(year = null, month = null, day = null, dayEnd = null, dateFrom = null, dateTo = null))
             })
         }
+        addAll(namePills)
     }
     val searchTerms = listOfNotNull(categoryTerm) + filterTerms
     val searchField: @Composable (Modifier) -> Unit = { modifier ->
@@ -598,7 +610,7 @@ fun SearchScreen(
                 idleListState = idleListState,
                 headerPad = headerPad,
                 glass = glass,
-                onPhotoClick = onPhotoClick,
+                onPhotoClick = onRowPhotoClick,
                 openAlbum = openAlbum,
                 onMonthClick = { year, month ->
                     vm.setContentFilter(filter.copy(year = year, month = month, day = null, dayEnd = null, dateFrom = null, dateTo = null))
@@ -732,6 +744,7 @@ fun SearchScreen(
             favoriteIds = favoriteIds,
             resultsGridState = resultsGridState,
             onEditMetadata = onEditMetadata,
+            onCreateCollage = onCreateCollage,
         )
     }
 
@@ -746,7 +759,8 @@ fun SearchScreen(
             ContentFilterSheet(
                 currentFilter = filter,
                 currentCategory = selectedCategory,
-                onApply = { vm.setContentFilter(it) },
+                // The sheet knows nothing of the file-name pills, so they carry over.
+                onApply = { vm.setContentFilter(it.copy(nameTerms = filter.nameTerms)) },
                 onCategorySelected = vm::onCategorySelected,
                 onDismiss = { showFilterSheet = false; labelPage = false },
                 labels = labelUsage,
@@ -777,6 +791,18 @@ private fun labelTerms(filter: ContentFilter, usage: List<LabelUsage>, onRemove:
             removeDescription = stringResource(R.string.label_remove_cd, name),
             icon = Icons.AutoMirrored.Filled.Label,
             onRemove = { onRemove(key) },
+        )
+    }
+
+/** The file-name pills in the field, each with a document mark; one a tap removes. */
+@Composable
+private fun nameTerms(filter: ContentFilter, onRemove: (Int) -> Unit): List<SearchFieldTerm> =
+    filter.nameTerms.mapIndexed { index, text ->
+        SearchFieldTerm(
+            label = text,
+            removeDescription = stringResource(R.string.search_name_remove_cd, text),
+            icon = Icons.Filled.Description,
+            onRemove = { onRemove(index) },
         )
     }
 
@@ -1089,10 +1115,15 @@ private fun SearchResultsGrid(
         // Drag-to-select: long-press a cell then drag to sweep a range. Cells key on the
         // shared keyOf() (LocalOnly/Synced by uri, CloudOnly by linkId); the swept keys map
         // back to the whole GalleryItem the selection holds.
-        val selectableKeys = remember(results) { results.map { keyOf(it) } }
-        val keyToIndex = remember(selectableKeys) { selectableKeys.mapIndexed { i, k -> k to i }.toMap() }
+        // Each result's cell key and place, built off the main thread: for a large result the build alone
+        // would hold up a frame.
+        val keyIndex by produceState(ResultKeyIndex.EMPTY, results) {
+            value = withContext(Dispatchers.Default) { ResultKeyIndex.of(results) }
+        }
+        val keyToIndex = if (keyIndex.items === results) keyIndex.indexByKey else emptyMap()
+        val indexOfKey = remember(keyToIndex) { { key: Any -> (key as? String)?.let(keyToIndex::get) } }
+        RequestVisibleThumbnailsByIndex(gridState, results, indexOfKey)
         // Armed at the long-press anchor so the release-tap skips toggling the just-anchored cell.
-        RequestVisibleThumbnails(gridState, results) { keyOf(it) }
         val tapGuard = remember { mutableStateOf(false) }
         val dragSelectModifier = rememberDragMultiSelectModifier(
             gridState = gridState,
@@ -1342,6 +1373,7 @@ private fun BoxScope.SearchSelectionLayer(
     favoriteIds: Set<String>,
     resultsGridState: LazyGridState,
     onEditMetadata: (items: List<GalleryItem>) -> Unit,
+    onCreateCollage: (items: List<GalleryItem>) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -1511,6 +1543,15 @@ private fun BoxScope.SearchSelectionLayer(
                 )
             )
         }
+        if (selectedItems.count { !it.isVideo() } in COLLAGE_MIN_PHOTOS..COLLAGE_MAX_PHOTOS) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.GridView,
+                    label = stringResource(R.string.collage_create),
+                    onClick = { onCreateCollage(selectedItems.toList()) },
+                )
+            )
+        }
         // Compress the Drive-only photos and videos in place, each original to the Drive trash once its
         // smaller copy is up.
         compressAction?.let(::add)
@@ -1616,8 +1657,8 @@ private fun BoxScope.SearchSelectionLayer(
             },
             onCloudAlbumSelected = { album ->
                 showAddToAlbumSheet = false
-                vm.addSelectedToAlbum(album.linkId) { joined, queued ->
-                    val msg = addToAlbumResultText(context.resources, joined, queued, album.name)
+                vm.addSelectedToAlbum(album.linkId) { joined, queued, already ->
+                    val msg = addToAlbumResultText(context.resources, joined, queued, album.name, already)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
             },
@@ -1645,8 +1686,8 @@ private fun BoxScope.SearchSelectionLayer(
             onDismiss = { showCreateAlbumInline = false },
             onCreate = { name ->
                 showCreateAlbumInline = false
-                vm.createAlbumThenAddSelected(name) { joined, queued, error ->
-                    val msg = error ?: addToAlbumResultText(context.resources, joined, queued, name)
+                vm.createAlbumThenAddSelected(name) { joined, queued, already, error ->
+                    val msg = error ?: addToAlbumResultText(context.resources, joined, queued, name, already)
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
             },
@@ -1673,6 +1714,16 @@ private fun BoxScope.SearchSelectionLayer(
         snackbarHostState,
         modifier = Modifier.align(Alignment.BottomCenter).snackbarAboveBars(),
     )
+}
+
+/** The cell key of every item of [items] mapped to its position, so a key from the grid finds its photo. */
+private class ResultKeyIndex(val items: List<GalleryItem>, val indexByKey: Map<String, Int>) {
+    companion object {
+        val EMPTY = ResultKeyIndex(emptyList(), emptyMap())
+
+        fun of(items: List<GalleryItem>) =
+            ResultKeyIndex(items, HashMap<String, Int>(items.size * 2).also { m -> items.forEachIndexed { i, it -> m[keyOf(it)] = i } })
+    }
 }
 
 private fun keyOf(item: GalleryItem): String = when (item) {

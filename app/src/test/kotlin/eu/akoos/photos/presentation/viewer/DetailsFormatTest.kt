@@ -42,6 +42,20 @@ class DetailsFormatTest {
     }
 
     @Test
+    fun `a type spelled with a prefix or a container name reads as its file extension`() {
+        assertEquals("CR3", formatOf("image/x-canon-cr3"))
+        assertEquals("SRW", formatOf("image/x-samsung-srw"))
+        assertEquals("AVI", formatOf("video/x-msvideo"))
+        assertEquals("AVI", formatOf("video/avi"))
+        assertEquals("M4V", formatOf("video/x-m4v"))
+        assertEquals("TS", formatOf("video/mp2t"))
+        assertEquals("3G2", formatOf("video/3gpp2"))
+        assertEquals("MPG", formatOf("video/mpeg"))
+        assertEquals("OGV", formatOf("video/ogg"))
+        assertEquals("JXL", formatOf("image/jxl"))
+    }
+
+    @Test
     fun `a resolution carries its megapixels, whole from ten up`() {
         assertEquals("1200 × 1600 · 1.9 MP", resolutionText(1200, 1600, Locale.US))
         assertEquals("1200 × 1600 · 1,9 MP", resolutionText(1200, 1600, Locale.forLanguageTag("hu")))

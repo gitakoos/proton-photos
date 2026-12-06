@@ -34,7 +34,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -58,7 +60,10 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import me.proton.core.accountmanager.domain.AccountManager
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.offline.OfflineStorageManager
@@ -70,6 +75,8 @@ import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.CloudAlbumDao
 import eu.akoos.photos.data.db.dao.FaceDao
 import eu.akoos.photos.data.db.dao.LabelUsage
+import eu.akoos.photos.data.db.dao.PhotoTextDao
+import eu.akoos.photos.data.db.dao.photoTextLikePattern
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.label.PhotoLabelRepository
 import eu.akoos.photos.domain.entity.Album
@@ -183,6 +190,7 @@ class SearchViewModel @Inject constructor(
     private val textModelProvisioner: SemanticTextModelProvisioner,
     private val modelDownloadState: ModelDownloadState,
     private val networkObserver: NetworkObserver,
+    private val photoTextDao: PhotoTextDao,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -193,6 +201,13 @@ class SearchViewModel @Inject constructor(
     // for unrelated keys all the time (once per uploaded photo), and every repeat re-filtered the library.
     private val hiddenUrisFlow = context.settingsDataStore.data.map {
         it[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()
+    }.distinctUntilChanged()
+
+    /** The text read off the photos answers quoted terms only while Copy text and the search index are
+     *  both on, as on the desktop. */
+    private val photoTextOnFlow = context.settingsDataStore.data.map {
+        it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.SEMANTIC_ENABLED] == true &&
+            it[SettingsKeys.OCR_ENABLED] != false
     }.distinctUntilChanged()
 
     /** Cloud linkIds pinned for offline — the Offline category chip filters results to these.
@@ -289,7 +304,7 @@ class SearchViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     /** The text field updates [_query] on every keystroke for instant echo, but the heavy
      *  per-item filter only needs to run once typing settles. Debouncing the query feed into
@@ -406,8 +421,12 @@ class SearchViewModel @Inject constructor(
     private val labelSearch: Flow<Boolean> = combine(_query, _contentFilter, labelKeywords, LabelQuery::isLabelSearch)
         .distinctUntilChanged()
 
-    /** The settled text the name rows match, blank during a label search. */
-    private val nameQuery: Flow<String> = combine(debouncedQuery, labelSearch) { q, labels -> if (labels) "" else q }
+    /** Whether a file-name pill is on: like a typed `name:` term, it keeps content search out. */
+    private val namePills: Flow<Boolean> = _contentFilter.map { it.nameTerms.isNotEmpty() }.distinctUntilChanged()
+
+    /** The settled text the name rows match, without its `name:` terms, blank during a label search. */
+    private val nameQuery: Flow<String> =
+        combine(debouncedQuery, labelSearch) { q, labels -> if (labels) "" else SearchQuery.withoutNameTerms(q) }
 
     private fun typingLabel(q: String): Boolean = LabelQuery.parse(q, labelKeywords.value) != null
 
@@ -421,6 +440,13 @@ class SearchViewModel @Inject constructor(
     fun removeLabel(labelKey: String) {
         val filter = _contentFilter.value
         _contentFilter.value = filter.withLabels(filter.labelKeys - labelKey)
+    }
+
+    fun removeNameTerm(index: Int) {
+        val filter = _contentFilter.value
+        if (index in filter.nameTerms.indices) {
+            _contentFilter.value = filter.copy(nameTerms = filter.nameTerms.filterIndexed { i, _ -> i != index })
+        }
     }
 
     private fun dropLabelKeyword() {
@@ -445,9 +471,19 @@ class SearchViewModel @Inject constructor(
                 else getGalleryItems.invoke(userId)
             combine(
                 libraryFlow,
-                combine(debouncedQuery, localizedText, foldedLabels, foldedPlaces) { q, text, labels, places ->
-                    TypedInput(q, text, labels, places)
-                },
+                combine(
+                    combine(debouncedQuery, localizedText, foldedLabels, foldedPlaces) { q, text, labels, places ->
+                        TypedInput(q, text, labels, places)
+                    },
+                    photoTextOnFlow,
+                ) { typed, textOn -> typed to textOn }
+                    .transformLatest { (typed, textOn) ->
+                        // The other fields answer at once; the photos' own words join when the database has.
+                        emit(typed)
+                        if (textOn && SearchQuery.hasQuote(typed.q)) {
+                            emit(typed.copy(shownText = photoTextMatches(userId?.id ?: PhotoLocationEntity.LOCAL_USER, typed.q)))
+                        }
+                    },
                 _contentFilter,
                 // Category, the two local id sets the chips read, and the selected person's photo keys
                 // travel together so the later sources stay within the typed combine arity; the Offline
@@ -455,13 +491,19 @@ class SearchViewModel @Inject constructor(
                 // People rail on the person keys, all in applyAll.
                 chipState,
                 combine(hiddenUrisFlow, _scope) { hidden, scope -> hidden to (scope != null) },
-            ) { all, typed, filter, chip, (hidden, scoped) ->
-                applyAll(
-                    all.dropHidden(hidden), typed.q, typed.text, filter,
-                    chip.category, chip.pins, chip.hearts, chip.personKeys, typed.labels, typed.places, scoped,
-                    chip.labelIndex,
-                )
-            }
+            ) { all, typed, filter, chip, (hidden, scoped) -> KeywordInput(all, typed, filter, chip, hidden, scoped) }
+                // A newer query, library or chip stops the pass still running for the old one.
+                .mapLatest { (all, typed, filter, chip, hidden, scoped) ->
+                    // The block starts inside the collector; leaving it first frees the collector to take the
+                    // next value and cancel this pass.
+                    yield()
+                    val job = currentCoroutineContext().job
+                    applyAll(
+                        all.dropHidden(hidden), typed.q, typed.text, filter,
+                        chip.category, chip.pins, chip.hearts, chip.personKeys, typed.labels, typed.places, scoped,
+                        chip.labelIndex, typed.shownText, checkCancelled = job::ensureActive,
+                    )
+                }
         }
         // Fold/normalize + per-item category checks over the whole library are heavy; run them off
         // the main thread so typing stays smooth on large libraries.
@@ -499,19 +541,22 @@ class SearchViewModel @Inject constructor(
     ) { on, userId, _ -> on to userId }
         .flatMapLatest { (on, userId) ->
             if (!on) flowOf(RankStep(false, emptyList()))
-            else combine(_query, labelSearch) { q, labels -> if (labels) "" else q.trim() }.distinctUntilChanged().flatMapLatest { q ->
-                // A quoted term asks for that exact text only, so neither content nor theme search runs.
-                if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.hasQuote(q)) flowOf(RankStep(false, emptyList()))
-                else flow {
-                    emit(RankStep(true, null))
-                    delay(QUERY_SETTLE_MS)
-                    // A query naming a theme (Food, Beach, in any shipped language) lists that theme's
-                    // photos first, best match first, then the usual content matches.
-                    val themed = themeIndex.keysForQuery(q, userId)
-                    val ranked = semanticSearchUseCase.searchKeys(q, userId, SEMANTIC_LIMIT)
-                    emit(RankStep(false, if (themed.isEmpty()) ranked else (themed + ranked).distinct()))
+            else combine(_query, labelSearch, namePills) { q, labels, names -> if (labels || names) "" else q.trim() }.distinctUntilChanged()
+                .onStart { semanticSearchUseCase.warmUp(userId) }
+                .flatMapLatest { q ->
+                    // A quoted or `name:` term, or a file-name pill, asks for that exact text only, so neither content nor
+                    // theme search runs.
+                    if (q.length < SEMANTIC_MIN_CHARS || SearchQuery.isExact(q)) flowOf(RankStep(false, emptyList()))
+                    else flow {
+                        emit(RankStep(true, null))
+                        delay(QUERY_SETTLE_MS)
+                        // A query naming a theme (Food, Beach, in any shipped language) lists that theme's
+                        // photos first, best match first, then the usual content matches.
+                        val themed = themeIndex.keysForQuery(q, userId)
+                        val ranked = semanticSearchUseCase.searchKeys(q, userId, SEMANTIC_LIMIT)
+                        emit(RankStep(false, if (themed.isEmpty()) ranked else (themed + ranked).distinct()))
+                    }
                 }
-            }
         }
         .flowOn(Dispatchers.Default)
         .scan(false to emptyList<String>()) { held, step -> held.after(step) }
@@ -537,14 +582,19 @@ class SearchViewModel @Inject constructor(
             }
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SemanticFeed(false, emptyList()))
+            .stateIn(viewModelScope, SharingStarted.Lazily, SemanticFeed(false, emptyList()))
 
     /** True while a content search for the current query is still running, so the grid can show a
      *  placeholder instead of an empty "no results" flash the matches then pop into. */
     val semanticSearching: StateFlow<Boolean> = semanticFeed
         .map { it.loading }
         .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+
+    override fun onCleared() {
+        semanticSearchUseCase.releaseVectors()
+        super.onCleared()
+    }
 
     /**
      * The grid's photos: the keyword + metadata matches first, in their existing order, then any
@@ -565,7 +615,8 @@ class SearchViewModel @Inject constructor(
         if (scoped == null) merged else merged.filter(scoped::accepts)
     }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        // Kept running behind the viewer: a restart re-runs the content model and redraws the grid.
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     /** All NAMED people for the People rail (the filter chip + face bar in the shared category rail),
      *  independent of the query. Gated on the AI + face flags, so an ML-off session shows no chip; a
@@ -598,7 +649,8 @@ class SearchViewModel @Inject constructor(
 
     /** What both album surfaces are drawn from, read once and shared between them. */
     private val albumSource: StateFlow<SearchAlbums.Source> = albumBrowseSource.source
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchAlbums.Source())
+        // A restart starts with no device folders, which would drop a matched folder row for a moment.
+        .stateIn(viewModelScope, SharingStarted.Lazily, SearchAlbums.Source())
 
     /** The idle page's Albums row: the Albums tab's cards in its order, by [SearchAlbums.row]. */
     val albumRow: StateFlow<List<SearchAlbum>> = albumSource
@@ -699,6 +751,16 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    /** Everything one keyword pass reads, so the pass can run after the inputs are combined. */
+    private data class KeywordInput(
+        val all: List<GalleryItem>,
+        val typed: TypedInput,
+        val filter: ContentFilter,
+        val chip: ChipState,
+        val hidden: Set<String>,
+        val scoped: Boolean,
+    )
+
     /** The typed side of the keyword match: the settled query, and the localized names, folded labels
      *  and folded places it is matched against, travelling as one value to keep the combine within its
      *  arity. */
@@ -707,7 +769,23 @@ class SearchViewModel @Inject constructor(
         val text: LocalizedText,
         val labels: Map<String, String>,
         val places: Map<String, String>,
+        val shownText: Map<String, Set<String>> = emptyMap(),
     )
+
+    /** For each quoted term of [q], the keys of [account]'s photos whose stored text holds it, asked of
+     *  the database per term so no photo's text is ever loaded here. Empty for a query with no quotes. */
+    private suspend fun photoTextMatches(account: String, q: String): Map<String, Set<String>> =
+        SearchQuery.quotedTerms(q).associateWith { term ->
+            val phrase = SearchFilter.textPhrase(term)
+            if (phrase.isEmpty()) emptySet()
+            else try {
+                photoTextDao.keysMatching(account, photoTextLikePattern(phrase)).toHashSet()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptySet()
+            }
+        }
 
     init {
         // Content search that rests on another device's embeddings needs the text model here; it is
@@ -826,6 +904,18 @@ class SearchViewModel @Inject constructor(
                     _contentFilter.value = term.applyTo(current)
                 }
         }
+        // A complete `name:` term at the end of the text becomes a file-name pill and leaves the text: at once
+        // when a space closes it, otherwise once typing pauses. Only for the text still in the field.
+        viewModelScope.launch {
+            _query.map { q -> q to SearchQuery.trailingName(q) }
+                .debounce { (_, name) -> if (name == null || name.ended) 0L else NAME_PARTIAL_SETTLE_MS }
+                .collect { (q, name) ->
+                    if (name == null || q != _query.value || typingLabel(q)) return@collect
+                    val filter = _contentFilter.value
+                    _query.value = name.rest
+                    if (name.text !in filter.nameTerms) _contentFilter.value = filter.copy(nameTerms = filter.nameTerms + name.text)
+                }
+        }
         // A query that settles on a category's whole name selects that chip, exactly as a tap on the
         // rail would, and the words that spelled it leave the text. Only while no chip is picked, and
         // only for the text still in the field, so clearing the pill never brings it back.
@@ -866,11 +956,11 @@ class SearchViewModel @Inject constructor(
     fun clearSelection() = sel.clearSelection()
     fun selectAll() = sel.selectAll(results.value)
     fun shareSelected() = sel.shareSelected()
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) =
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) =
         sel.addSelectedToAlbum(albumLinkId, onResult)
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) = sel.createAlbumThenAddSelected(name, onResult)
     fun backUpSelected(onResult: (queued: Int) -> Unit) = sel.backUpSelected(onResult)
     fun downloadSelected(onResult: (succeeded: Int, failed: Int) -> Unit) = sel.downloadSelected(onResult)
@@ -934,6 +1024,8 @@ class SearchViewModel @Inject constructor(
         foldedPlaces: Map<String, String> = emptyMap(),
         scoped: Boolean = false,
         labelIndex: Map<String, Set<String>> = emptyMap(),
+        photoTextMatches: Map<String, Set<String>> = emptyMap(),
+        checkCancelled: () -> Unit = {},
     ): List<GalleryItem> = SearchFilter.apply(
         items = items,
         q = q,
@@ -948,6 +1040,8 @@ class SearchViewModel @Inject constructor(
         foldedPlaces = foldedPlaces,
         scoped = scoped,
         labelIndex = labelIndex,
+        photoTextMatches = photoTextMatches,
+        checkCancelled = checkCancelled,
     )
 
     private fun localizedContext(locale: Locale): Context {
@@ -1049,5 +1143,9 @@ class SearchViewModel @Inject constructor(
 
         /** Settle delay before a typed "labels:<name>" becomes the label pill, the same as the other pills. */
         const val LABEL_SETTLE_MS = 700L
+
+        /** Settle delay before a typed `name:` term no space has closed yet becomes the file-name pill: the
+         *  name may still be growing, so it waits as long as a partial month does. */
+        const val NAME_PARTIAL_SETTLE_MS = DATE_PARTIAL_SETTLE_MS
     }
 }

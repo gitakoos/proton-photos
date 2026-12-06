@@ -161,6 +161,7 @@ class UploadPendingUseCase @Inject constructor(
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
     private val shortCopyReplacer: eu.akoos.photos.data.upload.ShortCopyReplacer? = null,
+    private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
 ) {
     private val mutex = Mutex()
 
@@ -171,16 +172,6 @@ class UploadPendingUseCase @Inject constructor(
     private val albumJoiner = QueuedAlbumJoiner(
         cloudRepo, syncStateRepo, uploadAlbumTargetDao, albumListEvents, appScope, context,
     )
-
-    /**
-     * Guards the one-time stale-claim recovery. A row left UPLOADING by a killed process is
-     * invisible to both the LOCAL_ONLY selector and reconcile, so it would never retry. On the
-     * first upload pass of this process (inside [mutex] and before any row is selected or claimed),
-     * every UPLOADING row with no cloud copy is reset to LOCAL_ONLY, since nothing is genuinely
-     * in flight in a fresh process. Running once and before the first claim means a live claim made
-     * later in the same process is never clobbered.
-     */
-    private val staleClaimsRecovered = AtomicBoolean(false)
 
     /**
      * Cooperative "stop" flag for the current in-flight batch. Set by [requestStop] when the user
@@ -420,16 +411,9 @@ class UploadPendingUseCase @Inject constructor(
         // Single cancels belong to the batch they were made in: a photo kept queued is eligible again.
         itemCancels.clear()
         _cancelledItems.value = emptySet()
-        // Recover claims stranded by a process death before selecting anything. Runs once per
-        // process, inside the lock and ahead of every row claim below, so it resets only rows a
-        // prior (now-dead) process left UPLOADING with no cloud copy, never a live claim this
-        // process makes later. Fresh process = nothing is genuinely uploading, so such a row is
-        // safe to return to LOCAL_ONLY for a retry. An editor upload sets UPLOADING via a separate
-        // path and only after the user actively saves, which cannot precede this first pass.
-        if (staleClaimsRecovered.compareAndSet(false, true)) {
-            runCatching { syncStateRepo.resetStaleUploadingClaims() }
-                .onFailure { e -> Log.w(UPLOAD_TAG, "Stale-claim recovery failed: ${e.message}") }
-        }
+        // Ahead of every row claim below, and shared with the editors, so a claim an editor seeded
+        // before this pass is never taken for one a dead process left.
+        staleClaims.recoverOnce()
 
         // Retry any uncommitted-node cleanup deletes stranded by an earlier upload failure whose
         // own delete also failed. Runs before the Wi-Fi / listing / folder early-returns below so a
@@ -516,11 +500,18 @@ class UploadPendingUseCase @Inject constructor(
             .map { it.localUri }
             .toSet()
         val hasExplicitBypass = explicitBypassUris.isNotEmpty()
+        // A saved edit of a backed-up photo whose own upload did not finish: it goes to Drive with backup
+        // off or its folder unselected too, but keeps the Wi-Fi and listing guards below.
+        val hasEditorRetry = allStates.any {
+            it.status == SyncStatus.LOCAL_ONLY && it.queued && it.queueSource == QueueSource.EDITOR
+        }
 
         // Nothing selected for backup (onboarding's "Nothing for now") and nothing queued by hand: end
         // here, before the Wi-Fi and listing deferrals, which would otherwise report "Waiting for
         // Wi-Fi" or "Preparing backup" for a backup that isn't set up.
-        if (!backupEverything && (selectedFolders == null || selectedFolders.isEmpty()) && !hasExplicitBypass) {
+        if (!backupEverything && (selectedFolders == null || selectedFolders.isEmpty()) &&
+            !hasExplicitBypass && !hasEditorRetry
+        ) {
             Log.d(UPLOAD_TAG, "No backup folders configured, skipping upload")
             _progress.tryEmit(UploadProgress("", "", UploadStatus.Idle, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
@@ -677,7 +668,11 @@ class UploadPendingUseCase @Inject constructor(
                 // uploads regardless of the folder selection: it must back up to satisfy that action /
                 // join its album. An AUTO_FOLDER row is still folder-filtered. albumTargetUris covers a
                 // stranded album row whose snapshot queueSource may not read ALBUM_ADD yet.
-                if (isExplicitAction(state.queueSource) || state.localUri in albumTargetUris) return@filter true
+                if (isExplicitAction(state.queueSource) || state.queueSource == QueueSource.EDITOR ||
+                    state.localUri in albumTargetUris
+                ) {
+                    return@filter true
+                }
                 val bucket = bucketByUri[state.localUri]
                 if (backupEverything) {
                     // Everything except the buckets the user carved out.
@@ -883,6 +878,35 @@ class UploadPendingUseCase @Inject constructor(
     }
 
     /**
+     * The Drive photo that already holds [localUri]'s file as it is, by its exact [name] and SHA-1 [sha1], as
+     * another app's backup leaves it; null when there is none or the lookup fails, and for a copy recorded as
+     * short, one a backed-up device file is already linked to, or one a vaulted photo holds. The file then
+     * uploads as before.
+     */
+    private suspend fun driveCopyOf(userId: UserId, localUri: String, name: String, sha1: String): String? {
+        val linkId = try {
+            cloudRepo.findUploadedPhoto(userId, name, sha1)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(UPLOAD_TAG, "Already-on-Drive lookup failed, uploading: ${e::class.simpleName}")
+            null
+        }?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            when {
+                shortCopyReplacer?.isShortCopy(localUri, linkId) == true -> null
+                syncStateRepo.syncedCloudIdsAmong(userId, listOf(linkId)).isNotEmpty() -> null
+                syncStateRepo.getVaulted(userId).any { it.cloudFileId == linkId } -> null
+                else -> linkId
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * Upload a single pending photo. Extracted from [invoke] so each upload worker (see
      * [runUploadWorkers]) can call it once per row. Per-photo errors are caught here so one
      * failure doesn't tear down the other workers via structured concurrency.
@@ -931,6 +955,16 @@ class UploadPendingUseCase @Inject constructor(
                 finishedCount.incrementAndGet()
                 return
             }
+            // A queued file of a type the app does not take (a PSD the media index lists) is dropped as a
+            // deleted one is: the device scan never lists it.
+            if (!state.localUri.startsWith("file:") &&
+                !eu.akoos.photos.util.MediaTypes.isTableType(rawLocalItem.displayName, rawLocalItem.mimeType)
+            ) {
+                Log.w(UPLOAD_TAG, "Queued file is not a photo or video the app takes, dropping it: ${state.localUri}")
+                syncStateRepo.deleteLocalOnlyByUris(listOf(state.localUri))
+                finishedCount.incrementAndGet()
+                return
+            }
             // Skip items whose folder is no longer in the backup selection. Read the selection LIVE
             // (not the snapshot captured when the batch began) so unchecking a folder mid-sync stops
             // its not-yet-started uploads, not just the next batch. Items already past this point
@@ -966,7 +1000,9 @@ class UploadPendingUseCase @Inject constructor(
                 val liveSelected = livePrefs[SettingsKeys.SYNC_FOLDER_NAMES]
                 val liveExcluded = livePrefs[SettingsKeys.EXCLUDED_FOLDER_NAMES] ?: emptySet()
                 val bucket = rawLocalItem.bucketName
-                val stillEligible = if (liveBackupEverything) {
+                val stillEligible = if (state.queueSource == QueueSource.EDITOR) {
+                    true
+                } else if (liveBackupEverything) {
                     bucket == null || bucket !in liveExcluded
                 } else {
                     !liveSelected.isNullOrEmpty() && (bucket == null || bucket in liveSelected)
@@ -1074,30 +1110,46 @@ class UploadPendingUseCase @Inject constructor(
             val readsRewritten = uploadRewritesBytes(
                 localItem.mimeType, stripOnUpload, compression.photos, compression.videos,
             )
-            val sourceHash: String? = if (readsRewritten) {
+            val sha1StartMs = System.currentTimeMillis()
+            val deviceSha1: String? = if (readsRewritten) {
                 withContext(Dispatchers.IO) { deviceFiles.computeSha1(state.localUri) }
             } else {
-                null
+                deviceFiles.computeSha1(state.localUri)
             }
+            var sha1Ms = System.currentTimeMillis() - sha1StartMs
+            val sourceHash: String? = if (readsRewritten) deviceSha1 else null
 
-            val strippedUploadUri: String = bytePreparer.strip(
-                userId, state, localItem, stripOnUpload, stripConfig, mirrorStripToLocal, compression, temps,
-            )
+            // Another app's backup (or an earlier upload whose row was lost) may already hold this file on
+            // Drive under its own name and bytes: the file is linked to that photo instead of sent again.
+            val driveCopy: String? = deviceSha1?.let { driveCopyOf(userId, state.localUri, rawLocalItem.displayName, it) }
+            if (driveCopy != null) mirrorRenameTarget = null
 
-            val prepared = bytePreparer.compress(
-                state, localItem, stripOnUpload, stripConfig, compression, strippedUploadUri, temps,
-                totalCount, finishedCount, uploadSlot,
-            ) { _progress.tryEmit(it) }
-            val finalUploadUri = prepared.finalUploadUri
-            val compressIsMotionPhoto = prepared.compressIsMotionPhoto
+            val prepared = if (driveCopy != null) {
+                null
+            } else {
+                val strippedUploadUri: String = bytePreparer.strip(
+                    userId, state, localItem, stripOnUpload, stripConfig, mirrorStripToLocal, compression, temps,
+                )
+                bytePreparer.compress(
+                    state, localItem, stripOnUpload, stripConfig, compression, strippedUploadUri, temps,
+                    totalCount, finishedCount, uploadSlot,
+                ) { _progress.tryEmit(it) }
+            }
+            val finalUploadUri = prepared?.finalUploadUri ?: state.localUri
+            val compressIsMotionPhoto = prepared?.compressIsMotionPhoto ?: false
 
-            val sha1StartMs = System.currentTimeMillis()
-            val hash = deviceFiles.computeSha1(finalUploadUri)
+            // The device file read above is the upload's bytes when nothing was rewritten.
+            val hash = if (finalUploadUri == state.localUri && !temps.deviceRewritten && deviceSha1 != null) {
+                deviceSha1
+            } else {
+                val rereadStartMs = System.currentTimeMillis()
+                deviceFiles.computeSha1(finalUploadUri).also { sha1Ms += System.currentTimeMillis() - rereadStartMs }
+            }
             // Privacy: never log the file name (mirror PhotoUploadService.logRef) — a non-reversible
             // URI-derived ref keeps the per-file lines correlatable without revealing the file.
             val logRef = eu.akoos.photos.util.uploadLogRef(localItem.uri)
             eu.akoos.photos.util.SyncDiagnostics.log(
-                "upload $logRef: sha1 in ${System.currentTimeMillis() - sha1StartMs}ms"
+                "upload $logRef: sha1 in ${sha1Ms}ms"
             )
             if (hash == null || (readsRewritten && sourceHash == null)) {
                 // The content could not be read this pass. Never upload with a bogus/empty hash (it
@@ -1143,8 +1195,11 @@ class UploadPendingUseCase @Inject constructor(
             else
                 localItem
             // After a re-encode the name and MIME type follow the bytes; the device file keeps its own.
+            // Otherwise Drive gets the table's type for the extension, whatever the media index called it.
             val (uploadName, uploadMime) = UploadFormatNaming.forProducedFormat(
-                sizedItem.displayName, sizedItem.mimeType, temps.producedMime,
+                sizedItem.displayName,
+                eu.akoos.photos.util.MediaTypes.forUpload(sizedItem.displayName, sizedItem.mimeType),
+                temps.producedMime,
             )
             val uploadItem = sizedItem.copy(displayName = uploadName, mimeType = uploadMime)
 
@@ -1194,30 +1249,35 @@ class UploadPendingUseCase @Inject constructor(
             // source's. Probe the compressed temp once (a video compressedFile is set only on the
             // video-compress path) so a 4K source transcoded to 1080p carries 1920x1080, matching the
             // bytes actually uploaded. Rotation is unchanged (Drive reads it from the container).
-            val videoDimsOverride: Pair<Int, Int>? =
-                if (temps.compressedFile != null && localItem.mimeType.startsWith("video/")) {
-                    xAttrBuilder.probeVideoDimensions(temps.compressedFile!!)
-                } else {
-                    null
-                }
-            // Resolve Camera/Location + rotation-corrected dimensions from the ORIGINAL source
-            // (pre-strip), gated against the strip config so the xAttr never re-leaks a field the
-            // file had erased. uploadItem.dateTaken is already floored when timestamps are stripped.
-            val xAttrMetadata = xAttrBuilder.buildXAttrMetadata(
-                sourceUri = state.localUri,
-                item = uploadItem,
-                stripOnUpload = stripOnUpload,
-                stripConfig = stripConfig,
-                videoDimsOverride = videoDimsOverride,
-            )
-            val cloudId = cloudRepo.uploadFile(
-                userId, uploadItem, hash, finalUploadUri, xAttrMetadata, onProgressForFile,
-            )
+            val cloudId = driveCopy ?: run {
+                val videoDimsOverride: Pair<Int, Int>? =
+                    if (temps.compressedFile != null && localItem.mimeType.startsWith("video/")) {
+                        xAttrBuilder.probeVideoDimensions(temps.compressedFile!!)
+                    } else {
+                        null
+                    }
+                // Resolve Camera/Location + rotation-corrected dimensions from the ORIGINAL source
+                // (pre-strip), gated against the strip config so the xAttr never re-leaks a field the
+                // file had erased. uploadItem.dateTaken is already floored when timestamps are stripped.
+                val xAttrMetadata = xAttrBuilder.buildXAttrMetadata(
+                    sourceUri = state.localUri,
+                    item = uploadItem,
+                    stripOnUpload = stripOnUpload,
+                    stripConfig = stripConfig,
+                    videoDimsOverride = videoDimsOverride,
+                )
+                cloudRepo.uploadFile(
+                    userId, uploadItem, hash, finalUploadUri, xAttrMetadata, onProgressForFile,
+                )
+            }
+            if (driveCopy != null) Log.d(UPLOAD_TAG, "Already on Drive, linked instead of uploaded: $logRef")
 
-            bytePreparer.mirrorCompressAfterUpload(
-                state, localItem, stripOnUpload, mirrorStripToLocal, mirrorCompressToLocal, compression,
-                compressIsMotionPhoto, temps,
-            )
+            if (driveCopy == null) {
+                bytePreparer.mirrorCompressAfterUpload(
+                    state, localItem, stripOnUpload, mirrorStripToLocal, mirrorCompressToLocal, compression,
+                    compressIsMotionPhoto, temps,
+                )
+            }
 
             temps.strippedFile?.delete()
             temps.strippedFile = null
@@ -1267,6 +1327,7 @@ class UploadPendingUseCase @Inject constructor(
                 // the queue columns, so this separate DAO write is what actually clears them.
                 syncStateRepo.clearQueuedForSynced(state.localUri)
             }
+            if (driveCopy != null) cloudRepo.carryToExistingPhoto(userId, rawLocalItem, driveCopy)
 
             // uploadFile read and hashed every byte of the file before its commit, so this copy is whole: a
             // short Drive copy it replaces moves to Drive's trash, after the whole one joins its albums. A

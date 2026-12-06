@@ -94,6 +94,10 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
+# ── JPEG XL decoder ──────────────────────────────────────────────────────
+# No consumer rules ship with it, and its native code looks up its classes by name.
+-keep class com.awxkee.jxlcoder.** { *; }
+
 # ── App-side: Workers (HiltWorker reflection) + Application class ────────
 -keep class eu.akoos.photos.App { *; }
 -keep class * extends androidx.work.ListenableWorker { <init>(...); }

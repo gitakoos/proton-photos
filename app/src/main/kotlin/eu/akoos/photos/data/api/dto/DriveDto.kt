@@ -491,6 +491,10 @@ data class PhotoActiveRevisionDto(
     @SerialName("RevisionID") val revisionId: String? = null,
     @SerialName("ContentKeyPacket") val contentKeyPacket: String? = null,
     @SerialName("Thumbnails") val thumbnails: List<ThumbnailEntryDto>? = null,
+    // The photos endpoint's Link carries no Size: the revision's stored size is the size it gives.
+    @SerialName("EncryptedSize") val encryptedSize: Long? = null,
+    @SerialName("CreateTime") val createTime: Long? = null,
+    @SerialName("IsImported") val isImported: Boolean? = null,
 )
 
 @Serializable
@@ -505,6 +509,7 @@ data class LinkPhotoDto(
     // Primary CKP location for photos — FileProperties is null for photo links.
     @SerialName("ContentKeyPacket") val contentKeyPacket: String? = null,
     @SerialName("ContentKeyPacketSignature") val contentKeyPacketSignature: String? = null,
+    @SerialName("TotalEncryptedSize") val totalEncryptedSize: Long? = null,
 )
 
 @Serializable
@@ -988,17 +993,27 @@ data class ShareUrlDto(
     @SerialName("CreatorEmail") val creatorEmail: String? = null,
     /** Armored PGP message: the random URL password encrypted to the creator's address pub key. */
     @SerialName("Password") val encryptedUrlPassword: String? = null,
+    /** UNIX seconds when the URL stops working; null or 0 when it never does. */
+    @SerialName("ExpirationTime") val expirationTime: Long? = null,
+    /** Permissions bitmap: 4 = viewer, 6 = editor. */
+    @SerialName("Permissions") val permissions: Long? = null,
 )
 
 /**
- * Change a public share-URL's password. All eight SRP/password fields below are required again
- * (the backend re-derives the recipient's SRP challenge from the new password). Flags: 1 = custom
- * password (recipient types it), 2 = random (carried in the fragment, sent when clearing a custom one).
+ * Rewrites every setting of a public share-URL at once, as the Drive SDK does: the SRP/password
+ * fields, the role and the expiry. Flags: 2 = generated password (in the fragment), 3 = generated
+ * plus a custom password the recipient types.
  */
 @Serializable
 data class UpdateShareUrlRequest(
-    /** Password flags. 1 = custom (recipient types it), 2 = random (carried in the fragment). */
+    /** Password flags. 2 = generated, 3 = generated plus custom. */
     @SerialName("Flags") val flags: Long,
+    /** Permissions bitmap: 4 = viewer, 6 = editor. */
+    @SerialName("Permissions") val permissions: Long,
+    /** UNIX seconds when the URL stops working. No default, so null is sent and clears the expiry. */
+    @SerialName("ExpirationTime") val expirationTime: Long?,
+    /** 0 = unlimited. */
+    @SerialName("MaxAccesses") val maxAccesses: Long,
     /** Base64 PKESK encrypting the share session key under the salted (new) URL password. */
     @SerialName("SharePassphraseKeyPacket") val sharePassphraseKeyPacket: String,
     /** Armored PGP message: the new URL password encrypted to the creator's address pub key. */

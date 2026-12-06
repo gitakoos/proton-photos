@@ -76,6 +76,8 @@ import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.common.LocalGlassBackdrop
 import eu.akoos.photos.presentation.common.pillSurface
 import eu.akoos.photos.presentation.common.rememberGlassBackdrop
+import eu.akoos.photos.presentation.lock.LocalAppLock
+import eu.akoos.photos.presentation.lock.runWhenOpen
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBgOpaque
 import eu.akoos.photos.presentation.theme.PillBorder
@@ -90,6 +92,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -364,8 +367,16 @@ fun VideoEditorScreen(
     // re-tap save. Firing the effect after composition lets the sheet animate out as the
     // screen pops normally.
     androidx.compose.runtime.LaunchedEffect(state.saveResult) {
-        when (state.saveResult) {
+        when (val result = state.saveResult) {
             is VideoSaveResult.Success -> {
+                result.messageRes?.let {
+                    android.widget.Toast.makeText(
+                        context,
+                        resources.getString(it),
+                        if (it == R.string.editor_video_replace_coerced_to_copy) android.widget.Toast.LENGTH_LONG
+                            else android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
                 showSaveSheet = false
                 vm.consumeSaveResult()
                 onSaved()
@@ -388,6 +399,21 @@ fun VideoEditorScreen(
         }
     }
 
+    // The system write consent waits for the unlock, or it would open above the app lock.
+    val appLock = LocalAppLock.current
+    val writePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) vm.onWritePermissionGranted()
+        else vm.onWritePermissionDenied()
+    }
+    androidx.compose.runtime.LaunchedEffect(state.pendingWriteIntent) {
+        val pi = state.pendingWriteIntent ?: return@LaunchedEffect
+        appLock.runWhenOpen {
+            writePermissionLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+        }
+    }
+
     // Transient one-shot feedback (source cap reached, an add that could not complete): a toast, then
     // cleared, so it never lingers as inline red text the way a save failure does.
     androidx.compose.runtime.LaunchedEffect(state.userMessage) {
@@ -397,7 +423,7 @@ fun VideoEditorScreen(
         }
     }
 
-    // External-entry "Saved a copy" feedback. For Intent.ACTION_EDIT / ACTION_VIEW
+    // External-entry "Saved as a copy" feedback. For Intent.ACTION_EDIT / ACTION_VIEW
     // entries the save flow is forced to a fresh MediaStore copy in the editor's default
     // video output directory (the foreign URI is never overwritten); the user needs to
     // know that's what just happened. The flag is set inside the VM after a successful
@@ -1116,9 +1142,14 @@ fun VideoEditorScreen(
                 isSaving = state.isSaving,
                 progress = state.saveProgress,
                 stage = state.saveStage,
-                isCloud = cloudPhoto != null,
-                hasCloudCounterpart = hasCloudCounterpart,
-                onPicked = { vm.save() },
+                choices = saveChoicesFor(
+                    editorSourceKind(
+                        isExternal = state.source is VideoEditorSource.External,
+                        isCloud = cloudPhoto != null,
+                        hasCloudCounterpart = hasCloudCounterpart,
+                    ),
+                ),
+                onPicked = { mode -> vm.save(mode) },
                 onCancel = { if (!state.isSaving) showSaveSheet = false },
             )
         }
@@ -2434,14 +2465,10 @@ private fun VideoSaveSheet(
     isSaving: Boolean,
     progress: Float?,
     stage: VideoSaveStage,
-    isCloud: Boolean,
-    hasCloudCounterpart: Boolean,
-    onPicked: () -> Unit,
+    choices: List<SaveMode>,
+    onPicked: (SaveMode) -> Unit,
     onCancel: () -> Unit,
 ) {
-    // Synced video = device-source + cloud counterpart. The edit fans out to both sides
-    // on save, so the subtitle mentions both instead of the device-only phrasing.
-    val isSynced = !isCloud && hasCloudCounterpart
     Column(
         Modifier
             .fillMaxWidth()
@@ -2452,19 +2479,6 @@ private fun VideoSaveSheet(
         Text(
             stringResource(R.string.editor_save_edits),
             color = FgPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            // Cloud edits upload back to Proton Drive; local edits save to the device's
-            // MediaStore. The subtitle here orients the user before they pick a mode.
-            stringResource(
-                when {
-                    isCloud  -> R.string.editor_save_sheet_cloud_video
-                    isSynced -> R.string.editor_save_sheet_synced_video
-                    else     -> R.string.editor_save_sheet_device_video
-                }
-            ),
-            color = FgMute, fontSize = 13.sp,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -2517,23 +2531,19 @@ private fun VideoSaveSheet(
                 )
             }
         } else {
-            // Videos save as a copy only. Writing back over the source meant either MediaStore
-            // consent for foreign URIs (device case) or trashing the cloud original after a
-            // re-encode upload, both of which surfaced failure modes (read-error/SSL retries,
-            // half-saved Drive entries) that left the user unsure whether the original survived.
-            // A copy is unambiguous: the source is never touched, the edit lands next to it.
             SaveOptionRow(
                 icon = Icons.Default.ContentCopy,
-                title = stringResource(R.string.video_editor_save_copy),
-                subtitle = stringResource(
-                    when {
-                        isCloud  -> R.string.editor_save_copy_subtitle_cloud_video
-                        isSynced -> R.string.editor_save_copy_subtitle_synced
-                        else     -> R.string.editor_save_copy_subtitle_device
-                    }
-                ),
-                onClick = onPicked,
+                title = stringResource(R.string.editor_save_as_copy),
+                onClick = { onPicked(SaveMode.Copy) },
             )
+            if (SaveMode.Overwrite in choices) {
+                Spacer(Modifier.height(12.dp))
+                SaveOptionRow(
+                    icon = Icons.Default.Save,
+                    title = stringResource(R.string.editor_replace_original),
+                    onClick = { onPicked(SaveMode.Overwrite) },
+                )
+            }
         }
         Spacer(Modifier.height(18.dp))
         Row(

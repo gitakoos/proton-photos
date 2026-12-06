@@ -473,4 +473,18 @@ class DateSuggestionsTest {
         assertEquals(DateTerm(null, 6, 1), DateSuggestions.term("\"beach\" june", english))
         assertEquals("\"beach  june\"", SearchFilter.dropLastWords("\"beach  june\" 2023", 1))
     }
+
+    @Test
+    fun `a year or month in a name term is never a date`() {
+        assertNull(DateSuggestions.term("name:2024", english))
+        assertNull(DateSuggestions.term("beach name:june", english))
+        assertTrue(DateSuggestions.suggest("name:20", english, years).isEmpty())
+        assertNull(DateSuggestions.relative("name:\"last week\"", mapOf(RelativeDate.LastWeek to setOf("last week"))))
+    }
+
+    @Test
+    fun `a date typed after a name term still becomes one, leaving the name term as typed`() {
+        assertEquals(DateTerm(2024, null, 1), DateSuggestions.term("name:foo 2024", english))
+        assertEquals("name:foo", SearchFilter.dropLastWords("name:foo 2024", 1))
+    }
 }

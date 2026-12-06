@@ -29,6 +29,7 @@ import eu.akoos.photos.data.api.dto.BatchLinkDto
 import eu.akoos.photos.data.api.dto.PhotoLinkDto
 import eu.akoos.photos.data.crypto.DriveCryptoHelper
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.util.mimeFromPath
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -336,16 +337,4 @@ internal fun isDirectAlbumChild(
 internal fun wireDecidesAlbumChild(parentLinkId: String?, albumLinkIds: Set<String>, photosRootLinkId: String?): Boolean =
     parentLinkId != null && parentLinkId != photosRootLinkId && parentLinkId !in albumLinkIds
 
-internal fun guessMimeType(name: String): String = when (name.substringAfterLast('.').lowercase()) {
-    "mp4", "m4v", "3gp", "ts" -> "video/mp4"
-    "mov"                      -> "video/quicktime"
-    "avi"                      -> "video/x-msvideo"
-    "mkv"                      -> "video/x-matroska"
-    "webm"                     -> "video/webm"
-    "jpg", "jpeg"              -> "image/jpeg"
-    "png"                      -> "image/png"
-    "gif"                      -> "image/gif"
-    "webp"                     -> "image/webp"
-    "heic", "heif"             -> "image/heic"
-    else                       -> ""
-}
+internal fun guessMimeType(name: String): String = mimeFromPath(name)

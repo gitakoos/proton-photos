@@ -121,6 +121,11 @@ object SettingsKeys {
     /** The People page's own cards per row (2, 3 or 4) while [PEOPLE_FOLLOW_ALBUMS] is off. Absent = 2. */
     val PEOPLE_GRID_COLUMNS = intPreferencesKey("people_grid_columns")
 
+    /** How the Calendar is laid out, a CalendarLayout stored value ("month" or "scroll"). Absent =
+     *  "month". A view preference of the phone, like the Albums ones; not in the settings sync, as the
+     *  desktop keeps its own. */
+    val CALENDAR_LAYOUT = stringPreferencesKey("calendar_layout")
+
     /** Direction the photos inside an album are listed in, an AlbumPhotoSortMode ordinal
      *  (0 = NewestFirst, 1 = OldestFirst). Absent = NewestFirst, the order albums have always
      *  opened on. One global choice every album shares: a per-album key would grow with the
@@ -579,6 +584,10 @@ object SettingsKeys {
      *  upload path can tell "the whole cloud library has been listed at least once" from "a refresh
      *  is mid-walk". The bulk upload waits on this after a reinstall so photos already on Drive —
      *  whose listing rows haven't been re-fetched yet — aren't re-uploaded as duplicates. */
+    /** The app version code the one-off display pair repair last started in, see
+     *  [eu.akoos.photos.worker.DisplayPairRepairWorker]. */
+    val PAIR_REPAIR_RAN_FOR_VERSION = intPreferencesKey("display_pair_repair_ran_for_version")
+
     fun photoListingEverCompleteKey(userId: String, volumeId: String) =
         booleanPreferencesKey("photo_listing_ever_complete_${userId}_$volumeId")
 

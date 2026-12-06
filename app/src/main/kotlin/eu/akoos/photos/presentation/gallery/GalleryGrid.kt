@@ -112,6 +112,8 @@ import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.AppColors
+import eu.akoos.photos.presentation.util.dayMonthYearFormat
+import eu.akoos.photos.presentation.util.monthYearFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -132,6 +134,8 @@ internal fun PhotoGrid(
     permissionState: PermissionState,
     onPermissionGrant: () -> Unit,
     onPhotoClick: (items: List<GalleryItem>, index: Int) -> Unit,
+    /** An On this day memory tapped in the row above the grid. */
+    onMemoryClick: (items: List<GalleryItem>, index: Int) -> Unit = onPhotoClick,
     selectedItems: Set<GalleryItem> = emptySet(),
     isSelectionMode: Boolean = false,
     dragSelectEnabled: Boolean = true,
@@ -316,13 +320,11 @@ internal fun PhotoGrid(
         TimelineGrouping.Day -> orderedDayGroups
         else -> {
             val dateFormat = remember(effectiveGrouping) {
-                val pattern = when (effectiveGrouping) {
-                    TimelineGrouping.None -> "yyyy"
-                    TimelineGrouping.Day -> "d MMMM yyyy"
-                    TimelineGrouping.Month -> "MMMM yyyy"
-                    TimelineGrouping.Year -> "yyyy"
+                when (effectiveGrouping) {
+                    TimelineGrouping.Day -> dayMonthYearFormat()
+                    TimelineGrouping.Month -> monthYearFormat()
+                    TimelineGrouping.None, TimelineGrouping.Year -> SimpleDateFormat("yyyy", Locale.getDefault())
                 }
-                SimpleDateFormat(pattern, Locale.getDefault())
             }
             // [orderedItems] is already reversed when the toggle is on, so grouping it yields reversed
             // group order and reversed within-group items with no extra handling here.
@@ -502,6 +504,7 @@ internal fun PhotoGrid(
             permissionState = permissionState,
             onPermissionGrant = onPermissionGrant,
             onPhotoClick = onPhotoClick,
+            onMemoryClick = onMemoryClick,
             selectedItems = selectedItems,
             isSelectionMode = isSelectionMode,
             onToggleSelect = onToggleSelect,
@@ -574,7 +577,7 @@ internal fun PhotoGrid(
                 Box(modifier = Modifier.padding(horizontal = if (seamless) 20.dp else 0.dp)) {
                     OnThisDayCarousel(
                         yearGroups = onThisDayByYear,
-                        onPhotoClick = onPhotoClick,
+                        onPhotoClick = onMemoryClick,
                     )
                 }
             }
@@ -739,6 +742,7 @@ private fun MosaicPhotoGrid(
     permissionState: PermissionState,
     onPermissionGrant: () -> Unit,
     onPhotoClick: (items: List<GalleryItem>, index: Int) -> Unit,
+    onMemoryClick: (items: List<GalleryItem>, index: Int) -> Unit,
     selectedItems: Set<GalleryItem>,
     isSelectionMode: Boolean,
     onToggleSelect: (GalleryItem) -> Unit,
@@ -804,7 +808,7 @@ private fun MosaicPhotoGrid(
                     Box(modifier = Modifier.padding(horizontal = if (seamless) 20.dp else 0.dp)) {
                         OnThisDayCarousel(
                             yearGroups = onThisDayByYear,
-                            onPhotoClick = onPhotoClick,
+                            onPhotoClick = onMemoryClick,
                         )
                     }
                 }
@@ -1019,20 +1023,7 @@ private fun BoxScope.ScrollDateLabelStaggered(
             .padding(top = topPadding)
             .wrapContentSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        ScrollLabelPill(label)
     }
 }
 
@@ -1121,20 +1112,26 @@ internal fun BoxScope.ScrollDateLabel(
             .padding(top = topPadding)
             .wrapContentSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        ScrollLabelPill(label)
+    }
+}
+
+/** The dark pill a scrolling list shows its date or month in, over any photo. */
+@Composable
+internal fun ScrollLabelPill(label: String) {
+    Box(
+        modifier = Modifier
+            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

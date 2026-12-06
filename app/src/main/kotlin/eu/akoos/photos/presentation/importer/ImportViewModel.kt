@@ -103,6 +103,8 @@ sealed interface ImportUiState {
         val rows: List<ImportStagedEntity>,
         val includedCount: Int,
         val incomplete: ImportFailureKind? = null,
+        val unreadable: Int = 0,
+        val cutShort: Boolean = false,
     ) : ImportUiState
 
     /** The confirmed set is uploading. Driven by the upload worker's live progress; the shape mirrors
@@ -128,6 +130,10 @@ sealed interface ImportUiState {
     /** Staging or the upload ended in an error of the given [kind]; the screen says what went wrong and
      *  offers to pick the zip again. */
     data class Failed(val kind: ImportFailureKind = ImportFailureKind.OTHER) : ImportUiState
+
+    /** The source was read to its end and held no photo or video the app takes; the screen says so and
+     *  offers to pick another. */
+    data object NothingFound : ImportUiState
 }
 
 /**
@@ -599,19 +605,25 @@ class ImportViewModel @Inject constructor(
         val lastStage = stageInfos.lastOrNull()
         if (rows.isNotEmpty()) {
             // A stage that did not read the whole archive still leaves what it staged to review; the
-            // review says it is partial and why, so a short list is not mistaken for the whole export.
+            // review says it is partial and why, so a short list is not mistaken for the whole export. A zip
+            // that is itself cut short has nothing more to give on a second pick, so it says that instead.
+            val succeeded = lastStage?.takeIf { it.state == WorkInfo.State.SUCCEEDED }?.outputData
+            val cutShort = succeeded?.getBoolean(StageImportWorker.KEY_RESULT_CUT_SHORT, false) == true
             val incomplete = when {
                 lastStage?.state == WorkInfo.State.FAILED -> failureKindOf(lastStage?.outputData)
-                lastStage?.state == WorkInfo.State.SUCCEEDED &&
-                    lastStage?.outputData?.getBoolean(StageImportWorker.KEY_RESULT_ENDED_EARLY, false) == true ->
+                cutShort -> null
+                succeeded?.getBoolean(StageImportWorker.KEY_RESULT_ENDED_EARLY, false) == true ->
                     ImportFailureKind.ARCHIVE_DAMAGED
                 else -> null
             }
-            return ImportUiState.Review(zipId, rows, included, incomplete)
+            val unreadable = succeeded?.getInt(StageImportWorker.KEY_RESULT_UNREADABLE, 0) ?: 0
+            return ImportUiState.Review(zipId, rows, included, incomplete, unreadable, cutShort)
         }
         return when (lastStage?.state) {
             WorkInfo.State.FAILED -> ImportUiState.Failed(failureKindOf(lastStage?.outputData))
-            WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> ImportUiState.Idle
+            WorkInfo.State.SUCCEEDED ->
+                if (stagedNothing(lastStage?.outputData)) ImportUiState.NothingFound else ImportUiState.Idle
+            WorkInfo.State.CANCELLED -> ImportUiState.Idle
             // No work visible yet: hold the optimistic scanning state from a fresh pick, else idle.
             else -> if (fallback is ImportUiState.Staging) fallback else ImportUiState.Idle
         }
@@ -623,3 +635,14 @@ class ImportViewModel @Inject constructor(
         runCatching { ImportFailureKind.valueOf(data?.getString(StageImportWorker.KEY_FAILURE_KIND).orEmpty()) }
             .getOrDefault(ImportFailureKind.OTHER)
 }
+
+/**
+ * Whether a finished stage pass, by its result [out], read its whole source and found no photo or video in
+ * it. A pass that wrote no result (a guest's no-op) or stopped early is not one.
+ */
+internal fun stagedNothing(out: androidx.work.Data?): Boolean =
+    out != null &&
+        out.keyValueMap.containsKey(StageImportWorker.KEY_RESULT_STAGED) &&
+        out.getInt(StageImportWorker.KEY_RESULT_STAGED, 0) == 0 &&
+        out.getInt(StageImportWorker.KEY_RESULT_UNREADABLE, 0) == 0 &&
+        !out.getBoolean(StageImportWorker.KEY_RESULT_ENDED_EARLY, false)

@@ -340,7 +340,11 @@ class ReconcileEquivalenceTest {
         every { cloud.cloudContentHash(any()) } answers { "hmac-${firstArg<String>()}" }
 
         val progress = if (pageRows != null) {
-            ReconcileSyncStateUseCase(device, cloud, recording, db.photoListingDao(), context, passScope)
+            // The fixture's UPLOADING row is a live claim of this process, so the start-of-process reset is already behind it.
+            val claimsRecovered = StaleUploadClaims(mockk(relaxed = true)).also { it.recoverOnce() }
+            ReconcileSyncStateUseCase(
+                device, cloud, recording, db.photoListingDao(), context, passScope, staleClaims = claimsRecovered,
+            )
                 .apply { readPageRows = pageRows }(userId).toList()
         } else {
             ReconcileReferencePass(device, cloud, recording, context)(userId).toList()

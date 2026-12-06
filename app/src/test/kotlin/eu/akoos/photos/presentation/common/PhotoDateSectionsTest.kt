@@ -32,6 +32,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -50,6 +53,8 @@ import java.util.TimeZone
  * same positions, across zones, locales and their calendars. The locale and zone are fixed so the
  * labels read the same on any machine. Plain JVM assertions, no Android.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class PhotoDateSectionsTest {
 
     private val utc: TimeZone = TimeZone.getTimeZone("UTC")

@@ -61,6 +61,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.common.GlassBackdrop
+import eu.akoos.photos.presentation.common.HiddenKind
+import eu.akoos.photos.presentation.common.HiddenPhotoActions
 import eu.akoos.photos.presentation.common.LocalGlassBackdrop
 import eu.akoos.photos.presentation.common.glassPanel
 import eu.akoos.photos.presentation.common.glassSource
@@ -82,6 +84,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -100,7 +103,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -121,6 +124,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -163,6 +167,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -191,6 +196,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import eu.akoos.photos.data.hidden.VaultMove
 import eu.akoos.photos.data.image.ULTRA_HDR_TAG
 import eu.akoos.photos.data.image.decodeUltraHdr
+import eu.akoos.photos.data.ocr.InteractiveTextReads
 import eu.akoos.photos.data.ocr.OcrModelPreparation
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -208,7 +214,6 @@ import eu.akoos.photos.presentation.theme.cloudBadgeTint
 import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.FgDim
-import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBgOpaque
@@ -254,7 +259,7 @@ internal fun reconcileViewerItems(
     live: List<GalleryItem>,
     replaced: Map<String, String> = emptyMap(),
 ): List<GalleryItem> {
-    if (live.isEmpty() || snapshot.isEmpty()) return snapshot
+    if (live.isEmpty() || snapshot.isEmpty()) return distinctViewerItems(snapshot)
     val byStableId = live.associateBy { it.stableId }
     val byLocalUri = live.asSequence()
         .mapNotNull { item -> item.localUriOrNull()?.let { it to item } }
@@ -275,7 +280,8 @@ internal fun reconcileViewerItems(
             ?: copyOf(item.stableId)
             ?: item
 
-    val resolved = snapshot.map(::resolve)
+    // A device file and a Drive photo the snapshot held apart both resolve to the pair once linked.
+    val resolved = distinctViewerItems(snapshot.map(::resolve))
     // Keep a STABLE list identity across no-op re-emits. The timeline feed backing the
     // gallery viewer re-emits many times a second during the cold listing / thumbnail
     // decrypt burst, yet those ticks rarely change any item the viewer is currently showing.
@@ -284,6 +290,49 @@ internal fun reconcileViewerItems(
     // the original instance when reconciliation changed nothing.
     return if (resolved == snapshot) snapshot else resolved
 }
+
+/** [items] with one page per photo (pager and filmstrip throw on a repeated key), the paired item kept over its halves. */
+internal fun distinctViewerItems(items: List<GalleryItem>): List<GalleryItem> {
+    if (items.size < 2) return items
+    val claimed = HashSet<String>(items.size * 2)
+    if (items.all { claimed.claimPhoto(it) }) return items
+    claimed.clear()
+    val kept = BooleanArray(items.size)
+    for (pairedFirst in booleanArrayOf(true, false)) {
+        items.forEachIndexed { i, item ->
+            if ((item is GalleryItem.Synced) == pairedFirst) kept[i] = claimed.claimPhoto(item)
+        }
+    }
+    return items.filterIndexed { i, _ -> kept[i] }
+}
+
+/** Claims [item]'s stable id and device file, false when either is taken; a device-only id is its file. */
+private fun HashSet<String>.claimPhoto(item: GalleryItem): Boolean {
+    val uri = item.localUriOrNull()
+    if (item.stableId in this || (uri != null && uri in this)) return false
+    add(item.stableId)
+    if (uri != null) add(uri)
+    return true
+}
+
+/** The page of [after] showing the photo on [page] of [before], or [page] when it is gone (its slot goes to the next one). */
+internal fun pageOfSamePhoto(before: List<GalleryItem>, page: Int, after: List<GalleryItem>): Int {
+    if (after.isEmpty()) return 0
+    val fallback = page.coerceIn(0, after.lastIndex)
+    val current = before.getOrNull(page) ?: return fallback
+    if (after.getOrNull(page)?.let { isSamePhoto(it, current.stableId) } == true) return page
+    val byId = after.indexOfFirst { it.stableId == current.stableId }
+    if (byId >= 0) return byId
+    val uri = current.localUriOrNull() ?: return fallback
+    return after.indexOfFirst { it.localUriOrNull() == uri }.takeIf { it >= 0 } ?: fallback
+}
+
+/** Whether [item] is the photo [key] names, by stable id or by the device file a device-only key is. */
+private fun isSamePhoto(item: GalleryItem, key: String): Boolean =
+    item.stableId == key || item.localUriOrNull() == key
+
+/** The list the pager last laid out, held without being read by composition. */
+private class LastPagedItems(var items: List<GalleryItem>)
 
 /**
  * [items] with every vaulted photo the vault has [moves]d pointed at the file's new path, under the
@@ -472,15 +521,20 @@ fun PhotoViewerScreen(
     // Worked out off the main thread: on a library of a hundred thousand photos the two lookup maps and the list
     // compare took long enough to drop frames as the viewer opened. The viewer opens on the snapshot at once and
     // takes the reconciled list when it is ready; where reconciliation changed nothing that is the same instance.
-    var matched by remember(items) { mutableStateOf(items) }
-    var insertedCopies by remember(items) { mutableIntStateOf(0) }
-    LaunchedEffect(items, liveItems, cloudReplacements, savedEditCopies) {
-        val (list, inserted) = withContext(Dispatchers.Default) {
-            val withCopies = insertSavedCopies(items, savedEditCopies, liveItems)
-            reconcileViewerItems(withCopies, liveItems, cloudReplacements) to (withCopies.size - items.size)
+    val openingItems = remember(items) { distinctViewerItems(items) }
+    val openingIndex = remember(items, initialIndex) { pageOfSamePhoto(items, initialIndex, openingItems) }
+    var matched by remember(openingItems) { mutableStateOf(openingItems) }
+    var insertedCopies by remember(openingItems) { mutableIntStateOf(0) }
+    // Twins reconciliation folded into one page, which shifts the photos after them like a removal.
+    var foldedTwins by remember(openingItems) { mutableIntStateOf(0) }
+    LaunchedEffect(openingItems, liveItems, cloudReplacements, savedEditCopies) {
+        val (list, withCopiesSize) = withContext(Dispatchers.Default) {
+            val withCopies = insertSavedCopies(openingItems, savedEditCopies, liveItems)
+            reconcileViewerItems(withCopies, liveItems, cloudReplacements) to withCopies.size
         }
         matched = list
-        insertedCopies = inserted
+        insertedCopies = withCopiesSize - openingItems.size
+        foldedTwins = withCopiesSize - list.size
     }
     // The vault's moves are applied on the spot, not with the matching: a moved file's page effects start in the
     // composition that sees the move, and they must find the new path in the list they read.
@@ -508,7 +562,7 @@ fun PhotoViewerScreen(
     // its own. So on their own neither changes anything those effects can see, and the viewer would
     // keep the state it built for a file that is no longer there: the photo would be drawn, but never
     // loaded at full resolution, never zoomable, and a video would never start.
-    val pageGeneration = removedIds.size + vaultMoves.size + insertedCopies
+    val pageGeneration = removedIds.size + vaultMoves.size + insertedCopies + foldedTwins
     // An undone delete or album removal puts its photo back where it was. Drop exactly the ids that
     // undo restored, so a photo deleted earlier in this session, whose own undo window has since
     // been taken over, stays gone.
@@ -525,8 +579,18 @@ fun PhotoViewerScreen(
         }
     }
 
-    val clampedInitial = initialIndex.coerceIn(0, items.lastIndex)
+    val clampedInitial = openingIndex.coerceIn(0, items.lastIndex)
     val pagerState = rememberPagerState(initialPage = clampedInitial) { items.size }
+    // Keeps the user on their photo in the same frame a list change moves it to another page.
+    val lastPaged = remember { LastPagedItems(items) }
+    SideEffect {
+        val before = lastPaged.items
+        if (before === items) return@SideEffect
+        lastPaged.items = items
+        if (pagerState.isScrollInProgress) return@SideEffect
+        val page = pageOfSamePhoto(before, pagerState.currentPage, items)
+        if (page != pagerState.currentPage) pagerState.requestScrollToPage(page)
+    }
     // Identity of the page the user is settled on, remembered so that — should a future live
     // change ever alter the list length — we can re-find the photo by key and keep the user on it.
     // With the in-place swap the index is stable, so the scroll-back below is normally inert; the
@@ -546,8 +610,8 @@ fun PhotoViewerScreen(
         if (pagerState.isScrollInProgress) return@LaunchedEffect
         val key = anchorKey ?: return@LaunchedEffect
         // The usual case, the photo still on its page, needs no walk of the whole list.
-        if (items.getOrNull(pagerState.currentPage)?.stableId == key) return@LaunchedEffect
-        val newIndex = items.indexOfFirst { it.stableId == key }
+        if (items.getOrNull(pagerState.currentPage)?.let { isSamePhoto(it, key) } == true) return@LaunchedEffect
+        val newIndex = items.indexOfFirst { isSamePhoto(it, key) }
         if (newIndex >= 0 && newIndex != pagerState.currentPage) {
             pagerState.scrollToPage(newIndex)
         }
@@ -653,8 +717,19 @@ fun PhotoViewerScreen(
     val isVaultedItem = remember(gatedItem) {
         PhotoViewerVaultGate.vaultUriOf(gatedItem, viewModel::isVaultUri) != null
     }
-    val outbound = remember(gatedItem, isVaultedItem) {
-        PhotoViewerVaultGate.outboundActions(gatedItem, isVaultedItem)
+    // Hidden here is read off the item and the screen the viewer came from, never off the per-page
+    // check, which lags a page behind and would offer Edit or Share for a moment on a hidden photo.
+    val hiddenLinks by viewModel.hiddenLinks.collectAsStateWithLifecycle()
+    val hiddenKind = remember(gatedItem, isVaultedItem, hiddenLinks, hiddenCloudLinkIds, secure, sourceAlbumLinkId) {
+        HiddenPhotoActions.kindOf(
+            item = gatedItem,
+            vaulted = isVaultedItem,
+            hiddenLinkIds = hiddenLinks.photoIds + hiddenCloudLinkIds,
+            inHiddenArea = secure || (sourceAlbumLinkId != null && sourceAlbumLinkId in hiddenLinks.albumIds),
+        )
+    }
+    val outbound = remember(gatedItem, hiddenKind) {
+        PhotoViewerVaultGate.outboundActions(gatedItem, hiddenKind)
     }
 
     LaunchedEffect(Unit) { viewModel.loadAlbums() }
@@ -791,18 +866,22 @@ fun PhotoViewerScreen(
 
     var scale  by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    // How far the settled page may zoom: further for a photo the deep zoom reads at its own detail.
+    var maxZoom by remember { mutableFloatStateOf(DEFAULT_MAX_SCALE) }
+    // Composition reads this, not [scale], so a pinch recomposes the screen only at the fit boundary.
+    val atFit by remember { derivedStateOf { scale <= 1f } }
     var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // The zoom and pan the page was sitting at when text mode took it over. Text mode moves the
     // photo for its own reasons, so leaving it hands back what the user had rather than the
     // fit the mode chose. Null whenever there is nothing owed back.
     var textZoomBefore by remember { mutableStateOf<ViewerZoom?>(null) }
-    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero }
+    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero; maxZoom = DEFAULT_MAX_SCALE }
 
     val onZoomPan by rememberUpdatedState<(Float, Offset, Offset) -> Unit>({ zoomChange, panChange, centroid ->
         // The user's own fingers on the photo outrank anything text mode set up: from here the page
         // is theirs and there is no earlier zoom left to restore.
         textZoomBefore = null
-        val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+        val newScale = (scale * zoomChange).coerceIn(1f, maxZoom)
         if (newScale > 1f) {
             // Zoom toward the pinch point (the centroid between the fingers), not the view centre, then
             // add the finger pan. Both surfaces scale around the view centre (graphicsLayer for a still,
@@ -833,8 +912,8 @@ fun PhotoViewerScreen(
     // Per-page full-res image cache: keeps the last loaded image so non-settled pages
     // don't visually drop quality to thumbnail while the exit animation is still playing.
     val pageImageCache = remember { mutableMapOf<Int, Any>() }
-    // An inserted copy moves every later photo one page on, so the cached images no longer match their pages.
-    LaunchedEffect(insertedCopies) { pageImageCache.clear() }
+    // An inserted copy or a folded twin moves later photos to another page, so the cached images no longer match their pages.
+    LaunchedEffect(insertedCopies, foldedTwins) { pageImageCache.clear() }
     // When the editor pops back after a save, drop everything we cached for the touched
     // page — otherwise the bitmap held in this map is the stale one rendered by Coil
     // BEFORE the cache wipe and the user sees the pre-edit version until they page away.
@@ -1028,8 +1107,10 @@ fun PhotoViewerScreen(
                             val frameW = pixels.width
                             val frameH = pixels.height
                             val found = try {
-                                textRecognizer.recognize(pixels.bitmap) { stage ->
-                                    textState = ViewerTextState.Working(stage.asViewerStage())
+                                InteractiveTextReads.run {
+                                    textRecognizer.recognize(pixels.bitmap) { stage ->
+                                        textState = ViewerTextState.Working(stage.asViewerStage())
+                                    }
                                 }
                             } finally {
                                 // A 4096px frame as ARGB_8888 is tens of megabytes, on top of the
@@ -1078,6 +1159,8 @@ fun PhotoViewerScreen(
     // so the loading badge keeps showing through download + prepare + first-paint and
     // then disappears for good (ordinary pause/resume after that doesn't bring it back).
     var videoEverPlayed by remember { mutableStateOf(false) }
+    // Set when the settled page's player cannot show its video; a lasting message replaces the loading pill.
+    var videoUnplayable by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState.settledPage, pageGeneration) {
         // Reset playback flags but DO NOT null currentPlayer here. The composable for the
         // new page builds a fresh ExoPlayer in its own remember(uri) block and the previous
@@ -1088,6 +1171,7 @@ fun PhotoViewerScreen(
         videoStarted  = false
         isVideoPlaying = false
         videoEverPlayed = false
+        videoUnplayable = false
     }
     LaunchedEffect(isVideoPlaying) {
         if (isVideoPlaying) videoEverPlayed = true
@@ -1216,7 +1300,7 @@ fun PhotoViewerScreen(
     var pendingPersonCover by remember { mutableStateOf<GalleryItem?>(null) }
     // Compress on Drive for the photo on screen, when it lives only on Drive and is the user's own.
     val compressItem = items.getOrNull(pagerState.settledPage)
-        ?.takeIf { !isReadOnlyAlbum && !trashMode && !secure && (it as? GalleryItem.CloudOnly)?.cloud?.linkId !in hiddenCloudLinkIds }
+        ?.takeIf { !isReadOnlyAlbum && !trashMode && outbound.compress }
     val compressAction = eu.akoos.photos.presentation.common.rememberCloudCompressAction(
         listOfNotNull(compressItem), isSignedIn,
     )
@@ -1388,7 +1472,6 @@ fun PhotoViewerScreen(
     val rootOpensMenu  by rememberUpdatedState(longPressOpensMenu)
     val rootTextState  by rememberUpdatedState(textState)
     val rootMetaShown  by rememberUpdatedState(showMetadata)
-    val rootScale      by rememberUpdatedState(scale)
     val rootSlideshow  by rememberUpdatedState(isPlaying)
     val rootPlayer     by rememberUpdatedState(currentPlayer)
     val rootIsVideo    by rememberUpdatedState(
@@ -1471,7 +1554,7 @@ fun PhotoViewerScreen(
                     }
                     val zoomToward = { p: Offset ->
                         textZoomBefore = null
-                        if (rootScale > 1f) {
+                        if (scale > 1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
@@ -1490,7 +1573,7 @@ fun PhotoViewerScreen(
                     // On a video the outer thirds seek back or forward instead; the middle still zooms.
                     val doubleTapAt = { p: Offset ->
                         val player = rootPlayer?.takeIf { rootIsVideo }
-                        val tap = if (player == null) VideoDoubleTap.Zoom else videoDoubleTap(p.x, containerSize.width.toFloat(), rootScale)
+                        val tap = if (player == null) VideoDoubleTap.Zoom else videoDoubleTap(p.x, containerSize.width.toFloat(), scale)
                         when (tap) {
                             VideoDoubleTap.Zoom -> zoomToward(p)
                             VideoDoubleTap.Back, VideoDoubleTap.Forward -> {
@@ -1509,7 +1592,7 @@ fun PhotoViewerScreen(
                             val onControls = rootTopBar.translate(-rootOrigin).contains(down.position) ||
                                 rootBottomBar.translate(-rootOrigin).contains(down.position)
                             if (player != null && !onControls &&
-                                videoHoldPlaysFaster(down.position.x, containerSize.width.toFloat(), rootScale)
+                                videoHoldPlaysFaster(down.position.x, containerSize.width.toFloat(), scale)
                             ) {
                                 // A held side plays the video faster (as fast as this phone decodes it smoothly)
                                 // until the finger lifts, then it goes
@@ -1561,7 +1644,7 @@ fun PhotoViewerScreen(
                 // Swipe up opens details when not zoomed and not reading text. Its own detector so it
                 // does not disturb the tap gesture above.
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (rootScale <= 1f && !rootMetaShown && dragAmount < -40f &&
+                    if (scale <= 1f && !rootMetaShown && dragAmount < -40f &&
                         rootTextState !is ViewerTextState.Showing
                     ) {
                         showMetadata = true
@@ -1587,7 +1670,7 @@ fun PhotoViewerScreen(
                         if (!engaged) {
                             if (pressedCount >= 2) {
                                 engaged = true
-                            } else if (pressedCount == 1 && rootScale > 1f) {
+                            } else if (pressedCount == 1 && scale > 1f) {
                                 accumPan += event.calculatePan()
                                 if (accumPan.getDistance() > touchSlop) engaged = true
                             }
@@ -1624,7 +1707,7 @@ fun PhotoViewerScreen(
             // own horizontal drag doesn't fight the pager, and while recognised text is up: a selection
             // is dragged horizontally, so paging there would swap the photo out from under the words the
             // user is picking.
-            userScrollEnabled = scale <= 1f && !isPanoramaMode && textState !is ViewerTextState.Showing,
+            userScrollEnabled = atFit && !isPanoramaMode && textState !is ViewerTextState.Showing,
         ) { page ->
             val item      = items.getOrNull(page)
             val isSettled = page == pagerState.settledPage
@@ -1732,10 +1815,10 @@ fun PhotoViewerScreen(
                             // neighbour must stay at identity until it becomes the settled page.
                             .then(
                                 if (isSettled) {
-                                    Modifier.graphicsLayer(
-                                        scaleX = scale, scaleY = scale,
-                                        translationX = offset.x, translationY = offset.y,
-                                    )
+                                    Modifier.graphicsLayer {
+                                        scaleX = scale; scaleY = scale
+                                        translationX = offset.x; translationY = offset.y
+                                    }
                                 } else {
                                     Modifier
                                 },
@@ -1793,6 +1876,7 @@ fun PhotoViewerScreen(
                                     // edge-paging) is left untouched.
                                     PanoramaPager(
                                         model = s.model,
+                                        deepZoomSource = s.deepZoomSource(),
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -1816,12 +1900,10 @@ fun PhotoViewerScreen(
                                             .decodeUltraHdr()
                                             .build()
                                     }
-                                    // A corrupt or unsupported file gives Coil nothing to decode, so
-                                    // the viewer would sit on the bare background with no cue that a
-                                    // file is even there. Track the Error state and draw a muted
-                                    // broken-image glyph instead. Re-armed per item so each photo
-                                    // starts clean.
+                                    // A corrupt or unsupported file gives Coil nothing to decode, so only the
+                                    // preview shows; a notice says so. Re-armed per item.
                                     var fullResFailed by remember(currentItemKey) { mutableStateOf(false) }
+                                    var fullResHasGainMap by remember(currentItemKey) { mutableStateOf<Boolean?>(null) }
                                     AsyncImage(
                                         model = fullResRequest,
                                         contentDescription = null,
@@ -1830,6 +1912,7 @@ fun PhotoViewerScreen(
                                             when (st) {
                                                 is AsyncImagePainter.State.Success -> {
                                                     fullResFailed = false
+                                                    fullResHasGainMap = st.result.drawable.hasGainMap()
                                                     // Latch the session into HDR colour mode the first
                                                     // time a settled photo carries a gain map, and never
                                                     // back, so the window mode is not toggled per page.
@@ -1848,22 +1931,27 @@ fun PhotoViewerScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer(
-                                                scaleX = scale, scaleY = scale,
-                                                translationX = offset.x, translationY = offset.y,
-                                            ),
+                                            .graphicsLayer {
+                                                scaleX = scale; scaleY = scale
+                                                translationX = offset.x; translationY = offset.y
+                                            },
                                     )
-                                    if (fullResFailed) {
-                                        // Centered over the viewer background, a touch larger than
-                                        // the grid tile's placeholder but the same muted treatment.
-                                        Icon(
-                                            Icons.Default.BrokenImage,
-                                            contentDescription = null,
-                                            tint = FgMute.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .size(64.dp),
+                                    // The photo's own pixels while zoomed in, from the original on the device or the
+                                    // downloaded one, never the thumbnail. A photo with a gain map keeps the decode
+                                    // above, the one that carries its HDR.
+                                    val deepZoomSource = s.deepZoomSource()
+                                    if (isSettled && deepZoomSource != null && fullResHasGainMap == false) {
+                                        DeepZoomLayer(
+                                            source = deepZoomSource,
+                                            container = containerSize,
+                                            scale = { scale },
+                                            offset = { offset },
+                                            onImageSize = { size -> maxZoom = deepZoomMaxScale(size, containerSize) },
+                                            modifier = Modifier.fillMaxSize(),
                                         )
+                                    }
+                                    if (fullResFailed) {
+                                        FullSizeUnavailableNotice(Modifier.align(Alignment.TopCenter).padding(top = 104.dp))
                                     }
                                 }
                             }
@@ -1910,6 +1998,7 @@ fun PhotoViewerScreen(
                                     offset = offset,
                                     // Letterbox/shutter follow immersive black with the page.
                                     pageBackground = viewerBg,
+                                    onUnplayable = { videoUnplayable = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1985,7 +2074,9 @@ fun PhotoViewerScreen(
                     // pill stays hidden through ordinary pause/resume cycles. Without this
                     // continuity the pill disappears at 100% but the video takes another
                     // second to start, leaving an empty black frame in between.
-                    val isVideoLoading = isVideoItemThumb && (
+                    val showsUnplayableVideo = isVideoItemThumb && videoUnplayable && stateMatchesPage &&
+                        state is PhotoViewerViewModel.ViewerState.ShowVideo
+                    val isVideoLoading = isVideoItemThumb && !showsUnplayableVideo && (
                         isDownloading ||
                         (state is PhotoViewerViewModel.ViewerState.ShowVideo && !videoEverPlayed)
                     )
@@ -2062,6 +2153,29 @@ fun PhotoViewerScreen(
                             )
                         }
                     }
+                    if (showsUnplayableVideo) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 360.dp)
+                                .background(PillBgOpaque, RoundedCornerShape(16.dp))
+                                .border(0.5.dp, PillBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = FgPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.viewer_video_unplayable),
+                                color = FgPrimary, fontSize = 13.sp,
+                            )
+                        }
+                    }
 
                     // Motion-photo "play" and panorama "view" affordances live in the bottom
                     // control pills (next to the video pill) so the open still stays
@@ -2112,7 +2226,7 @@ fun PhotoViewerScreen(
             val settledItem = items.getOrNull(pagerState.settledPage)
             val canShare = settledItem != null && outbound.anyShareRoute
             val canFavorite = settledItem != null && !isReadOnlyAlbum
-            val canEdit = settledItem != null && isEditableMedia(settledItem) && !isReadOnlyAlbum
+            val canEdit = settledItem != null && isEditableMedia(settledItem) && !isReadOnlyAlbum && outbound.edit
             val canDelete = settledItem != null && !isReadOnlyAlbum
             val onDrive = settledItem is GalleryItem.CloudOnly || settledItem is GalleryItem.Synced
             // A photo in an album someone shared goes into this user's own Drive from here: the album's own
@@ -2427,7 +2541,7 @@ fun PhotoViewerScreen(
                                         viewModel.toggleFavorite(settledItem)
                                     },
                                 )
-                                if (isEditableMedia(settledItem)) {
+                                if (isEditableMedia(settledItem) && outbound.edit) {
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(stringResource(R.string.cd_viewer_edit), color = FgPrimary) },
                                         leadingIcon = { Icon(Icons.Default.Tune, null,
@@ -2447,11 +2561,7 @@ fun PhotoViewerScreen(
                                     readOnlyAlbum = isReadOnlyAlbum,
                                     secure = secure,
                                     vaulted = isVaultedItem,
-                                    hidden = isHidden || when (val s = settledItem) {
-                                        is GalleryItem.CloudOnly -> s.cloud.linkId in hiddenCloudLinkIds
-                                        is GalleryItem.Synced -> s.cloud.linkId in hiddenCloudLinkIds
-                                        else -> false
-                                    },
+                                    hidden = isHidden || !outbound.faces,
                                 )
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
@@ -2488,8 +2598,7 @@ fun PhotoViewerScreen(
                                 else -> null
                             }
                             if (addLabelsAction != null && !trashMode && !isReadOnlyAlbum && !secure &&
-                                !isVaultedItem && !isHidden &&
-                                (menuLinkId == null || menuLinkId !in hiddenCloudLinkIds)
+                                !isHidden && outbound.labels
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(addLabelsAction.label, color = FgPrimary) },
@@ -2601,7 +2710,7 @@ fun PhotoViewerScreen(
                                     if (!isReadOnlyAlbum && s.cloud.mimeType.startsWith("video/")) s else null
                                 null -> null
                             }
-                            if (gifVideo != null) {
+                            if (gifVideo != null && outbound.makeGif) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_make_gif),
                                         color = FgPrimary) },
@@ -2644,8 +2753,8 @@ fun PhotoViewerScreen(
                             // Move to folder: a device photo is relocated into another DCIM folder, and the
                             // Drive albums of mirrored folders follow a backed-up one. Q+ only (the relocation
                             // uses MediaStore), and only for an item with a device file (LocalOnly / Synced);
-                            // a cloud-only photo has none.
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            // a cloud-only photo has none, and a vaulted one's file is the vault's, in no folder.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isVaultedItem &&
                                 (settledItem is GalleryItem.LocalOnly || settledItem is GalleryItem.Synced)
                             ) {
                                 androidx.compose.material3.DropdownMenuItem(
@@ -2906,7 +3015,7 @@ fun PhotoViewerScreen(
             // Shared across the pill and the reel filmstrip so a drag on either hides the pill's
             // paused-only frame-step buttons (a seek briefly reports the player as not playing).
             var isScrubbing by remember { mutableStateOf(false) }
-            if (isVideoItem) {
+            if (offersVideoControls(isVideoItem, videoUnplayable)) {
                 if (chromeLandscape) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -3021,11 +3130,15 @@ fun PhotoViewerScreen(
                     if (reelItem.cloud.mimeType.startsWith("video/")) currentPlayer?.currentMediaItem?.localConfiguration?.uri else null
                 null -> null
             }
+            val reelScrubs = offersVideoControls(
+                isVideo = reelVideoUri != null,
+                unplayable = videoUnplayable && pagerState.currentPage == pagerState.settledPage,
+            )
             Filmstrip(
                 items = items,
                 currentPage = pagerState.currentPage,
-                player = if (reelVideoUri != null) currentPlayer else null,
-                videoUri = reelVideoUri,
+                player = if (reelScrubs) currentPlayer else null,
+                videoUri = if (reelScrubs) reelVideoUri else null,
                 onScrubbingChange = { isScrubbing = it },
                 onThumbnailClick = { idx ->
                     scope.launch { pagerState.animateScrollToPage(idx) }
@@ -3198,7 +3311,7 @@ fun PhotoViewerScreen(
             is GalleryItem.Synced -> item.cloud.linkId
             else -> null
         }
-        val detailsPrivate = secure || isVaultedItem || isHidden ||
+        val detailsPrivate = secure || hiddenKind != HiddenKind.NONE || isHidden ||
             (detailsLinkId != null && detailsLinkId in hiddenCloudLinkIds)
         val showPeopleBox = !trashMode && !detailsPrivate && peopleVisible &&
             peopleBelongTo(peopleInPhotoKey, item)
@@ -3226,6 +3339,7 @@ fun PhotoViewerScreen(
         val folderUri = detailsDeviceUri(item)
         LaunchedEffect(folderUri, showFolderBox) { viewModel.loadDetailsFolders(folderUri.takeIf { showFolderBox }) }
         val detailsFolders by viewModel.detailsFolders.collectAsStateWithLifecycle()
+        val detailsLoading by viewModel.detailsLoading.collectAsStateWithLifecycle()
         val shownFolder = folderUri?.takeIf { showFolderBox }?.let { uri ->
             detailsShownFolder(uri, detailsDeviceBucket(item), detailsFolders)
         }
@@ -3251,6 +3365,7 @@ fun PhotoViewerScreen(
                 cloudVideoMeta = cloudVideoMeta,
                 isStripping = isStrippingMetadata,
                 cloudSizeFallback = cloudFullResSize,
+                detailsLoading = detailsLoading,
                 photoTags = photoTags,
                 hasCloudCopy = item is GalleryItem.LocalOnly && item.local.uri in pairedVaultUris,
                 onToggleTag = { tagId, add -> item?.let { viewModel.setPhotoTag(it, tagId, add) } },
@@ -3281,12 +3396,14 @@ fun PhotoViewerScreen(
                 labelsPage = if (item != null && !detailsPrivate && !isReadOnlyAlbum) {
                     { close -> DetailsLabelsPage(viewModel, item, onClose = close) }
                 } else null,
-                albumsSection = if (showAlbumsBox) {
+                albumsSection = if (showAlbumsBox && item != null) {
                     { onOpen ->
                         DetailsAlbumsSection(
                             albumMembers,
+                            busy = isAddingToAlbum,
                             onOpen = onOpen,
                             onOpenAlbum = onOpenAlbum,
+                            onRemove = { album -> viewModel.removeFromAlbum(album.linkId, item) },
                             onAdd = { showAddToAlbumSheet = true },
                         )
                     }
@@ -3332,6 +3449,7 @@ fun PhotoViewerScreen(
                             onConfirm = { newName, replaceOriginal ->
                                 viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
                             },
+                            copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
                         )
                     }
                 },
@@ -3415,6 +3533,7 @@ fun PhotoViewerScreen(
                 onConfirm = { newName, replaceOriginal ->
                     viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
                 },
+                copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
             )
         }
     }
@@ -3560,6 +3679,7 @@ fun PhotoViewerScreen(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password ->
                 viewModel.setLinkPassword(password)
                 // Confirm the change; a failure still surfaces in the sheet's Error state.
@@ -3635,6 +3755,10 @@ fun PhotoViewerScreen(
     }
 }
 
+/** The photo the deep zoom may read: the original on the device or the downloaded one, never the thumbnail. */
+private fun PhotoViewerViewModel.ViewerState.ShowImage.deepZoomSource(): Uri? =
+    (model as? Uri)?.takeIf { isFullRes || it.scheme == "content" }
+
 /**
  * True when this decoded drawable is a bitmap carrying an Ultra HDR gain map. Reads the result Coil
  * already handed over, so nothing re-opens the file to answer it.
@@ -3660,6 +3784,35 @@ private fun HdrWindowColorMode(enabled: Boolean) {
             if (enabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
         android.util.Log.d(ULTRA_HDR_TAG, "window color mode hdr=$enabled")
         onDispose { window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
+    }
+}
+
+/** Said over the preview when the photo's own file cannot be drawn here, so the blurry preview is not taken for the photo. */
+@Composable
+private fun FullSizeUnavailableNotice(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .height(44.dp)
+            .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
+            .padding(start = 8.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp).clip(CircleShape).background(Accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            stringResource(R.string.viewer_full_size_unavailable),
+            color = FgPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

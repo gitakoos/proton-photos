@@ -29,6 +29,7 @@ import me.proton.core.network.data.ApiProvider
 import eu.akoos.photos.data.api.DriveApiService
 import eu.akoos.photos.data.api.dto.BatchLinkDto
 import eu.akoos.photos.data.api.dto.BatchLinksRequest
+import eu.akoos.photos.data.api.dto.ThumbnailEntryDto
 import eu.akoos.photos.data.api.dto.ThumbnailBatchRequest
 import eu.akoos.photos.util.isNotExistsApiError
 import eu.akoos.photos.util.isTransientApiError
@@ -44,6 +45,30 @@ private const val THUMBNAIL_BATCH_SIZE = 30
 
 /** Pre-fetched thumbnail download coordinates from the batch URL endpoint. */
 data class ThumbnailUrlInfo(val bareUrl: String, val token: String?)
+
+/** Drive's type of the HD (about 1920 px) thumbnail, the SDK's preview. */
+const val HD_THUMBNAIL_TYPE = 2
+
+/**
+ * Every thumbnail [detail] lists for its active revision, wherever the endpoint put the revision; a revision
+ * that came without a thumbnail list has none. Null when there is no answer or no revision to read.
+ */
+internal fun listedThumbnails(detail: BatchLinkDto?): List<ThumbnailEntryDto>? {
+    if (detail == null) return null
+    val fileRevision = detail.link.fileProperties?.activeRevision
+    val linkRevision = detail.link.activeRevision
+    val photoRevision = detail.photo?.activeRevision
+    if (fileRevision == null && linkRevision == null && photoRevision == null) return null
+    return fileRevision?.thumbnails.orEmpty() + linkRevision?.thumbnails.orEmpty() + photoRevision?.thumbnails.orEmpty()
+}
+
+/**
+ * The size [detail] gives for its file: the link's own on the share endpoint, else the stored size of the
+ * active revision or of the whole file the photos endpoint gives instead. Null when none is above zero.
+ */
+internal fun listedSizeBytes(detail: BatchLinkDto?): Long? =
+    listOf(detail?.link?.size, detail?.photo?.activeRevision?.encryptedSize, detail?.photo?.totalEncryptedSize)
+        .firstOrNull { it != null && it > 0L }
 
 /**
  * Batch lookups against `drive/volumes/{volumeId}/links` + Photos thumbnail-URL endpoint,

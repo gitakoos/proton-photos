@@ -325,6 +325,15 @@ class PhotoLabelRepository @Inject constructor(
         return rekey(user, oldKey, newKey)
     }
 
+    /** Puts the current account's labels found under any of [fromKeys] on [toKey] as well, leaving them where they are. */
+    suspend fun copyLabels(fromKeys: Collection<String>, toKey: String) {
+        if (toKey in fromKeys) return
+        val user = writableUserKey()
+        val labels = dao.labelsForKeys(user, fromKeys).map { it.label }.distinct()
+        if (labels.isEmpty()) return
+        dao.addLabelsToPhotos(user, listOf(toKey), labels, System.currentTimeMillis())
+    }
+
     /** Drops every label of the photos in [photoKeys], under every owner, for a photo going into the vault. */
     suspend fun deleteForPhotos(photoKeys: Collection<String>): Int =
         if (photoKeys.isEmpty()) 0 else dao.deleteForPhotoKeys(photoKeys)

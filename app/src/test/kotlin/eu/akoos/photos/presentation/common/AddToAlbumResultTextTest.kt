@@ -68,6 +68,14 @@ class AddToAlbumResultTextTest {
     }
 
     @Test
+    fun `photos the album already held read as already in the album`() {
+        assertEquals(
+            "1 already in the album",
+            addToAlbumResultText(res, joined = 0, queued = 0, albumName = "Trip", already = 1),
+        )
+    }
+
+    @Test
     fun `nothing joined and nothing queued says there was nothing to add`() {
         assertEquals(
             res.getString(R.string.album_picker_empty),

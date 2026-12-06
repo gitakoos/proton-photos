@@ -121,24 +121,43 @@
     <string name="share_with_people">Megosztás másokkal</string>
     <string name="share_with_people_desc">Hozzáadás megosztott albumhoz</string>
     <string name="share_public_link">Nyilvános link</string>
-    <string name="share_create_link">Nyilvános link létrehozása</string>
-    <string name="share_upload_create_link">Mentés és link létrehozása</string>
-    <string name="share_link_busy">Egy pillanat…</string>
+    <string name="share_link_busy">Folyamatban…</string>
     <string name="share_copy_link">Link másolása</string>
     <string name="share_remove_link">Link eltávolítása</string>
     <string name="share_link_copied">Link másolva</string>
     <string name="share_public_link_desc">Bárki megnézheti, akinek megvan a link</string>
     <string name="share_manage_link_title">Nyilvános link</string>
-    <string name="share_manage_link_explainer">Hozz létre egy linket, amelyet bárki megnyithat a fotó megtekintéséhez. Bármikor adhatsz hozzá jelszót, vagy eltávolíthatod a linket.</string>
-    <string name="share_require_password">Jelszó kérése</string>
-    <string name="share_require_password_desc">A címzetteknek meg kell adniuk a link megnyitásához</string>
-    <string name="share_password_hint">Adj meg egy jelszót</string>
-    <string name="share_set_password">Jelszó beállítása</string>
-    <string name="share_update_password">Frissítés</string>
     <string name="share_password_set">Jelszó frissítve</string>
     <string name="share_password_removed">Jelszó eltávolítva</string>
     <string name="share_password_failed">A jelszó frissítése nem sikerült</string>
-    <string name="share_retry">Újrapróbálkozás</string>
+    <string name="share_retry">Újra</string>
+    <string name="share_e2e">A megosztás végpontok közötti titkosítással védett</string>
+    <string name="share_link_active">Aktív</string>
+    <string name="share_link_inactive">Nem aktív</string>
+    <string name="share_link_anyone">Bárki az interneten, akinél megvan a link</string>
+    <string name="share_link_role_view">Megtekintés</string>
+    <string name="share_link_role_edit">Szerkesztés</string>
+    <string name="share_password_label">Jelszó</string>
+    <string name="share_password_on">Megnyitáshoz szükséges</string>
+    <string name="share_password_none">Nincs beállítva</string>
+    <string name="share_password_placeholder">Új jelszó</string>
+    <string name="share_password_too_long">A jelszó legfeljebb 50 karakter lehet.</string>
+    <string name="share_expiry_label">Lejárat</string>
+    <string name="share_expiry_never">Soha</string>
+    <string name="share_expiry_range">Holnaptól legfeljebb 90 napra előre válassz napot.</string>
+    <string name="share_action_remove">Eltávolítás</string>
+    <string name="share_action_change">Módosítás</string>
+    <string name="share_action_add">Hozzáadás</string>
+    <string name="share_action_set">Beállítás</string>
+    <string name="share_action_save">Mentés</string>
+    <string name="share_copied">Másolva</string>
+    <string name="share_link_update_failed">A megosztás módosítása nem sikerült</string>
+    <string name="share_album_invite_only">Az albumok meghívóval oszthatók meg, nem nyilvános linkkel.</string>
+    <string name="share_remove_link_title">Eltávolítod a linket?</string>
+    <string name="share_remove_link_message">A link mindenkinél megszűnik működni, akinél megvan. Az e-mailben meghívottak hozzáférése megmarad.</string>
+    <string name="share_replace_link_title">Lecseréled a linket?</string>
+    <string name="share_replace_link_message">Ez a link túl régi ahhoz, hogy módosítható legyen, ezért a mentés egy új, másik címen lévő linkre cseréli. A régi link mindenkinél megszűnik működni, akinél megvan, és a jelszava is törlődik. Az új link a vágólapra kerül.</string>
+    <string name="share_replace_link_confirm">Link lecserélése</string>
     <string name="share_link_local_only_note">Előbb töltsd fel a fotót, hogy nyilvános linkkel oszthasd meg.</string>
     <string name="share_link_failed">A nyilvános link létrehozása nem sikerült</string>
     <string name="gallery_download_selected">Kijelöltek letöltése</string>
@@ -318,8 +337,8 @@
     <string name="album_mirror_custom_dialog_title">Mappanév hozzáadása</string>
     <string name="album_mirror_custom_dialog_hint">Mappa neve (pl. Olaszország 2026)</string>
     <string name="settings_recently_deleted">Nemrég törölt</string>
-    <string name="settings_recently_deleted_subtitle">%1$d kép · 30 napon belül törölt</string>
-    <string name="settings_recently_deleted_subtitle_singular">1 kép · 30 napon belül törölt</string>
+    <string name="settings_recently_deleted_subtitle">%1$d fotó · 30 napon belül törölt</string>
+    <string name="settings_recently_deleted_subtitle_singular">1 fotó · 30 napon belül törölt</string>
     <string name="settings_recently_deleted_empty">Üres</string>
     <!-- Cloud trash -->
     <string name="trash_section_device">Ezen az eszközön</string>
@@ -329,13 +348,13 @@
     <string name="trash_cloud_retry">Újra</string>
     <string name="trash_cloud_empty_confirm_title">Ürítsük a felhő kukát?</string>
     <plurals name="trash_cloud_empty_confirm_message">
-        <item quantity="one">%1$d kép véglegesen törlődik a Proton Drive-ról. Nem visszavonható.</item>
-        <item quantity="other">%1$d kép véglegesen törlődik a Proton Drive-ról. Nem visszavonható.</item>
+        <item quantity="one">%1$d fotó véglegesen törlődik a Proton Drive-ról. Nem visszavonható.</item>
+        <item quantity="other">%1$d fotó véglegesen törlődik a Proton Drive-ról. Nem visszavonható.</item>
     </plurals>
     <string name="trash_cloud_empty_confirm_action">Ürítés</string>
     <plurals name="trash_cloud_restore_done">
-        <item quantity="one">%1$d kép visszaállítva</item>
-        <item quantity="other">%1$d kép visszaállítva</item>
+        <item quantity="one">%1$d fotó visszaállítva</item>
+        <item quantity="other">%1$d fotó visszaállítva</item>
     </plurals>
     <plurals name="trash_deletes_in_days">
         <item quantity="one">Törlés %1$d nap múlva</item>
@@ -481,15 +500,24 @@
     <string name="cd_select_day">Nap kijelölése</string>
     <string name="cd_select_month">Hónap kijelölése</string>
     <string name="cd_select_year">Év kijelölése</string>
-    <string name="editor_error_load_local">Nem sikerült betölteni a képet</string>
-    <string name="editor_saved_as_copy">Egy másolat elmentve a Photos for Proton mappába</string>
+    <string name="editor_error_load_local">Nem sikerült betölteni a fotót</string>
+    <string name="editor_saved_as_copy">Mentve másolatként</string>
+    <string name="editor_save_as_copy">Mentés másolatként</string>
+    <string name="editor_replace_original">Eredeti cseréje</string>
+    <string name="editor_replaced">Eredeti lecserélve</string>
+    <string name="editor_replace_kept_title">Az eredeti megmaradt</string>
+    <string name="editor_replace_kept_original">Mentve másolatként. Az eredeti megmaradt, mert a másolatot nem lehetett minden albumhoz hozzáadni.</string>
+    <string name="editor_replace_kept_not_replaced">Mentve másolatként. Az eredeti megmaradt, mert nem sikerült lecserélni.</string>
+    <string name="editor_video_replace_coerced_to_copy">Ez a videóformátum nem cserélhető. A szerkesztés MP4 másolatként mentve, az eredeti megmaradt.</string>
     <string name="editor_external_load_error">A fájl megnyitása sikertelen</string>
     <string name="editor_saved_as_copy_toast">Az eredeti csak olvasható, másolatként mentve a galériába</string>
     <string name="editor_overwrite_coerced_to_copy">Ez a fájlformátum nem írható felül a helyén. Az eredeti megmaradt, a szerkesztés pedig új JPEG-másolatként lett elmentve.</string>
     <string name="editor_overwrite_motion_coerced_to_copy">Egy mozgókép nem írható felül helyben a videója elvesztése nélkül. Az eredeti megmaradt, a szerkesztés új JPEG-másolatként lett elmentve.</string>
     <string name="editor_error_not_signed_in">Nem vagy bejelentkezve</string>
-    <string name="editor_error_download_failed">Nem sikerült letölteni a képet</string>
-    <string name="editor_error_decode_failed">Nem sikerült dekódolni a képet</string>
+    <string name="editor_error_download_failed">Nem sikerült letölteni a fotót</string>
+    <string name="editor_error_decode_failed">Nem sikerült dekódolni a fotót</string>
+    <string name="editor_error_raw_unsupported">A fényképezőgépes RAW fotók nem szerkeszthetők.</string>
+    <string name="viewer_full_size_unavailable">Teljes méretben nem jeleníthető meg</string>
     <string name="editor_error_low_memory">Nincs elég memória a feldolgozáshoz. Zárj be más alkalmazásokat, vagy használj kisebb fájlt.</string>
     <string name="editor_auto_fix">Automatikus javítás</string>
     <!-- Editor — adjust panel pill labels. -->
@@ -661,6 +689,11 @@
     <string name="import_failed_hint_resume">Válaszd ki újra a zipet vagy a mappát. Ott folytatódik, ahol megállt.</string>
     <string name="import_failed_hint_archive">Próbáld meg újra letölteni az export ezen részét.</string>
     <string name="import_review_partial">%1$s Lent az exportnak csak egy része látható. Importáld ezeket, majd válaszd ki újra a zipet vagy a mappát a többi hozzáadásához.</string>
+    <string name="import_review_cut_short">Ez a zip csonka: hiányzik a vége, ezért nincs benne minden fotó. Töltsd le újra, hogy a többi is meglegyen.</string>
+    <plurals name="import_review_unreadable">
+        <item quantity="one">Az exportban %1$d fotót vagy videót nem sikerült beolvasni, ez kimarad.</item>
+        <item quantity="other">Az exportban %1$d fotót vagy videót nem sikerült beolvasni, ezek kimaradnak.</item>
+    </plurals>
     <string name="import_scan_bytes">Export beolvasása: %1$s / %2$s</string>
     <string name="import_scan_notification">Export beolvasása: %1$d%%</string>
     <string name="import_resuming">Folytatás ott, ahol megállt</string>
@@ -821,7 +854,7 @@
     <string name="shared_empty_by_me_body">Ossz meg egy albumot vagy egy fotót, és itt látni fogod.</string>
     <string name="shared_by_email">%1$s által</string>
     <string name="shared_by_email_full">Megosztotta: %1$s</string>
-    <string name="shared_photo_count">%1$d kép</string>
+    <string name="shared_photo_count">%1$d fotó</string>
     <string name="shared_by_me_photos_section">Megosztott fotók</string>
 
     <!-- Értesítés engedély hiba -->
@@ -883,8 +916,8 @@
     <string name="widget_interval_1day">1 nap</string>
     <string name="widget_add_button">Widget hozzáadása</string>
     <plurals name="widget_photos_selected">
-        <item quantity="one">%d fotó kiválasztva</item>
-        <item quantity="other">%d fotó kiválasztva</item>
+        <item quantity="one">%d fotó kijelölve</item>
+        <item quantity="other">%d fotó kijelölve</item>
     </plurals>
     <string name="widget_no_photos">Nincs fotó</string>
 
@@ -898,8 +931,8 @@
     </plurals>
 
     <plurals name="count_photos_plural">
-        <item quantity="one">1 kép</item>
-        <item quantity="other">%d kép</item>
+        <item quantity="one">1 fotó</item>
+        <item quantity="other">%d fotó</item>
     </plurals>
     <plurals name="offline_batch_result">
         <item quantity="one">%d fotó offline elérhető</item>
@@ -981,12 +1014,11 @@
     <string name="viewer_view_panorama">Panoráma megtekintése</string>
     <string name="viewer_exit_panorama">Kilépés</string>
     <string name="motion_photo_play_failed">Ezt a mozgó fényképet nem sikerült lejátszani.</string>
-    <string name="viewer_video_play_failed">Ez a videó nem játszható le</string>
+    <string name="viewer_video_unplayable">Ez a videóformátum itt nem játszható le. Töltsd le, és nézd meg egy másik lejátszóban.</string>
 
     <!-- Videó szerkesztő -->
     <string name="video_editor_trim">Vágás</string>
     <string name="video_editor_rotate">Forgatás</string>
-    <string name="video_editor_save_copy">Mentés másolatként</string>
     <string name="video_editor_crop">Kivágás</string>
     <string name="video_editor_audio">Zene</string>
     <string name="video_editor_add_music">Zene hozzáadása</string>
@@ -1018,19 +1050,6 @@
     <string name="editor_error_title">Szerkesztőhiba</string>
     <string name="editor_error_title_video">Videószerkesztő-hiba</string>
     <string name="editor_save_edits">Szerkesztések mentése</string>
-    <string name="editor_save_as_new_copy">Mentés új másolatként</string>
-    <string name="editor_save_sheet_cloud">Válaszd ki, hogyan mentsük a szerkesztett fotót a Drive-ra.</string>
-    <string name="editor_save_sheet_synced">Válaszd ki, hogyan mentsük a szerkesztett fotót. A mentett eredetik a Drive-on maradnak.</string>
-    <string name="editor_save_sheet_device">Válaszd ki, hogyan mentsük a szerkesztett fotót az eszközödre.</string>
-    <string name="editor_save_sheet_cloud_video">Válaszd ki, hogyan kerüljön vissza a szerkesztés a Proton Drive-ra.</string>
-    <string name="editor_save_sheet_synced_video">Válaszd ki, hogyan mentsük a szerkesztett videót. A mentett eredetik a Drive-on maradnak.</string>
-    <string name="editor_save_sheet_device_video">Válaszd ki, hogyan mentsük a szerkesztett videót az eszközödre.</string>
-    <string name="editor_save_copy_subtitle_cloud">Új fotóként tölti fel. Az eredeti a Drive-on marad.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Új fájlként tölti fel a Proton Drive-ra. Az eredeti megmarad.</string>
-    <string name="editor_save_copy_subtitle_synced">Új fájlt hoz létre a galériádban, ÉS feltölt egy párosított másolatot a Drive-ra.</string>
-    <string name="editor_save_copy_subtitle_device">Új fájlt hoz létre a galériádban.</string>
-    <string name="editor_save_overwrite">Eredeti felülírása</string>
-    <string name="editor_save_overwrite_subtitle_device">Lecseréli az eredetit a galériádban.</string>
     <string name="editor_saving">Mentés…</string>
     <string name="editor_please_wait">Kérlek, várj…</string>
     <string name="editor_save_cancelled">Mentés megszakítva</string>
@@ -1090,6 +1109,10 @@
     <string name="calendar_title">Naptár</string>
     <string name="calendar_search_placeholder">Keresés hónap, év vagy leírás szerint</string>
     <string name="calendar_search_cd">Keresés a naptárban</string>
+    <string name="calendar_layout_month">Hónaponként</string>
+    <string name="calendar_layout_scroll">Minden hónap egy görgetésben</string>
+    <string name="calendar_prev_month">Előző hónap</string>
+    <string name="calendar_next_month">Következő hónap</string>
     <string name="day_detail_description_hint">Írj egy jegyzetet ehhez a naphoz</string>
     <string name="day_detail_edit_description_title">Leírás szerkesztése</string>
     <string name="day_detail_save">Mentés</string>
@@ -1113,8 +1136,8 @@
     <string name="cd_status_cloud_only">Csak a Proton Drive-on</string>
     <string name="cd_status_hidden_local">Elrejtve ezen az eszközön</string>
     <string name="cd_status_backed_up">Mentve</string>
-    <string name="cd_status_all_selected_in_album">Minden kijelölt kép ebben az albumban van</string>
-    <string name="cd_status_some_selected_in_album">%2$d kijelölt képből %1$d ebben az albumban van</string>
+    <string name="cd_status_all_selected_in_album">Minden kijelölt fotó ebben az albumban van</string>
+    <string name="cd_status_some_selected_in_album">%2$d kijelölt fotóból %1$d ebben az albumban van</string>
     <string name="cd_status_excluded">Kizárva</string>
     <string name="cd_status_selected">Kijelölve</string>
     <string name="cd_favorite_add">Hozzáadás a kedvencekhez</string>
@@ -1128,8 +1151,8 @@
     <string name="cd_clear_search">Keresés törlése</string>
 
     <string name="shared_save_to_library">Mentés a könyvtáramba</string>
-    <string name="shared_save_success_fmt">%1$d kép mentve a könyvtáradba</string>
-    <string name="shared_save_partial_fmt">%1$d/%2$d kép mentve a könyvtáradba</string>
+    <string name="shared_save_success_fmt">%1$d fotó mentve a könyvtáradba</string>
+    <string name="shared_save_partial_fmt">%1$d/%2$d fotó mentve a könyvtáradba</string>
     <string name="shared_save_progress_fmt">%1$d / %2$d mentése a könyvtáradba…</string>
     <string name="op_backing_up_fmt">Mentés %1$d / %2$d</string>
     <string name="op_sharing_fmt">Megosztás %1$d / %2$d</string>
@@ -1176,7 +1199,7 @@
     <string name="rename_sheet_option_local_subtitle">Helyben frissíti a fájlt az eszközödön.</string>
     <string name="rename_sheet_option_copy_title">Mentés másolatként</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Új fotóként tölti fel. Az eredeti a Drive-on marad.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Új fájlt hoz létre a Pictures mappában.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Új fájlt hoz létre a kamera mappájában.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Második másolatot hoz létre a Rejtett fotók között.</string>
     <string name="save_to_library_confirm_title">Mentés a könyvtáramba</string>
     <string name="save_to_library_confirm_body_fmt">%1$d elem másolása a könyvtárba. Amint a másolás befejeződik, megjelennek a Fotókban.</string>
@@ -1465,6 +1488,35 @@
     <string name="albums_delete_would_lose_title">Néhány fotó csak itt van meg</string>
     <string name="albums_delete_would_lose_body">Akikkel megosztottad ezt az albumot, olyan fotókat tettek bele, amelyek nincsenek meg a könyvtáradban. Az album törlésével ezek a fotók is törlődnek.</string>
     <string name="albums_delete_would_lose_action">Törlés mindenképp</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d album</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Törlöd a kijelölt %d albumot?</item>
+        <item quantity="other">Törlöd a kijelölt %d albumot?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Az albumok törlődnek, és nem állíthatók vissza. Az idővonaladon lévő fotók megmaradnak.</string>
+    <string name="albums_bulk_delete_message_one">Az album törlődik, és nem állítható vissza. Az idővonaladon lévő fotók megmaradnak.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album törölve</item>
+        <item quantity="other">%d album törölve</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%2$d albumból %1$d törölve</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Elrejted a kijelölt %d albumot?</item>
+        <item quantity="other">Elrejted a kijelölt %d albumot?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Az albumok és a fotóik eltűnnek minden más nézetből, és csak a Rejtett helyről nyithatók meg. A Proton Drive-on semmi nem változik.</string>
+    <string name="albums_bulk_hide_message_one">Az album és a fotói eltűnnek minden más nézetből, és csak a Rejtett helyről nyitható meg. A Proton Drive-on semmi nem változik.</string>
+    <string name="albums_bulk_hide_label">Elrejtés</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album elrejtve</item>
+        <item quantity="other">%d album elrejtve</item>
+    </plurals>
+    <string name="albums_bulk_partial">%2$d albumból %1$d kész</string>
+    <string name="albums_bulk_stranded_title">Néhány fotó csak ezekben az albumokban van meg</string>
+    <string name="albums_bulk_stranded_body">Akikkel megosztottad ezeket az albumokat, olyan fotókat tettek beléjük, amelyek nincsenek meg a könyvtáradban. Az albumok törlésével ezek a fotók is törlődnek.</string>
     <string name="albums_renamed_to">Átnevezve erre: „%1$s”</string>
 
     <string name="cd_album_fully_backed_up">Teljesen mentve</string>
@@ -1656,10 +1708,10 @@
     <string name="duplicates_confirm_message_synced">A kipipált példányok törlődnek az eszközről és a felhőből is. A többi marad.</string>
     <string name="duplicates_confirm_delete">Törlés</string>
     <string name="duplicates_delete_failed">Nem sikerült törölni a Drive-ról. Próbáld újra.</string>
-    <string name="duplicates_section_similar">Hasonló képek</string>
-    <string name="duplicates_scanning">Hasonló képek keresése…</string>
+    <string name="duplicates_section_similar">Hasonló fotók</string>
+    <string name="duplicates_scanning">Hasonló fotók keresése…</string>
     <string name="duplicates_similar_hint">Ezek hasonlítanak, de a fájl vagy a metaadat eltérhet</string>
-    <string name="duplicates_similar_count">%1$d hasonló kép</string>
+    <string name="duplicates_similar_count">%1$d hasonló fotó</string>
     <string name="offline_remove">Eltávolítás offline-ból</string>
     <string name="whats_new_title">Újdonságok</string>
     <string name="whats_new_done">Értem</string>
@@ -1676,9 +1728,9 @@
     <string name="whats_new_album_guard_title">Ellenőrzés az album törlése előtt</string>
     <string name="whats_new_album_guard_body">Ha egy album az egyetlen hely, ahol néhány fotója meg van őrizve, a törlés előbb rákérdez.</string>
     <string name="whats_new_dup_title">Duplikált fotók keresése</string>
-    <string name="whats_new_dup_body">Megtalálja a pontos másolatokat és a vizuálisan hasonló képeket, majd egyet biztonságosan megtarthatsz, a többit törölheted.</string>
+    <string name="whats_new_dup_body">Megtalálja a pontos másolatokat és a vizuálisan hasonló fotókat, majd egyet biztonságosan megtarthatsz, a többit törölheted.</string>
     <string name="whats_new_offline_title">Offline elérhető</string>
-    <string name="whats_new_offline_body">Tűzz ki felhős képeket, hogy teljes minőségben a készülékeden maradjanak és internet nélkül is megnyíljanak.</string>
+    <string name="whats_new_offline_body">Tűzz ki felhős fotókat, hogy teljes minőségben a készülékeden maradjanak és internet nélkül is megnyíljanak.</string>
     <string name="whats_new_activity_title">Tevékenység nézet</string>
     <string name="whats_new_activity_body">A feltöltések, letöltések és offline mentések egy helyen, azzal együtt, hogy mi történt korábban.</string>
     <string name="whats_new_motion_title">Mozgóképek</string>
@@ -1735,6 +1787,10 @@
     <plurals name="gallery_add_to_album_some_queued">
         <item quantity="one">Hozzáadva az albumhoz. További %1$d fotó a feltöltés befejezése után kerül be</item>
         <item quantity="other">Hozzáadva az albumhoz. További %1$d fotó a feltöltés befejezése után kerül be</item>
+    </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d már benne van az albumban</item>
+        <item quantity="other">%1$d már benne van az albumban</item>
     </plurals>
     <string name="share_role_can_view_desc">Megnézheti az albumot és a fotóit.</string>
     <string name="share_role_can_edit_desc">Hozzáadhat és eltávolíthat fotókat.</string>
@@ -1962,7 +2018,7 @@
     <string name="people_search_hint">Emberek keresése</string>
     <string name="person_set_cover">Beállítás borítóként</string>
     <string name="person_set_cover_confirm_title">Beállítod borítónak?</string>
-    <string name="person_set_cover_confirm_body">Ez a kép legyen a személy borítója.</string>
+    <string name="person_set_cover_confirm_body">Ez a fotó legyen a személy borítója.</string>
     <string name="person_cover_no_face">Azon a fotón nincs észlelt arc.</string>
     <string name="person_msg_moved">Áthelyezve másik személyhez</string>
     <string name="person_msg_removed">Eltávolítva az embertől</string>
@@ -2180,6 +2236,8 @@
     <string name="collage_tab_layout">Elrendezés</string>
     <string name="collage_tab_ratio">Arány</string>
     <string name="collage_trim_for_grid">Távolíts el %1$d elemet a rács elrendezéshez</string>
+    <string name="collage_corners">Sarkok</string>
+    <string name="collage_size">Méret</string>
     <!-- GIF maker -->
     <string name="action_make_gif">GIF készítése</string>
     <string name="gif_maker_title">GIF-készítő</string>
@@ -2403,7 +2461,7 @@
     <string name="person_detail_unnamed">Névtelen</string>
     <string name="person_add_name">Név hozzáadása</string>
     <string name="person_unsorted">Rendezetlen</string>
-    <string name="person_unsorted_hint">Arcok, amelyeket nem sikerült biztosan senkihez kötni. Jelölj ki képeket, hogy kihúzz egy valódi embert, a többit pedig jelöld meg mint nem ember.</string>
+    <string name="person_unsorted_hint">Arcok, amelyeket nem sikerült biztosan senkihez kötni. Jelölj ki fotókat, hogy kihúzz egy valódi embert, a többit pedig jelöld meg mint nem ember.</string>
     <string name="person_unsorted_caption">Megmaradt arcok, amelyeket nem sikerült hozzárendelni. Nyisd meg a rendezésükhöz.</string>
     <string name="person_rename_title">Átnevezés</string>
     <string name="person_remove_name">Név eltávolítása</string>
@@ -2424,6 +2482,24 @@
     <string name="folder_rename">Mappa átnevezése</string>
     <string name="folder_renamed">Átnevezve erre: \"%1$s\"</string>
     <string name="settings_face_excluded">Kizárt arcok</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s / %2$s fotó megnézve. %3$s újabb próbálkozásra vár.</item>
+        <item quantity="other">%1$s / %2$s fotó megnézve. %3$s újabb próbálkozásra vár.</item>
+    </plurals>
+    <string name="unreadable_files_title">Fájlok, amelyeket nem sikerült beolvasni</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s fájl</item>
+        <item quantity="other">%1$s fájl</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Ebben a videóban nincs beolvasható kép</string>
+    <string name="unreadable_reason_too_large">Túl nagy az itteni beolvasáshoz</string>
+    <string name="unreadable_reason_undecodable">Nem sikerült dekódolni</string>
+    <string name="unreadable_reason_waits_connection">A kapcsolatra vár</string>
+    <string name="unreadable_reason_unreadable">Nem sikerült beolvasni</string>
+    <string name="unreadable_state_waiting">Újabb próbálkozásra vár</string>
+    <string name="unreadable_state_skipped">Kihagyva</string>
+    <string name="unreadable_skip">Kihagyás</string>
+    <string name="unreadable_try_again">Újra</string>
     <string name="face_excluded_empty">Nincs rejtett vagy kizárt elem. Az elrejtett személyek, a levett arcok és a nem emberként jelölt arcok itt jelennek meg, hogy visszahozhasd őket.</string>
     <string name="face_excluded_not_person_section">Nem ő: %1$s</string>
     <string name="face_excluded_undo">Visszavonás</string>
@@ -2460,6 +2536,7 @@
     <string name="label_section_title">Címkék</string>
     <string name="label_add_hint">Címke hozzáadása</string>
     <string name="label_remove_cd">%1$s címke eltávolítása</string>
+    <string name="search_name_remove_cd">%1$s fájlnév eltávolítása</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d / %2$d címke</item>
         <item quantity="other">%1$d / %2$d címke</item>
@@ -2510,7 +2587,7 @@
     <string name="filter_labels_any">Bármelyik</string>
     <string name="filter_labels_all">Mindegyik</string>
     <string name="filter_labels_search">Címkék keresése</string>
-    <string name="filter_labels_show_all">Az összes kép mutatása</string>
+    <string name="filter_labels_show_all">Az összes fotó mutatása</string>
     <plurals name="filter_labels_show">
         <item quantity="one">%d címke mutatása</item>
         <item quantity="other">%d címke mutatása</item>
@@ -2619,7 +2696,7 @@
     <string name="whats_new_260_duplicates_title">Duplikátumok áttekintése</string>
     <string name="whats_new_260_duplicates_body">Csippentéssel, húzással vagy duplakoppintással akár 6-szorosára nagyíthatsz egy példányt, mielőtt döntesz a törlésről. A(z) „Csoport törlése” gomb a csoport összes példányát egyszerre kijelöli.</string>
     <string name="whats_new_260_intro_title">A korábbi tesztverziók is benne vannak</string>
-    <string name="whats_new_260_intro_body">Ez a verzió az 1., 2., 3., 4., 5., 6. és 7. tesztverzió összes újdonságát is tartalmazza. A következő kártyák csak az azóta újat mutatják.</string>
+    <string name="whats_new_260_intro_body">Ez a verzió az 1., 2., 3., 4., 5., 6., 7., 8. és 9. tesztverzió összes újdonságát is tartalmazza. A következő kártyák csak az azóta újat mutatják.</string>
     <string name="whats_new_260_sdk_title">Proton Drive SDK kapcsolók</string>
     <string name="whats_new_260_sdk_body">A Beállítások, További beállítások, Proton Drive SDK oldalon külön kapcsoló van a kedvencekhez és kategóriákhoz, a kukához, a teljes felbontású letöltéshez, a feltöltéshez, az albumokhoz, a változások követéséhez és a veled megosztott albumokhoz. Mind ki van kapcsolva. Ha bekapcsolsz egyet, az a művelet a Proton saját Drive SDK-ján fut, és ha az nem sikerül, az app a megszokott módon végzi el.</string>
     <string name="whats_new_260_setas_title">Beállítás mint, és fotók más appoknak</string>
@@ -2868,7 +2945,7 @@
     <string name="whats_new_260_labelsearch_title">Keresés és szűrés címke szerint</string>
     <string name="whats_new_260_labelsearch_body">Írd be a keresésbe a címkék szót, és megjelennek a címkéid. Koppints az egyikre, vagy írd be: címkék:név, és csak az adott címkéjű fotók látszanak. A keresés és az idővonal szűrőjében van egy Címkék rész, ahol a Több a teljes listát nyitja meg saját kereséssel. Ha két vagy több címkét választasz ki, a Bármelyik vagy a Mindegyik dönti el, hogy egy fotónak elég-e az egyik, vagy mindegyik kell.</string>
     <string name="whats_new_260_quotedsearch_title">Keresés pontos szövegre</string>
-    <string name="whats_new_260_quotedsearch_body">Tegyél egy kifejezést idézőjelbe, például „nyári tábor”, és a keresés csak erre a pontos szövegre szól, a szavak együtt maradnak. A csak a tartalmuk alapján talált fotók kimaradnak, az idézőjelbe tett dátum vagy kategória pedig szöveg marad, és nem lesz belőle szűrő.</string>
+    <string name="whats_new_260_quotedsearch_body">Tegyél egy kifejezést idézőjelbe, például „nyári tábor”, és a keresés csak erre a pontos szövegre szól, a szavak együtt maradnak. A csak a tartalmuk alapján talált fotók kimaradnak, az idézőjelbe tett dátum vagy kategória pedig szöveg marad, és nem lesz belőle szűrő. Írd a name: előtagot egy szó vagy egy idézőjeles kifejezés elé, például name:IMG_2024, és csak a fájlnevekben keres rá.</string>
     <string name="whats_new_260_editformat_title">A szerkesztett másolat megtartja a formátumát</string>
     <string name="whats_new_260_editformat_body">Ha a telefonon lévő, már mentett fotóról a fotószerkesztőben másolatot készítesz, a másolat abban a formátumban kerül a Drive-ra, amelyben elmentetted. A PNG-másolat a Drive-on is PNG marad, nem lesz belőle JPEG.</string>
     <string name="whats_new_260_samename_title">Azonos név, saját mentés</string>
@@ -2897,7 +2974,7 @@
     <string name="whats_new_260_highlights_body">A Csúcsfények csúszka jobbra húzva a fotó világos részeit világosítja, ahelyett, hogy sötétítené a fotót.</string>
     <string name="whats_new_260_viewerdelete_title">A törlés befejeződik</string>
     <string name="whats_new_260_viewerdelete_body">A nézegetőben indított törlés akkor is befejeződik, ha azonnal bezárod a nézegetőt. Ha a nézegető utolsó fotóját törlöd, a Visszavonás sáv megmarad azon a képernyőn, ahová visszatérsz.</string>
-    <string name="whats_new_260_widgetupright_title">Álló képek a widgetben</string>
+    <string name="whats_new_260_widgetupright_title">Álló fotók a widgetben</string>
     <string name="whats_new_260_widgetupright_body">A kezdőképernyő widgetje a telefon fotóit állva mutatja, nem oldalra fordítva.</string>
     <string name="whats_new_260_albumnames_title">Albumnevek két sorban</string>
     <string name="whats_new_260_albumnames_body">A hosszú albumnevek két sorba tördelődnek az albumrácsban, és a borítók egy vonalban maradnak.</string>
@@ -2933,6 +3010,98 @@
     <string name="whats_new_260_hideonce_body">A másik eszközön elrejtett fotó itt csak egyszer kerül a Rejtett fotók közé, így a felfedése egy példányt hoz vissza, nem többet.</string>
     <string name="whats_new_260_newalbumpicker_title">Új albumok azonnal az Albumhoz adásban</string>
     <string name="whats_new_260_newalbumpicker_body">A most létrehozott album frissítés nélkül, azonnal megjelenik az „Albumhoz adás” listában.</string>
+    <string name="whats_new_260_deepzoom_title">Mély nagyítás</string>
+    <string name="whats_new_260_deepzoom_body">Nagyíts bele mélyen egy fotóba, és lásd az eredeti teljes részletességét, legalább 8x-osan. JPEG, PNG, WebP, HEIC és AVIF fájlokkal működik, és a duplikátumok áttekintésében is.</string>
+    <string name="whats_new_260_replaceorig_title">Másolat vagy az eredeti cseréje</string>
+    <string name="whats_new_260_replaceorig_body">Egy fotó vagy videó szerkesztése után választhatsz a Mentés másolatként és az Eredeti cseréje között, a Drive-on lévő fotóknál is. A szerkesztett másolat megtartja az eredeti albumait, kedvenc jelölését, címkéit, rejtett állapotát, dátumát és helyét.</string>
+    <string name="whats_new_260_phototext_title">Keresés a fotókon lévő szövegre</string>
+    <string name="whats_new_260_phototext_body">Tegyél idézőjelbe egy szót a Keresésben, és megtalálod azokat a fotókat, amelyekre ez a szöveg van írva. Ehhez be kell kapcsolni a Szöveg másolása és a keresési indexelés funkciót, a szöveg pedig ezen a telefonon marad.</string>
+    <string name="whats_new_260_albumselect_title">Több album kijelölése</string>
+    <string name="whats_new_260_albumselect_body">Jelölj ki egyszerre több albumot, és rejtsd el, töltsd le vagy töröld őket együtt. Az albumok törlése megtartja a fotóikat.</string>
+    <string name="whats_new_260_drivedetails_title">Több részlet a Drive-fotókról</string>
+    <string name="whats_new_260_drivedetails_body">Egy Drive-fotó részletei mutatják az aláírás ellenőrzését, a készítőjét és a médiatípusát. A További részletek kinyitva méreteket és ellenőrző összegeket mutat, és fájlba menthető, teljesen vagy az érzékeny adatok nélkül.</string>
+    <string name="whats_new_260_rawformats_title">Több fájltípus</string>
+    <string name="whats_new_260_rawformats_body">Menthetsz és megnézhetsz RAW fényképezőgép-fotókat, JPEG XL, HIF és BMP fájlokat, és több videótípust is. Ha a telefon egy videót nem tud lejátszani, ezt jelzi.</string>
+    <string name="whats_new_260_videoframes_title">Bélyegkép nélküli videók a keresésben</string>
+    <string name="whats_new_260_videoframes_body">A bélyegkép nélküli Drive-videók is bekerülnek az arc- és tartalomkeresésbe: a vizsgálat Wi-Fi-n kiolvas egy képkockát a videóból, 500 MB-ig. Egy lista mutatja a fájlokat, amelyeket nem sikerült beolvasni, Kihagyás és Újra gombbal.</string>
+    <string name="whats_new_260_videopreview_title">Kép a bélyegkép nélküli videókhoz</string>
+    <string name="whats_new_260_videopreview_body">A bélyegkép nélküli Drive-videók is képet kapnak az idővonalon, a megjelenítőben és az arckörökben.</string>
+    <string name="whats_new_260_namesearch_title">Keresés fájlnévben</string>
+    <string name="whats_new_260_namesearch_body">Írd be a name: előtagot a Keresésbe, és csak a fájlnevekben keres. A kifejezés eltávolítható címkévé válik.</string>
+    <string name="whats_new_260_camerareview_title">Új felvételek a kamerából</string>
+    <string name="whats_new_260_camerareview_body">Ha egy kamera a galériával akarja megmutatni az új felvételt, az appban is megnyithatod, fiók nélkül is.</string>
+    <string name="whats_new_260_editsave2_title">Teljes méretű szerkesztések</string>
+    <string name="whats_new_260_editsave2_body">A szerkesztett fotók teljes méretben mentődnek, megtartják az eredeti dátumát, és minden szerkesztett másolat csak egyszer töltődik fel.</string>
+    <string name="whats_new_260_collage_title">Nagyobb kollázsok</string>
+    <string name="whats_new_260_collage_body">A kollázsok legfeljebb kilenc fotót fogadnak, lekerekített sarkokkal, 3:4-es formával és választható mentési mérettel, és a Keresésben kijelölt fotókból is indíthatsz egyet.</string>
+    <string name="whats_new_260_collagedetail_title">Éles kollázsok és panorámák</string>
+    <string name="whats_new_260_collagedetail_body">A mentett kollázsok és panorámák nagyításkor is élesek maradnak.</string>
+    <string name="whats_new_260_calendar2_title">Naptár hónaponként</string>
+    <string name="whats_new_260_calendar2_body">A Naptár egyszerre egy hónapot mutat, vagy az összes hónapot egy görgethető listában, egészen a legrégebbi fotóidig.</string>
+    <string name="whats_new_260_publiclink_title">Nyilvános linkek kezelése</string>
+    <string name="whats_new_260_publiclink_body">Kapcsold ki a nyilvános linket, adj meg neki lejárati dátumot legfeljebb 90 napra előre, és nézd meg, ki nyithatja meg. Egy régebbi, nem módosítható linket a megerősítésed után egy újra cserél az app.</string>
+    <string name="whats_new_260_mapplaces_title">Több fotó a térképen</string>
+    <string name="whats_new_260_mapplaces_body">A videók mentéskor megtartják a helyüket, a részleteikben hely nélküli Drive-fotók pedig Wi-Fi-n a fájlból kapják meg.</string>
+    <string name="whats_new_260_placeremoval_title">A hely mindenhonnan törlődik</string>
+    <string name="whats_new_260_placeremoval_body">Egy fotó helyének eltávolítása a fájlban lévő összes példányát törli.</string>
+    <string name="whats_new_260_mappins2_title">Térképtűk darabszámmal</string>
+    <string name="whats_new_260_mappins2_body">A térkép a közeli fotókat darabszámot mutató tűkbe gyűjti, amelyek nagyításkor szétválnak, és egy koppintás pontosan annak a tűnek a fotóit nyitja meg. Az egy országon belüli azonos nevű települések külön maradnak a Helyek között.</string>
+    <string name="whats_new_260_backupchoices_title">Beállításaid újbóli bejelentkezés után</string>
+    <string name="whats_new_260_backupchoices_body">A mentési mappáid, albummappáid és nézetbeállításaid visszajönnek, amikor újra bejelentkezel, fiókonként külön tárolva.</string>
+    <string name="whats_new_260_noduplicates_title">Nincs kétszer megjelenő fotó</string>
+    <string name="whats_new_260_noduplicates_body">A fotók app-frissítés után már nem jelennek meg kétszer.</string>
+    <string name="whats_new_260_hiddenstay_title">A rejtett fotók rejtve maradnak</string>
+    <string name="whats_new_260_hiddenstay_body">A rejtett fotók rejtve maradnak, amikor megnézed, szerkeszted vagy másolod őket. Egy rejtett Drive-fotónál nincs megosztás, album vagy nyilvános link, és a másolata is rejtett lesz.</string>
+    <string name="whats_new_260_hiddenalbum_title">Törölt rejtett albumok</string>
+    <string name="whats_new_260_hiddenalbum_body">Egy törölt rejtett album fotói rejtve maradnak.</string>
+    <string name="whats_new_260_hiddencloud_title">Mentett rejtett fotók</string>
+    <string name="whats_new_260_hiddencloud_body">Egy rejtett fotó csak addig látszik mentettnek, amíg a Drive-on lévő másolata megvan, és a kijelentkezési üzenet is így számolja.</string>
+    <string name="whats_new_260_zipdamaged_title">Sérült zip fájlok</string>
+    <string name="whats_new_260_zipdamaged_body">A zip importálása minden olvasható fotót behoz akkor is, ha egy fájl sérült benne, vagy hiányzik a vége. Az áttekintés megmondja, hány maradt ki, vagy hogy a zip csonka.</string>
+    <string name="whats_new_260_importsidecar_title">Részletek az albummappákból</string>
+    <string name="whats_new_260_importsidecar_body">A Google Takeout és Ente importok minden fotó dátumát, helyét és leírását a saját albummappájában lévő részletfájlból veszik.</string>
+    <string name="whats_new_260_importcheck_title">Kukába tett fotók importáláskor</string>
+    <string name="whats_new_260_importcheck_body">Az import már nem számolja a Drive-on lévőnek azt a fotót, amelyet egy korábbi import óta a kukába tettél.</string>
+    <string name="whats_new_260_skipnonmedia_title">Más fájlok kihagyása</string>
+    <string name="whats_new_260_skipnonmedia_body">A nem fotó és nem videó fájlok kimaradnak, és az app megmondja, hány ilyen volt.</string>
+    <string name="whats_new_260_drivecheck_title">Nincs második feltöltés</string>
+    <string name="whats_new_260_drivecheck_body">Egy fotó kézi mentése a Drive-on már meglévő ugyanazon fotóhoz köti, ahelyett hogy újra feltöltené.</string>
+    <string name="whats_new_260_heicupload_title">HEIC feltöltések</string>
+    <string name="whats_new_260_heicupload_body">A HEIC fotók bekapcsolt tömörítéssel a saját formátumukban töltődnek fel. Ha a hely eltávolítása is be van kapcsolva, hely nélküli JPEG-ként töltődnek fel.</string>
+    <string name="whats_new_260_motionclip_title">Mozgóképek</string>
+    <string name="whats_new_260_motionclip_body">Több mozgóképet ismer fel az app, és ezek tömörítés és hely eltávolítása után is megtartják a videójukat.</string>
+    <string name="whats_new_260_alreadyin_title">Albumban már szereplő fotók</string>
+    <string name="whats_new_260_alreadyin_body">Ha olyan fotókat adsz hozzá, amelyek már benne vannak az albumban, az app nem jelzi őket sikertelennek, és megmondja, hány volt már benne.</string>
+    <string name="whats_new_260_albumadd_title">Az albumhoz adás befejeződik</string>
+    <string name="whats_new_260_albumadd_body">A fotók albumhoz adása akkor is befejeződik, ha elhagyod a képernyőt.</string>
+    <string name="whats_new_260_detailsalbums_title">Albumok a részletekben</string>
+    <string name="whats_new_260_detailsalbums_body">Egy fotót a részleteiben lévő albumokból közvetlenül kivehetsz egy albumból, vagy hozzáadhatsz egyhez.</string>
+    <string name="whats_new_260_sharedlist_title">Naprakész Megosztott lista</string>
+    <string name="whats_new_260_sharedlist_body">A veled már nem megosztott albumok eltűnnek a Megosztott listából, az utolsó is.</string>
+    <string name="whats_new_260_searchspeed_title">Gyorsabb keresés</string>
+    <string name="whats_new_260_searchspeed_body">A keresés gyorsabb nagy könyvtáraknál, a tartalom szerinti keresés is.</string>
+    <string name="whats_new_260_gridreturn_title">Ott folytatod, ahol abbahagytad</string>
+    <string name="whats_new_260_gridreturn_body">Egy fotóról visszalépve a találatok, egy személy fotói és egy emlék vagy keresési sor mögötti rács ott maradnak, ahol hagytad őket.</string>
+    <string name="whats_new_260_facenames_title">A nevek az arcokkal maradnak</string>
+    <string name="whats_new_260_facenames_body">A megnevezett arcok a személyüknél maradnak, amikor az emberek újracsoportosulnak.</string>
+    <string name="whats_new_260_facecircle_title">Középre igazított arcok</string>
+    <string name="whats_new_260_facecircle_body">Az arcok középen maradnak a körükben, a fotó széléhez közel is.</string>
+    <string name="whats_new_260_scanpause_title">Szüneteltetett vizsgálatok</string>
+    <string name="whats_new_260_scanpause_body">A szüneteltetett arc- vagy keresési vizsgálat megtartja a számlálóját és a Folytatás gombját.</string>
+    <string name="whats_new_260_scrollscan_title">Simább görgetés</string>
+    <string name="whats_new_260_scrollscan_body">A görgetés simább, amíg az arcok és a keresés indexelése fut: az indexelés megvárja, amíg a lista megáll.</string>
+    <string name="whats_new_260_steadysheet_title">Nyugodt panelek</string>
+    <string name="whats_new_260_steadysheet_body">A panelek nem mozdulnak, amikor a rendszersávok megjelennek vagy eltűnnek, és a bennük való görgetés már nem mozgatja őket.</string>
+    <string name="whats_new_260_peoplepicker_title">Személyválasztó és keresőpanelek</string>
+    <string name="whats_new_260_peoplepicker_body">A személyválasztó gépelés közben látva hagyja az első sort, a személy- és helykereső panelek pedig a helyükön maradnak, amikor megnyílik a billentyűzet.</string>
+    <string name="whats_new_260_fullsize_title">Túl nagy fotók</string>
+    <string name="whats_new_260_fullsize_body">A megjelenítő szól, ha egy fotó nem mutatható meg teljes méretben, törött kép helyett.</string>
+    <string name="whats_new_260_rawedit_title">RAW fotók a szerkesztőben</string>
+    <string name="whats_new_260_rawedit_body">A szerkesztő egyértelműen megmondja, hogy a RAW fényképezőgép-fotók nem szerkeszthetők.</string>
+    <string name="whats_new_260_dateorder_title">Dátumok a nyelved sorrendjében</string>
+    <string name="whats_new_260_dateorder_body">A hónap- és napfeliratok a nyelved dátumsorrendjét követik.</string>
+    <string name="whats_new_260_translations_title">Fordítások</string>
+    <string name="whats_new_260_translations_body">Minden nyelv mindenhol ugyanúgy szólít meg, és a fordítások is javultak.</string>
     <string name="viewer_save_to_drive">Mentés a Drive-omra</string>
     <string name="viewer_saved_to_drive">Elmentve a Drive-ra</string>
     <string name="viewer_already_in_drive">Már a Drive-on van</string>
@@ -3031,4 +3200,30 @@
     <string name="settings_change_not_saved">Egy beállításmódosítást nem sikerült menteni. Próbáld újra egy kicsit később.</string>
     <string name="sign_out_not_started">A kijelentkezést nem sikerült elindítani. Próbáld újra egy kicsit később.</string>
     <string name="sign_out_failed">A kijelentkezés nem sikerült, továbbra is be vagy jelentkezve. Próbáld újra.</string>
+    <string name="details_signature_verified">Digitális aláírás ellenőrizve. Ezt a fájlt %1$s töltötte fel biztonságosan.</string>
+    <string name="details_signature_anonymous">egy névtelen felhasználó</string>
+    <string name="details_signature_unverified">A digitális aláírás nem ellenőrizhető: %1$s.</string>
+    <string name="details_signature_part_key">kulcs</string>
+    <string name="details_signature_part_name">név</string>
+    <string name="details_signature_part_content">tartalom</string>
+    <string name="details_created_by">Létrehozta</string>
+    <string name="details_media_type">Médiatípus</string>
+    <string name="details_advanced">További részletek</string>
+    <string name="details_size_bytes">Méret bájtban</string>
+    <string name="details_original_size_bytes">Eredeti méret bájtban</string>
+    <string name="details_easy_switch">Easy Switch importálta</string>
+    <string name="details_yes">Igen</string>
+    <string name="details_no">Nem</string>
+    <string name="details_download">Részletek letöltése</string>
+    <string name="details_full_data">Minden adat</string>
+    <string name="details_no_sensitive">Érzékeny adatok nélkül</string>
+    <string name="details_save_failed">A részleteket nem sikerült menteni</string>
+    <string name="details_saved">1 fájl letöltve.</string>
+    <string name="details_media_type_unknown">Ismeretlen</string>
+    <string name="hidden_copy_not_kept_hidden">Az új másolatot nem sikerült rejtve tartani, az eredeti megmarad</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d fájl kihagyva: nem fotó vagy videó</item>
+        <item quantity="other">%1$d fájl kihagyva: nem fotó vagy videó</item>
+    </plurals>
+    <string name="import_nothing_found">Ott nem volt fotó vagy videó, így nem töltődött fel semmi.</string>
 </resources>

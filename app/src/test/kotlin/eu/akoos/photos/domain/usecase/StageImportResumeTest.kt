@@ -27,7 +27,9 @@ import androidx.test.core.app.ApplicationProvider
 import eu.akoos.photos.data.db.dao.ImportStagedDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.entity.ImportStagedEntity
+import eu.akoos.photos.data.importer.ByteArrayZipSource
 import eu.akoos.photos.data.importer.FolderTestTrees
+import eu.akoos.photos.data.importer.HandBuiltZip
 import eu.akoos.photos.data.importer.ImportDriveMatcher
 import eu.akoos.photos.data.importer.ImportSource
 import eu.akoos.photos.data.importer.TakeoutZipReader
@@ -255,6 +257,24 @@ class StageImportResumeTest {
     }
 
     @Test
+    fun `an entry that cannot be read is left out and counted while the rest is staged`() {
+        val zip = HandBuiltZip()
+            .add("Kamera-Uploads/a.jpg", ByteArray(20_000).also { Random(1).nextBytes(it) })
+            .add("Kamera-Uploads/b.jpg", ByteArray(20_000).also { Random(2).nextBytes(it) }, corruptPayload = true)
+            .add("Kamera-Uploads/c.jpg", ByteArray(20_000).also { Random(3).nextBytes(it) })
+            .build()
+        val reader = TakeoutZipReader({ ByteArrayZipSource(zip) }) { ByteArrayInputStream(zip) }
+
+        val result = runBlocking {
+            useCase.stage(user, zipId, ImportSource(reader, "export.zip") { zip.size.toLong() }) {}
+        }
+
+        assertEquals(listOf("Kamera-Uploads/a.jpg", "Kamera-Uploads/c.jpg"), staged.map { it.entryName })
+        assertEquals(1, result.unreadable)
+        assertFalse(result.endedEarly)
+    }
+
+    @Test
     fun `an archive that stops being readable keeps its readable part and says so`() {
         val zip = zipOf(4)
         val header = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
@@ -272,9 +292,41 @@ class StageImportResumeTest {
         val result = stage(zip)
 
         assertTrue(result.endedEarly)
+        assertFalse("damage in the middle is not a file cut short", result.cutShort)
         assertEquals("the two photos before the damage are staged", 2, staged.size)
         assertTrue(result.readPercent in 0..99)
         assertFalse(cache().exists(zipId))
         assertTrue(ImportEventLog.text(context.filesDir).contains("endedEarly=true"))
+    }
+
+    @Test
+    fun `a zip whose end is missing keeps its readable part and says it is cut short`() {
+        val whole = zipOf(4)
+        val header = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        var third = -1
+        var found = 0
+        for (i in 0..whole.size - 4) {
+            if (header.indices.all { whole[i + it] == header[it] } && ++found == 3) {
+                third = i
+                break
+            }
+        }
+        assertTrue(third > 0)
+        val cut = whole.copyOf(third + 5_000)
+
+        val result = stage(cut)
+
+        assertTrue(result.endedEarly)
+        assertTrue(result.cutShort)
+        assertEquals("the two photos before the cut are staged", 2, staged.size)
+        assertTrue(ImportEventLog.text(context.filesDir).contains("cutShort=true"))
+    }
+
+    @Test
+    fun `a whole zip is neither ended early nor cut short`() {
+        val result = stage(zipOf(3))
+
+        assertFalse(result.endedEarly)
+        assertFalse(result.cutShort)
     }
 }

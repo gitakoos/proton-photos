@@ -1617,7 +1617,8 @@ class AlbumDetailViewModel @Inject constructor(
         }
         val linkIds = _uiState.value.selectedPhotos.toList()
         if (linkIds.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             _uiState.update {
                 it.copy(isDeletingPhotos = true, busyOp = if (removeFromSource) AlbumBusyOp.Moving else AlbumBusyOp.Adding)
@@ -2133,6 +2134,8 @@ class AlbumDetailViewModel @Inject constructor(
     fun revokePublicLink() = publicLink.revoke(viewModelScope)
 
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
+
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
 
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 

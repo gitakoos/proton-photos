@@ -78,11 +78,11 @@ class ClusterFacesFenceDbTest {
     @After
     fun tearDown() = db.close()
 
-    /** A unit embedding leaning slightly off one shared direction along [axis], so every face built with
-     *  it reads as the same identity to the clusterer (cosine far above the join floor). */
-    private fun embedding(axis: Int): ByteArray {
+    /** A unit embedding leaning slightly off the direction [identity] along [axis], so every face built
+     *  with the same [identity] reads as one person to the clusterer (cosine far above the join floor). */
+    private fun embedding(axis: Int, identity: Int = 0): ByteArray {
         val v = FloatArray(FACE_EMBEDDING_DIM)
-        v[0] = 1f
+        v[identity] = 1f
         v[axis] = 0.1f
         val buffer = ByteBuffer.allocate(FACE_EMBEDDING_DIM * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
         for (x in normalize(v)) buffer.putFloat(x)
@@ -173,6 +173,46 @@ class ClusterFacesFenceDbTest {
         assertEquals(db.faceDao().unclusteredCount(acct), outcome.leftUngrouped)
         assertNull(db.faceDao().faceById("p5#0")!!.personId)
         assertEquals(1L, db.faceDao().faceById("p1#0")!!.personId)
+    }
+
+    @Test
+    fun `a face grouped under a named person without a confirmation stays with it through a rebuild`() = runTest {
+        person(1L, "Anna", faceCount = 4)
+        for (i in 1..3) face("p$i#0", 1L, embedding = embedding(axis = i))
+        // Matches none of Anna's other faces, so the base pass groups it apart from her.
+        face("p4#0", 1L, embedding = embedding(axis = 4, identity = 400))
+
+        val outcome = cluster(user)
+
+        assertTrue(outcome.committed)
+        assertEquals("Anna", db.personDao().personById(1L)!!.displayName)
+        for (i in 1..4) assertEquals(1L, db.faceDao().faceById("p$i#0")!!.personId)
+        assertNull(db.faceDao().faceById("p4#0")!!.manualName)
+    }
+
+    @Test
+    fun `a face whose vector cannot be read keeps its named person through a rebuild`() = runTest {
+        person(1L, "Anna", faceCount = 4)
+        for (i in 1..3) face("p$i#0", 1L, embedding = embedding(axis = i))
+        face("p4#0", 1L)
+
+        val outcome = cluster(user)
+
+        assertTrue(outcome.committed)
+        assertEquals(1L, db.faceDao().faceById("p4#0")!!.personId)
+        assertEquals(0, outcome.leftUngrouped)
+    }
+
+    @Test
+    fun `a face whose vector cannot be read leaves a person it was marked as not being`() = runTest {
+        person(1L, "Anna", faceCount = 4)
+        for (i in 1..3) face("p$i#0", 1L, embedding = embedding(axis = i))
+        face("p4#0", 1L)
+        db.notPersonDao().add(listOf(NotPersonEntity(acct, "Anna", "p4#0")))
+
+        cluster(user)
+
+        assertNull(db.faceDao().faceById("p4#0")!!.personId)
     }
 
     @Test

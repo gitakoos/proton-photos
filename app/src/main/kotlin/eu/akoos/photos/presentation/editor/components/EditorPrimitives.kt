@@ -26,7 +26,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,16 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.presentation.theme.Accent
-import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PanelChip
 
-/** Save sheet option row shared by the Photo and Video editors: icon bubble + title/subtitle. */
+/** Save sheet option row shared by the Photo and Video editors: icon bubble + title. */
 @Composable
 internal fun SaveOptionRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
 ) {
     Row(
@@ -75,9 +72,6 @@ internal fun SaveOptionRow(
         ) {
             Icon(icon, null, tint = Accent, modifier = Modifier.size(20.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, color = FgPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = FgMute, fontSize = 12.sp)
-        }
+        Text(title, color = FgPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }

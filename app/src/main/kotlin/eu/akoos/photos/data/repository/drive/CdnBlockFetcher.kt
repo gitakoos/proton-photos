@@ -105,9 +105,9 @@ class CdnBlockFetcher @Inject constructor(
                     val ra = resp.retryAfterMs()
                     extendCooldown(ra)
                     if (ra != null) delay(ra)
-                    error("HTTP ${resp.code} on CDN block download (attempt ${attempt + 1})")
+                    throw CdnBlockHttpException(resp.code, "HTTP ${resp.code} on CDN block download (attempt ${attempt + 1})")
                 }
-                if (!resp.isSuccessful) error("CDN block download failed: HTTP ${resp.code}")
+                if (!resp.isSuccessful) throw CdnBlockHttpException(resp.code, "CDN block download failed: HTTP ${resp.code}")
                 resp.body?.bytes() ?: error("Empty body from CDN block download")
             }
         }
@@ -149,3 +149,6 @@ class CdnBlockFetcher @Inject constructor(
         const val MAX_COOLDOWN_MS = 60_000L
     }
 }
+
+/** A block download the storage server answered with [httpCode] rather than the block. */
+class CdnBlockHttpException(val httpCode: Int, message: String) : IllegalStateException(message)

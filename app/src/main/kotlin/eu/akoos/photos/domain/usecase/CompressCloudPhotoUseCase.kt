@@ -99,7 +99,7 @@ class CompressCloudPhotoUseCase @Inject constructor(
         // A photo whose meaning lives beside its pixels is left as it is: a Live Photo or Motion Photo (its
         // video), a burst (its group), a panorama (its viewer metadata) or a RAW file (it would turn into a
         // JPEG). The Drive tag says so even where the bytes alone would not.
-        if (photo.tags.any { it in KEEP_AS_IS_TAGS } || RAW_MIME.any { it in mime }) return@withContext Result.Skipped
+        if (photo.tags.any { it in KEEP_AS_IS_TAGS } || eu.akoos.photos.util.MediaTypes.isRaw(mime, photo.displayName)) return@withContext Result.Skipped
         val userId = accountManager.getPrimaryUserId().first() ?: return@withContext Result.Failed("not signed in")
         // The download, its compressed copy and the upload's encrypted blocks have to fit with room to spare,
         // for each of the photos running at once, or the phone is left full.
@@ -183,23 +183,20 @@ class CompressCloudPhotoUseCase @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Free space kept on top of the download and its copy. */
-        const val MIN_FREE_BYTES = 500L * 1024 * 1024
+        private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
         /** Photos the compression worker runs at once, each needing its own room. */
-        const val PARALLEL_PHOTOS = 2
+        private const val PARALLEL_PHOTOS = 2
 
         /** Drive PhotoTags of photos left as they are: Live Photos (3), Motion Photos (4), bursts (7),
          *  panoramas (8) and RAW (9). */
-        val KEEP_AS_IS_TAGS = setOf(3, 4, 7, 8, 9)
+        private val KEEP_AS_IS_TAGS = setOf(3, 4, 7, 8, 9)
 
         /** Drive PhotoTags the server set on the original that the copy is sent with: selfies (5) and
          *  portraits (6). Favourite (0) is carried by its own call; screenshots and videos are re-detected. */
         val CARRIED_TAGS = setOf(5, 6)
-
-        /** RAW containers, which the image compressor could decode but would replace with a JPEG. */
-        val RAW_MIME = listOf("dng", "raw", "x-canon", "x-nikon", "x-sony", "x-fuji", "x-panasonic", "x-olympus")
     }
 }
 

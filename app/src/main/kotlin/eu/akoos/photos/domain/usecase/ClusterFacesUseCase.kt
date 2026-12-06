@@ -137,8 +137,10 @@ internal class PlacementCentroids(
  *
  * A name the user has given a person is carried onto whichever new cluster inherits most of that
  * person's faces, so a rename survives the rebuild a newly indexed photo triggers rather than
- * reverting to an unnamed cluster. A name no cluster takes keeps its person, with no face, while photos
- * were added to it by hand ([keepHandAddedPeople]).
+ * reverting to an unnamed cluster. Every other face the person held stays with it too
+ * ([keepNamedOwners]), unless the rebuild puts it under another named person or it was marked as not
+ * being them. A name no cluster takes keeps its person, with no face, while photos were added to it by
+ * hand ([keepHandAddedPeople]).
  *
  * The merge needs every embedding at once, so the pass holds them together, each unpacked to its float
  * vector as its page of rows is read ([loadRegroupInput]); the rows themselves are never all held, so the
@@ -226,7 +228,7 @@ class ClusterFacesUseCase @Inject constructor(
             nameForCluster.putAll(clusterNames)
             // Teach from the confirmations: confirmed faces anchor their person and pull matching split
             // faces in, off the database (pure CPU).
-            finalAssignment = attractToNamedClusters(
+            val attracted = attractToNamedClusters(
                 embeddings = samples.map { it.embedding },
                 scores = FloatArray(samples.size) { samples[it].score },
                 assignment = namedAssignment,
@@ -235,6 +237,14 @@ class ClusterFacesUseCase @Inject constructor(
                 threshold = FACE_CLUSTER_THRESHOLD,
                 blockedNames = blockedNames,
             )
+            val (keptAssignment, keptNames) = keepNamedOwners(
+                oldNamePerFace = oldPersonIds.map { id -> id?.let { oldNameById[it] } },
+                assignment = attracted,
+                clusterName = nameForCluster,
+                blockedNames = blockedNames,
+            )
+            nameForCluster.putAll(keptNames)
+            finalAssignment = keptAssignment
         }
 
         // Face-clustering diagnostics for Settings > Share diagnostics: capture each rebuild's shape
@@ -372,6 +382,18 @@ class ClusterFacesUseCase @Inject constructor(
                 if (reuseId != null) keptIdCount++
             }
             keepHandAddedPeople(appDatabase, account) { name -> oldIdByName[name]?.takeIf { it !in usedPersonIds } }
+            // A face the clustering could not read stays with its named person, as [keepNamedOwners] keeps the others.
+            input.unreadableOwners
+                .mapNotNull { (faceId, oldId) ->
+                    val name = oldNameById[oldId] ?: return@mapNotNull null
+                    val personId = oldIdByName[name]?.takeIf { it in usedPersonIds } ?: return@mapNotNull null
+                    if (name in (notPersonByFace[faceId] ?: emptySet())) null else personId to faceId
+                }
+                .groupBy({ it.first }, { it.second })
+                .forEach { (personId, faceIds) ->
+                    faceDao.assignPersonBatch(personId, faceIds)
+                    placedFaces += faceIds.size
+                }
             // Refill the centroid cache from the final people, so an incremental pass can place a newly
             // indexed face against them without re-reading every embedding.
             clusterSummaryDao.upsertAll(summaryRows)
@@ -1300,6 +1322,7 @@ class ClusterFacesUseCase @Inject constructor(
         notPersonByFace: Map<String, Set<String>>,
     ): RegroupInput {
         val faces = ArrayList<RegroupFace>()
+        val unreadableOwners = ArrayList<Pair<String, Long>>()
         var placeable = 0
         var afterId = ""
         while (true) {
@@ -1307,7 +1330,10 @@ class ClusterFacesUseCase @Inject constructor(
             for (row in page) {
                 placeable++
                 val embedding = unpackEmbedding(row.embedding)
-                if (embedding.size != FACE_EMBEDDING_DIM) continue
+                if (embedding.size != FACE_EMBEDDING_DIM) {
+                    row.personId?.let { unreadableOwners.add(row.id to it) }
+                    continue
+                }
                 faces.add(
                     RegroupFace(
                         id = row.id,
@@ -1353,7 +1379,7 @@ class ClusterFacesUseCase @Inject constructor(
             // named is never left to fall into the Unsorted bucket for want of a confident crop.
             samples.add(FaceSample(face.embedding, face.score, face.confident, confirmed = confirmedName != null))
         }
-        return RegroupInput(ids, oldPersonIds, manualNames, blockedNames, samples, photoKeyById, placeable)
+        return RegroupInput(ids, oldPersonIds, manualNames, blockedNames, samples, photoKeyById, placeable, unreadableOwners)
     }
 
     private companion object {
@@ -1449,6 +1475,8 @@ internal class RegroupInput(
     val samples: ArrayList<FaceSample>,
     val photoKeyById: HashMap<String, String>,
     val placeableFaces: Int,
+    /** Faces left out of the clustering because their vector cannot be read, with the person each was under. */
+    val unreadableOwners: List<Pair<String, Long>> = emptyList(),
 )
 
 /** One kept face as the regroup holds it once its row is let go: the graded sample's parts and the

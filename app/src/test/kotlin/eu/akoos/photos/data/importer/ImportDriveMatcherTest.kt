@@ -111,13 +111,11 @@ class ImportDriveMatcherTest {
         mime: String = "image/jpeg",
         settings: CompressionSettings = off,
         strip: Boolean = false,
-        confirm: Boolean = true,
     ) = matcher.find(
         user,
         ImportDriveMatcher.Entry(sha1s, "raw", name, mime, captureMs),
         settings,
         strip,
-        confirm,
     )
 
     private fun live(linkId: String, state: Int) = BatchLinkDto(link = LinkCoreDto(linkId = linkId, type = 2, state = state))
@@ -254,9 +252,10 @@ class ImportDriveMatcherTest {
     }
 
     @Test
-    fun `at stage time any recorded link counts without asking Drive`() = runBlocking {
+    fun `a ledger link the library holds counts without asking Drive`() = runBlocking {
         ledger("link-1", "raw")
-        assertEquals("link-1", find(confirm = false))
+        listed("link-1")
+        assertEquals("link-1", find())
         coVerify(exactly = 0) { links.batchFetchLinkDetails(any(), any(), any(), any()) }
     }
 

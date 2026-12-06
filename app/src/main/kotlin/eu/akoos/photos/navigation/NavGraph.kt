@@ -52,6 +52,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -94,6 +95,7 @@ import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.entity.LocalMediaItem
+import eu.akoos.photos.domain.usecase.LocatedItem
 import androidx.compose.runtime.mutableIntStateOf
 import eu.akoos.photos.presentation.albums.AlbumDetailScreen
 import eu.akoos.photos.presentation.albums.AlbumOpenAction
@@ -200,6 +202,7 @@ sealed class Screen(val route: String) {
     data object FaceRecognition : Screen("face_recognition")
     data object SemanticSearch : Screen("semantic_search")
     data object FaceExclusions : Screen("face_exclusions")
+    data object UnreadableFiles : Screen("unreadable_files")
     data object FreeUpSpace : Screen("free_up_space")
     data object PrivacySecuritySettings : Screen("privacy_security_settings")
     data object Permissions : Screen("permissions")
@@ -293,6 +296,11 @@ sealed class Screen(val route: String) {
      *  as string path segments (a coordinate's toString never contains a slash). */
     data object PlaceCity : Screen("place_city/{lat}/{lon}") {
         fun create(lat: Double, lon: Double) = "place_city/$lat/$lon"
+    }
+
+    /** The photos of one map pin on the place page; the pin's point is its fallback when the photos are gone. */
+    data object MapPinPhotos : Screen("map_pin_photos/{lat}/{lon}") {
+        fun create(lat: Double, lon: Double) = "map_pin_photos/$lat/$lon"
     }
 
     /** Top of the Places browser: a grid of the countries with located photos. */
@@ -469,6 +477,9 @@ fun NavGraph(
     // anywhere else hands over another list, so the pair no longer matches and the viewer offers no
     // person actions, without every other opener having to clear it.
     var viewerPersonFor by remember { mutableStateOf<Pair<ViewerPerson, List<GalleryItem>>?>(null) }
+    // The photos last opened from a row beside a grid (a timeline memory, a search idle row), matched the
+    // same way.
+    var viewerRowItems by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var selectedViewerIndex by remember { mutableIntStateOf(0) }
     // The return leg of the line above: the photo the viewer closed on, for the grid underneath to
     // land on. Held as the State itself rather than a delegate because it is handed down through
@@ -517,6 +528,8 @@ fun NavGraph(
     // The photos handed to the collage editor, in nav scope because a GalleryItem list can't be a
     // nav argument (same hand-off the metadata editor uses).
     var collageItems by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
+    // The photos of the map pin last tapped, in nav scope for the same reason.
+    var mapPinPhotos by remember { mutableStateOf<List<LocatedItem>>(emptyList()) }
     // Photos the in-app picker returned to add to the open collage.
     var collagePicked by remember { mutableStateOf<List<GalleryItem>?>(null) }
     // The labels the photo picker opened from the Labels settings adds the picked photos to.
@@ -659,14 +672,18 @@ fun NavGraph(
     // timeline and only the second return to the caller. Nothing further is needed to get there:
     // the activity declares no launchMode, so it runs inside the calling task, and emptying our own
     // stack is the whole of it. Branch:
-    //   - ACTION_VIEW (system "Open with" chooser, file managers, gallery apps) → push
-    //     the photo viewer with a synthetic single-item list wrapping the foreign URI.
+    //   - ACTION_VIEW (system "Open with" chooser, file managers, gallery apps) or a camera's
+    //     review of its last shot → push the photo viewer with a synthetic single-item list
+    //     wrapping the foreign URI.
     //   - ACTION_EDIT ("Edit with" chooser, edit affordances in other apps) → push the
     //     editor, which handles the foreign URI and saves any edits as a new copy.
     val startupRouteForExternal by navViewModel.startupRoute.collectAsStateWithLifecycle()
     LaunchedEffect(pendingExternalEdit, startupRouteForExternal) {
         val req = pendingExternalEdit ?: return@LaunchedEffect
-        if (startupRouteForExternal != StartupRoute.Ready) return@LaunchedEffect
+        // A guest opens it too: the viewer and the editor read and save the foreign URI on the device.
+        if (startupRouteForExternal != StartupRoute.Ready && startupRouteForExternal != StartupRoute.LocalOnly) {
+            return@LaunchedEffect
+        }
         if (req.isViewOnly) {
             // Synthesise a one-item LocalOnly GalleryItem from the foreign URI so the
             // viewer can render it through its existing local-uri path. The dateTaken
@@ -847,14 +864,19 @@ fun NavGraph(
                     navController.navigate(Screen.WhatsNew.route)
                 }
             }
+            val openTimelineViewer = { items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String> ->
+                selectedViewerItems = items
+                selectedViewerIndex = index
+                selectedViewerHiddenLinkIds = hiddenCloudLinkIds
+                viewerFromAlbum = false
+                viewerTrashMode = false
+                navController.navigate(Screen.Viewer.route)
+            }
             GalleryScreen(
-                onPhotoClick = { items, index, hiddenCloudLinkIds ->
-                    selectedViewerItems = items
-                    selectedViewerIndex = index
-                    selectedViewerHiddenLinkIds = hiddenCloudLinkIds
-                    viewerFromAlbum = false
-                    viewerTrashMode = false
-                    navController.navigate(Screen.Viewer.route)
+                onPhotoClick = openTimelineViewer,
+                onMemoryClick = { items, index, hiddenCloudLinkIds ->
+                    viewerRowItems = items
+                    openTimelineViewer(items, index, hiddenCloudLinkIds)
                 },
                 onAlbumClick = { album ->
                     selectedAlbum = album
@@ -1159,6 +1181,7 @@ fun NavGraph(
                         secure = viewerSecure,
                         autoplay = viewerAutoplay,
                         person = viewerPersonFor?.takeIf { it.second === selectedViewerItems }?.first,
+                        fromRow = viewerRowItems === selectedViewerItems,
                     ),
                 )
             }
@@ -1196,9 +1219,7 @@ fun NavGraph(
                     viewerTrashMode = false
                     // The same resets on this entry's own copy, which is what the leaving viewer reads.
                     inputsHolder.close()
-                    viewerReturnKey.value = settledKey?.let {
-                        ViewerReturnTarget(it, navController.previousBackStackEntry?.id)
-                    }
+                    viewerReturnKey.value = inputs.returnTarget(settledKey, navController.previousBackStackEntry?.id)
                     leaveOverlayScreen()
                 },
                 sourceAlbumLinkId = sourceAlbumLinkId,
@@ -1407,8 +1428,9 @@ fun NavGraph(
                             localUri         = item.local.uri,
                             localDisplayName = item.local.displayName,
                             localMimeType    = item.local.mimeType,
-                            // Inherit the original capture time so a Copy sorts next to the original.
-                            localCaptureTimeMs = item.local.dateTaken,
+                            // The date the timeline shows (the Drive copy's capture time): the device file of
+                            // an earlier PNG or WebP edit carries no capture date of its own.
+                            localCaptureTimeMs = item.captureTimeMs,
                             // Edit source is the device file — cloudPhoto stays null so the
                             // bytes come from MediaStore, NOT a fresh download. The cloud
                             // counterpart is wired separately so the save also propagates
@@ -1889,12 +1911,28 @@ fun NavGraph(
                 onBack = { navController.popBackStack() },
                 onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
                 onOpenExcluded = { navController.navigate(Screen.FaceExclusions.route) },
+                onOpenUnreadable = { navController.navigate(Screen.UnreadableFiles.route) },
+            )
+        }
+
+        composable(Screen.UnreadableFiles.route) {
+            eu.akoos.photos.presentation.settings.UnreadableFilesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenPhoto = { items, index ->
+                    selectedViewerItems = items
+                    selectedViewerIndex = index
+                    selectedViewerHiddenLinkIds = emptySet()
+                    viewerFromAlbum = false
+                    viewerTrashMode = false
+                    navController.navigate(Screen.Viewer.route)
+                },
             )
         }
 
         composable(Screen.SemanticSearch.route) {
             SemanticSearchScreen(
                 onBack = { navController.popBackStack() },
+                onOpenUnreadable = { navController.navigate(Screen.UnreadableFiles.route) },
             )
         }
 
@@ -1969,6 +2007,10 @@ fun NavGraph(
                     viewerTrashMode = false
                     viewerSecure = true
                     navController.navigate(Screen.Viewer.route)
+                },
+                onEditMetadata = { selection ->
+                    metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
+                    navController.navigate(Screen.MetadataEditor.route)
                 },
             )
         }
@@ -2143,21 +2185,30 @@ fun NavGraph(
             popEnterTransition = { fadeIn(animationSpec = tween(200)) },
             popExitTransition = { slideOutHorizontally(animationSpec = tween(260)) { it } },
         ) {
+            val openSearchViewer = { items: List<GalleryItem>, index: Int ->
+                selectedViewerItems = items
+                selectedViewerIndex = index
+                selectedViewerHiddenLinkIds = emptySet()
+                viewerFromAlbum = false
+                viewerTrashMode = false
+                navController.navigate(Screen.Viewer.route)
+            }
             SearchScreen(
                 onBack = { navController.popBackStack() },
-                onPhotoClick = { items, index ->
-                    selectedViewerItems = items
-                    selectedViewerIndex = index
-                    selectedViewerHiddenLinkIds = emptySet()
-                    viewerFromAlbum = false
-                    viewerTrashMode = false
-                    navController.navigate(Screen.Viewer.route)
+                onPhotoClick = openSearchViewer,
+                onRowPhotoClick = { items, index ->
+                    viewerRowItems = items
+                    openSearchViewer(items, index)
                 },
                 onEditMetadata = { selection ->
                     // Search runs over the user's own library, never an album someone shared with
                     // them, so the editor's own per-item rules decide what is writable.
                     metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
                     navController.navigate(Screen.MetadataEditor.route)
+                },
+                onCreateCollage = { selection ->
+                    collageItems = selection
+                    navController.navigate(Screen.Collage.route)
                 },
                 onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
                 onOpenAlbum = { album ->
@@ -2206,6 +2257,10 @@ fun NavGraph(
             MapScreen(
                 onBack = { navController.popBackStack() },
                 onOpenPlace = { lat, lon -> navController.navigate(Screen.PlaceCity.create(lat, lon)) },
+                onOpenPin = { pin ->
+                    mapPinPhotos = pin.photos
+                    navController.navigate(Screen.MapPinPhotos.create(pin.latitude, pin.longitude))
+                },
                 onSwitchStyle = {
                     mapStyleSwitchFrom = Screen.Map.PATTERN
                     mapStyleFocus = focus
@@ -2243,6 +2298,10 @@ fun NavGraph(
                 onBack = { navController.popBackStack() },
                 onCountryClick = { code -> navController.navigate(Screen.PlaceCountry.create(code)) },
                 onCityClick = { lat, lon -> navController.navigate(Screen.PlaceCity.create(lat, lon)) },
+                onPinClick = { pin ->
+                    mapPinPhotos = pin.photos
+                    navController.navigate(Screen.MapPinPhotos.create(pin.latitude, pin.longitude))
+                },
                 onSwitchStyle = {
                     mapStyleSwitchFrom = Screen.CustomMap.PATTERN
                     mapStyleFocus = focus
@@ -2252,8 +2311,9 @@ fun NavGraph(
             )
         }
 
-        composable(
-            Screen.PlaceCity.route,
+        // The place page opens on a coordinate, or on one map pin's photos named after where they were taken.
+        fun NavGraphBuilder.placePage(route: String, photos: () -> List<LocatedItem>?) = composable(
+            route,
             arguments = listOf(
                 navArgument("lat") { type = NavType.StringType },
                 navArgument("lon") { type = NavType.StringType },
@@ -2264,6 +2324,7 @@ fun NavGraph(
             PlaceCityScreen(
                 latitude = lat,
                 longitude = lon,
+                photos = photos(),
                 onBack = { navController.popBackStack() },
                 onPhotoClick = { items, index ->
                     selectedViewerItems = items
@@ -2281,6 +2342,9 @@ fun NavGraph(
                 },
             )
         }
+        placePage(Screen.PlaceCity.route) { null }
+        // Empty after the process was reclaimed: the page then falls back to the place at the pin's point.
+        placePage(Screen.MapPinPhotos.route) { mapPinPhotos.takeIf { it.isNotEmpty() } }
 
         composable(Screen.Places.route) {
             PlacesScreen(

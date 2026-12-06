@@ -25,6 +25,8 @@ package eu.akoos.photos.presentation.albums
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.common.isUnfiled
 import eu.akoos.photos.presentation.gallery.TimelineGrouping
+import eu.akoos.photos.presentation.util.dayMonthYearFormat
+import eu.akoos.photos.presentation.util.monthYearFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,7 +139,7 @@ object AlbumPickerContent {
         timeZone: TimeZone = TimeZone.getDefault(),
     ): List<Pair<String, List<GalleryItem>>> {
         if (photos.isEmpty()) return emptyList()
-        val fmt = SimpleDateFormat(patternFor(grouping), locale).apply { this.timeZone = timeZone }
+        val fmt = formatFor(grouping, locale).apply { this.timeZone = timeZone }
         val labelByDay = HashMap<Long, String>()
         val sections = LinkedHashMap<String, MutableList<GalleryItem>>()
         for (item in photos) {
@@ -149,11 +151,11 @@ object AlbumPickerContent {
         return sections.map { (label, members) -> label to members }
     }
 
-    fun patternFor(grouping: TimelineGrouping): String = when (grouping) {
-        TimelineGrouping.None -> "yyyy"
-        TimelineGrouping.Day -> "d MMMM yyyy"
-        TimelineGrouping.Month -> "MMMM yyyy"
-        TimelineGrouping.Year -> "yyyy"
+    fun formatFor(grouping: TimelineGrouping, locale: Locale): SimpleDateFormat = when (grouping) {
+        TimelineGrouping.None -> SimpleDateFormat("yyyy", locale)
+        TimelineGrouping.Day -> dayMonthYearFormat(locale)
+        TimelineGrouping.Month -> monthYearFormat(locale)
+        TimelineGrouping.Year -> SimpleDateFormat("yyyy", locale)
     }
 
     /** Prefers the device original's mime type when present, else the cloud record's. */

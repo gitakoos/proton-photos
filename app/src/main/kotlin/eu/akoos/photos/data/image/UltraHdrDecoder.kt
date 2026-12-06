@@ -234,15 +234,15 @@ private fun ImageSource.reopenableDecoderSource(context: Context): ImageDecoder.
 }
 
 /** Coil's own pixel resolution of a requested [Size], which is internal to the library. */
-private inline fun Size.targetWidth(scale: Scale, original: () -> Int): Int =
+internal inline fun Size.targetWidth(scale: Scale, original: () -> Int): Int =
     if (isOriginal) original() else width.toTargetPx(scale)
 
 /** @see targetWidth */
-private inline fun Size.targetHeight(scale: Scale, original: () -> Int): Int =
+internal inline fun Size.targetHeight(scale: Scale, original: () -> Int): Int =
     if (isOriginal) original() else height.toTargetPx(scale)
 
 /** An undefined dimension is unbounded, which fills at nothing and fits at everything. */
-private fun Dimension.toTargetPx(scale: Scale): Int = pxOrElse {
+internal fun Dimension.toTargetPx(scale: Scale): Int = pxOrElse {
     when (scale) {
         Scale.FILL -> Int.MIN_VALUE
         Scale.FIT -> Int.MAX_VALUE

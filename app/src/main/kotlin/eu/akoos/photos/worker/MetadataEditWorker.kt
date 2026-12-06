@@ -93,7 +93,12 @@ internal fun metadataDrainDecision(
 private sealed interface RowResult {
     data object Updated : RowResult
     data object Nothing : RowResult
-    data class Failed(val transient: Boolean, val copyLinkId: String? = null, val carriedOver: Boolean = false) : RowResult
+    data class Failed(
+        val transient: Boolean,
+        val copyLinkId: String? = null,
+        val carriedOver: Boolean = false,
+        val copyNotHidden: Boolean = false,
+    ) : RowResult
 }
 
 /**
@@ -173,6 +178,7 @@ class MetadataEditWorker @AssistedInject constructor(
 
         val updated = AtomicInteger(0)
         val failed = AtomicInteger(0)
+        val notHidden = AtomicInteger(0)
         val done = AtomicInteger(0)
         val total = AtomicInteger(initialTotal)
         // Set by any row held for a WorkManager retry, so the drain can end in Result.retry().
@@ -244,7 +250,8 @@ class MetadataEditWorker @AssistedInject constructor(
                 ) {
                     WriteSyncedPhotoMetadataUseCase.Result.Success -> RowResult.Updated
                     WriteSyncedPhotoMetadataUseCase.Result.NothingToDo -> RowResult.Nothing
-                    is WriteSyncedPhotoMetadataUseCase.Result.Failed -> RowResult.Failed(r.transient, r.copyLinkId)
+                    is WriteSyncedPhotoMetadataUseCase.Result.Failed ->
+                        RowResult.Failed(r.transient, r.copyLinkId, copyNotHidden = r.copyNotHidden)
                 }
             } else {
                 when (
@@ -257,7 +264,8 @@ class MetadataEditWorker @AssistedInject constructor(
                 ) {
                     WriteCloudPhotoMetadataUseCase.Result.Success -> RowResult.Updated
                     WriteCloudPhotoMetadataUseCase.Result.NothingToDo -> RowResult.Nothing
-                    is WriteCloudPhotoMetadataUseCase.Result.Failed -> RowResult.Failed(r.transient, r.copyLinkId, r.carriedOver)
+                    is WriteCloudPhotoMetadataUseCase.Result.Failed ->
+                        RowResult.Failed(r.transient, r.copyLinkId, r.carriedOver, r.copyNotHidden)
                 }
             }
 
@@ -277,6 +285,7 @@ class MetadataEditWorker @AssistedInject constructor(
                     MetadataDrainDecision.DELETE_PERMANENT,
                     MetadataDrainDecision.GIVE_UP_AFTER_MAX -> {
                         failed.incrementAndGet()
+                        if (result.copyNotHidden) notHidden.incrementAndGet()
                         // Given up: the corrected copy already sent goes to the trash, so no second copy
                         // stays beside the original.
                         copyToTrashOnDrop(result.copyLinkId, result.carriedOver)?.let { copy ->
@@ -345,7 +354,13 @@ class MetadataEditWorker @AssistedInject constructor(
             if (kept.get()) {
                 Result.retry()
             } else {
-                Result.success(workDataOf(KEY_RESULT_UPDATED to updated.get(), KEY_RESULT_FAILED to failed.get()))
+                Result.success(
+                    workDataOf(
+                        KEY_RESULT_UPDATED to updated.get(),
+                        KEY_RESULT_FAILED to failed.get(),
+                        KEY_RESULT_NOT_HIDDEN to notHidden.get(),
+                    ),
+                )
             }
         } catch (e: CancellationException) {
             // Cooperative cancellation (the Cancel action, or the controller's cancel path). WorkManager
@@ -436,6 +451,7 @@ class MetadataEditWorker @AssistedInject constructor(
         // Output data keys, carried on a successful result so the outcome can be reported in-app.
         const val KEY_RESULT_UPDATED = "resultUpdated"
         const val KEY_RESULT_FAILED = "resultFailed"
+        const val KEY_RESULT_NOT_HIDDEN = "resultNotHidden"
 
         /** Lazily creates the metadata-edit notification channel. Idempotent. */
         fun ensureChannel(context: Context) {

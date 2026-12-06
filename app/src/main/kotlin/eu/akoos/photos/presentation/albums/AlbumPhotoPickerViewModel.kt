@@ -60,8 +60,11 @@ import javax.inject.Inject
 sealed class PickerAddState {
     data object Idle : PickerAddState()
     data object Working : PickerAddState()
-    /** [added] joined the album now; [queued] are local-only photos uploading first then joining. */
-    data class Done(val added: Int, val queued: Int) : PickerAddState()
+    /**
+     * [added] joined the album now; [queued] are local-only photos uploading first then joining;
+     * [already] were in the album before.
+     */
+    data class Done(val added: Int, val queued: Int, val already: Int = 0) : PickerAddState()
     data class Failed(val message: String) : PickerAddState()
 }
 
@@ -201,7 +204,8 @@ class AlbumPhotoPickerViewModel @Inject constructor(
         if (keys.isEmpty() || albumLinkId.isBlank()) return
         val picked = selectedItems()
         if (picked.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _addState.update { PickerAddState.Working }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _addState.update { PickerAddState.Failed(context.getString(R.string.viewer_not_signed_in)) }
@@ -217,10 +221,12 @@ class AlbumPhotoPickerViewModel @Inject constructor(
             val localUris = picked.mapNotNull { (it as? GalleryItem.LocalOnly)?.local?.uri }
 
             var added = 0
+            var already = 0
             if (cloudLinkIds.isNotEmpty()) {
                 try {
                     val r = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                    added = r.succeededLinkIds.size
+                    added = r.newlyAdded
+                    already = r.alreadyLinkIds.size
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e("AlbumPickerVM", "addPhotosToAlbum failed", e)
@@ -247,7 +253,7 @@ class AlbumPhotoPickerViewModel @Inject constructor(
             // A local pick is queued to upload and joins the album once it finishes; queueForAlbum
             // reporting 0 newly-scheduled items (already pending) is not a failure. Only a genuinely
             // empty result — nothing added to the cloud and nothing local to queue — is a real failure.
-            if (added == 0 && !hadLocal) {
+            if (added == 0 && already == 0 && !hadLocal) {
                 _addState.update { PickerAddState.Failed(context.getString(R.string.gallery_add_to_album_failed)) }
                 return@launch
             }
@@ -255,7 +261,7 @@ class AlbumPhotoPickerViewModel @Inject constructor(
             _selected.update { emptySet() }
             // Report the local count as "queued" so the picker can tell the user those photos will
             // appear after upload, even when queueForAlbum reported nothing newly scheduled.
-            _addState.update { PickerAddState.Done(added, if (hadLocal) localUris.size else 0) }
+            _addState.update { PickerAddState.Done(added, if (hadLocal) localUris.size else 0, already) }
         }
     }
 

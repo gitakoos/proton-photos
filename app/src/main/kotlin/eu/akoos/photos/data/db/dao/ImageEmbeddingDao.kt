@@ -23,10 +23,15 @@
 package eu.akoos.photos.data.db.dao
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
+import eu.akoos.photos.util.SkippedMarker
+import eu.akoos.photos.util.flatMapSqlChunks
+import eu.akoos.photos.util.forEachSqlChunk
 import kotlinx.coroutines.flow.Flow
 
 /** Pairs [ImageEmbeddingDao.rekeyPhotos] moves per transaction, so a large first backup is applied in
@@ -73,6 +78,35 @@ interface ImageEmbeddingDao {
     @Query("SELECT photoKey FROM image_embedding WHERE userId = :userId")
     suspend fun scannedKeysForUser(userId: String): List<String>
 
+    /** The photo keys whose stored blob is exactly [embedding], which with the walk's zero-vector blob
+     *  names the photos settled as tombstones. */
+    @Query("SELECT photoKey FROM image_embedding WHERE userId = :userId AND embedding = :embedding")
+    suspend fun keysWithEmbedding(userId: String, embedding: ByteArray): List<String>
+
+    /** The rows whose blob is exactly [embedding] (the walk's tombstone), each with why it was settled and
+     *  the revision it read. */
+    @Query("SELECT photoKey, skipReason, skipRevision FROM image_embedding WHERE userId = :userId AND embedding = :embedding")
+    suspend fun markersWithEmbedding(userId: String, embedding: ByteArray): List<SkippedMarker>
+
+    /** [markersWithEmbedding], kept current. */
+    @Query("SELECT photoKey, skipReason, skipRevision FROM image_embedding WHERE userId = :userId AND embedding = :embedding")
+    fun observeMarkersWithEmbedding(userId: String, embedding: ByteArray): Flow<List<SkippedMarker>>
+
+    /** One photo's row when the walk settled it with a reason, or null. Only a tombstone carries a reason. */
+    @Query(
+        "SELECT photoKey, skipReason, skipRevision FROM image_embedding " +
+            "WHERE userId = :userId AND photoKey = :photoKey AND skipReason IS NOT NULL",
+    )
+    suspend fun skipMarker(userId: String, photoKey: String): SkippedMarker?
+
+    /** Writes [row] when its photo holds no row yet, leaving a row already there as it is. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(row: ImageEmbeddingEntity)
+
+    /** Drops one photo's row when its blob is exactly [embedding] (the walk's tombstone). */
+    @Query("DELETE FROM image_embedding WHERE userId = :userId AND photoKey = :photoKey AND embedding = :embedding")
+    suspend fun deleteWithEmbedding(userId: String, photoKey: String, embedding: ByteArray)
+
     /** How many photos are embedded for the account, so the indexer can report progress. */
     @Query("SELECT COUNT(*) FROM image_embedding WHERE userId = :userId")
     suspend fun countForUser(userId: String): Int
@@ -88,13 +122,21 @@ interface ImageEmbeddingDao {
     @Query("SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId")
     suspend fun allEmbeddingsForUser(userId: String): List<ImageEmbeddingRow>
 
-    /** One page of the account's embeddings, key + blob, ordered by photoKey so paging stays stable, so
-     *  a large library can be scored a page at a time rather than loading every embedding at once. */
+    /** The next page of the account's embeddings, key + blob: the first [limit] rows whose photoKey sorts
+     *  after [afterKey] ("" for the first page), in photoKey order. Seeking past a key keeps a walk exact
+     *  while rows are written: no row is read twice and no row that stays is skipped. */
     @Query(
-        "SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId " +
-            "ORDER BY photoKey LIMIT :limit OFFSET :offset",
+        "SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId AND photoKey > :afterKey " +
+            "ORDER BY photoKey LIMIT :limit",
     )
-    suspend fun embeddingsPaged(userId: String, limit: Int, offset: Int): List<ImageEmbeddingRow>
+    suspend fun pageAfterKey(userId: String, afterKey: String, limit: Int): List<ImageEmbeddingRow>
+
+    /** The rows of [photoKeys], key + blob, chunked for the SQL host-variable limit. */
+    suspend fun embeddingsOf(userId: String, photoKeys: Collection<String>): List<ImageEmbeddingRow> =
+        photoKeys.flatMapSqlChunks { embeddingsOfChunk(userId, it) }
+
+    @Query("SELECT photoKey, embedding FROM image_embedding WHERE userId = :userId AND photoKey IN (:photoKeys)")
+    suspend fun embeddingsOfChunk(userId: String, photoKeys: List<String>): List<ImageEmbeddingRow>
 
     /**
      * One page of the account's photo keys whose row holds a [modelVersion] embedding of exactly
@@ -145,6 +187,13 @@ interface ImageEmbeddingDao {
     /** Drops one photo's embedding, the invalidation a removed or re-indexed photo needs. */
     @Query("DELETE FROM image_embedding WHERE userId = :userId AND photoKey = :photoKey")
     suspend fun deleteByPhotoKey(userId: String, photoKey: String)
+
+    /** Drops the rows of [photoKeys], chunked for the SQL host-variable limit. */
+    suspend fun deleteByPhotoKeys(userId: String, photoKeys: Collection<String>) =
+        photoKeys.forEachSqlChunk { deleteByPhotoKeysChunk(userId, it) }
+
+    @Query("DELETE FROM image_embedding WHERE userId = :userId AND photoKey IN (:photoKeys)")
+    suspend fun deleteByPhotoKeysChunk(userId: String, photoKeys: List<String>)
 
     /**
      * Moves one photo's row from [oldKey] to [newKey] when [newKey] holds no row for the account yet.

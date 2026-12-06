@@ -24,6 +24,7 @@ package eu.akoos.photos.domain.usecase
 
 import eu.akoos.photos.data.db.entity.ImportStagedEntity
 import eu.akoos.photos.data.importer.LivePhotoPairing
+import eu.akoos.photos.domain.importer.SidecarIndex
 import eu.akoos.photos.domain.importer.SidecarMeta
 import eu.akoos.photos.domain.importer.TakeoutSidecar
 import org.junit.Assert.assertEquals
@@ -80,7 +81,7 @@ class StageImportUseCaseTest {
     @Test fun `a pair whose file dates are an hour apart still pairs`() {
         val rows = listOf(row("Trip/IMG_1.HEIC", 1_700_000_000_000L), row("Trip/IMG_1.MOV", 1_700_000_000_000L + hour))
 
-        val entries = StageImportUseCase.pairingEntries(rows, emptyMap(), now)
+        val entries = StageImportUseCase.pairingEntries(rows, SidecarIndex(emptyMap()), now)
 
         assertEquals(listOf(null, null), entries.map { it.dateMs })
         assertEquals(mapOf("Trip/IMG_1.MOV" to "Trip/IMG_1.HEIC"), LivePhotoPairing.stillByVideo(entries))
@@ -88,9 +89,11 @@ class StageImportUseCaseTest {
 
     @Test fun `pairing reads the sidecar dates, not the stored ones`() {
         val sidecarMs = 1_600_000_000_000L
-        val index = mapOf(
-            TakeoutSidecar.sidecarKey("IMG_2.HEIC.json") to SidecarMeta(sidecarMs, null, null, null, null),
-            TakeoutSidecar.sidecarKey("IMG_2.MOV.json") to SidecarMeta(sidecarMs + 1_000L, null, null, null, null),
+        val index = SidecarIndex(
+            mapOf(
+                TakeoutSidecar.indexKey("a/IMG_2.HEIC.json") to SidecarMeta(sidecarMs, null, null, null, null),
+                TakeoutSidecar.indexKey("a/IMG_2.MOV.json") to SidecarMeta(sidecarMs + 1_000L, null, null, null, null),
+            ),
         )
         val rows = listOf(row("a/IMG_2.HEIC", 1L), row("a/IMG_2.MOV", 2 * hour))
 
@@ -101,9 +104,11 @@ class StageImportUseCaseTest {
     }
 
     @Test fun `sidecar dates far apart still keep two photos apart`() {
-        val index = mapOf(
-            TakeoutSidecar.sidecarKey("IMG_3.jpg.json") to SidecarMeta(1_600_000_000_000L, null, null, null, null),
-            TakeoutSidecar.sidecarKey("IMG_3.mp4.json") to SidecarMeta(1_600_000_000_000L + hour, null, null, null, null),
+        val index = SidecarIndex(
+            mapOf(
+                TakeoutSidecar.indexKey("IMG_3.jpg.json") to SidecarMeta(1_600_000_000_000L, null, null, null, null),
+                TakeoutSidecar.indexKey("IMG_3.mp4.json") to SidecarMeta(1_600_000_000_000L + hour, null, null, null, null),
+            ),
         )
         val rows = listOf(row("IMG_3.jpg", 5L), row("IMG_3.mp4", 5L))
 

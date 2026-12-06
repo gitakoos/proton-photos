@@ -84,6 +84,12 @@ import eu.akoos.photos.presentation.common.drawBlurredCover
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.MotionPhotoUtil
+import eu.akoos.photos.domain.usecase.CarryOverToCopy
+import eu.akoos.photos.domain.usecase.CarryOverToReplacement
+import eu.akoos.photos.domain.usecase.CloudLinkCheck
+import eu.akoos.photos.domain.usecase.CloudPhotoReplacement
+import eu.akoos.photos.domain.usecase.CompressCloudPhotoUseCase
+import eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase
 import androidx.exifinterface.media.ExifInterface
 import eu.akoos.photos.data.localcrypto.LocalFiles
 import java.io.File
@@ -101,6 +107,9 @@ sealed class EditorSource {
      *  since the foreign URI may be read-only. */
     data class External(val uri: String, val displayName: String, val mimeType: String) : EditorSource()
 }
+
+internal fun isRawEditSource(mimeType: String, displayName: String): Boolean =
+    eu.akoos.photos.util.MediaTypes.isRaw(mimeType, displayName)
 
 /** Built-in filter presets, each a 4x5 ColorMatrix; [labelRes] is the chip label. */
 enum class FilterPreset(@androidx.annotation.StringRes val labelRes: Int) {
@@ -338,15 +347,13 @@ data class EditorUiState(
     /** Latched after an [EditorSource.External] save so the screen can show "Saved as copy". */
     val savedAsCopy: Boolean = false,
     val pendingWriteIntent: android.app.PendingIntent? = null,
-    /** OS delete-consent dialog ([MediaStore.createDeleteRequest]) when a Synced Overwrite falls back
-     *  to copy, so the orphaned original can be removed. Mirrors [pendingWriteIntent]. */
-    val pendingDeleteIntent: android.app.PendingIntent? = null,
     /** Where the Hide-faces tool is in its one-shot detect flow. */
     val hideFacesState: HideFacesState = HideFacesState.Idle,
 )
 
 sealed class SaveResult {
-    data class Success(val uri: Uri?) : SaveResult()
+    /** [messageRes] is the short toast that says which save it was, null for none. */
+    data class Success(val uri: Uri?, val messageRes: Int? = null) : SaveResult()
     /** Overwrite fell back to a new file (source read-only, or its format cannot be overwritten in
      *  place); original untouched, edit at [uri]. [messageRes] is the toast explaining which case. */
     data class SuccessAsCopy(val uri: Uri?, val messageRes: Int = R.string.editor_saved_as_copy_toast) : SaveResult()
@@ -356,17 +363,17 @@ sealed class SaveResult {
     data class Failed(val message: String, val asDialog: Boolean = false) : SaveResult()
 }
 
-/**
- * Save dialog choice. Local: [Overwrite] writes back in-place, [Copy] inserts a new MediaStore entry.
- * Cloud: [Overwrite] uploads a new linkId and trashes the old one, [Copy] uploads without touching it.
- */
+/** Save sheet choice: [Copy] is "Save as copy", [Overwrite] is "Replace the original" (see [replaceRouteFor]). */
 enum class SaveMode { Overwrite, Copy }
 
+/** Drive PhotoTags of a photo whose still has a video with it: Live Photos (3) and Motion Photos (4). */
+internal val MOTION_TAGS = setOf(3, 4)
+
 /**
- * Whether an in-place Overwrite must fall back to a fresh Copy. True when the source container cannot
- * be reproduced by `Bitmap.compress` ([overwritable] false: RAW/DNG, HEIC, GIF, ...), OR when the
- * source is a Motion Photo, because overwriting a Motion Photo in place writes only the still and
- * truncates the appended video, destroying the motion. Pure so the decision is verified in a test.
+ * Whether a Replace must fall back to a fresh Copy. True when the source container cannot be reproduced
+ * by `Bitmap.compress` ([overwritable] false: RAW/DNG, HEIC, GIF, ...), OR when the source is a Motion
+ * Photo, because replacing a Motion Photo with the edited still loses its video. Pure so the decision is
+ * verified in a test.
  */
 internal fun overwriteCoercesToCopy(overwritable: Boolean, isMotionPhoto: Boolean): Boolean =
     !overwritable || isMotionPhoto
@@ -477,24 +484,21 @@ internal fun shrinkAveraged(src: Bitmap, width: Int, height: Int): Bitmap {
 }
 
 /**
- * A WebP or PNG copy is not given the date written to MediaStore (the provider leaves DATE_TAKEN unset and
- * dates the file to the day it was added), so a copy of an old photo would jump to today. Where the column
- * did not stick, the date goes into the capture-date overrides, which the media scan reads ahead of the
- * column, the way a download of such a file is dated.
+ * A WebP or PNG copy does not keep the date written to MediaStore: the provider's own scan of the file
+ * empties the column and the copy falls to the day it was added. So a copy's known date goes into the
+ * capture-date overrides, which the media scan reads ahead of the column, while the copy is still pending:
+ * no scan can list it before, and a process killed after the publish cannot leave it (or the backup that
+ * uploads it later) undated. The entry carries no modified time, which the date walk takes over from the
+ * settled file as it stands.
  */
-internal suspend fun recordCaptureDateIfUnset(context: Context, uri: Uri, dateTakenMs: Long) {
+internal suspend fun recordCopyCaptureDate(context: Context, uri: Uri, dateTakenMs: Long) {
+    if (dateTakenMs <= 0L) return
     runCatching {
-        val stored = context.contentResolver.query(
-            uri,
-            arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED),
-            null, null, null,
-        )?.use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null }
-        if (CaptureDateOverride.shouldRecord(dateTakenMs, stored?.first ?: 0L)) {
-            context.settingsDataStore.edit { prefs ->
-                val current = prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] ?: emptySet()
-                prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] =
-                    current + CaptureDateOverride.encode(uri.toString(), dateTakenMs, stored?.second)
-            }
+        val key = uri.toString()
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] ?: emptySet()
+            CaptureDateOverride.upsert(current, mapOf(key to dateTakenMs), mapOf(key to null))
+                ?.let { prefs[SettingsKeys.DOWNLOAD_DATE_OVERRIDES] = it }
         }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
 }
@@ -520,13 +524,17 @@ class PhotoEditorViewModel @Inject constructor(
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     // Tells the user when the upload of a cloud-only edit fails after the editor already closed.
     private val editUploadNotifier: eu.akoos.photos.data.notification.EditUploadFailedNotifier,
+    private val staleUploadClaims: eu.akoos.photos.domain.usecase.StaleUploadClaims,
+    private val copyCarry: CarryOverToCopy,
+    private val replaceCarry: CarryOverToReplacement,
+    private val linkCheck: CloudLinkCheck,
+    private val syncedReplace: WriteSyncedPhotoMetadataUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
 
-    /** When set, cloud uploads from save() are also added to this album so the edited copy
-     *  appears in the same album the source photo lived in. */
+    /** The album the editor was opened from: a copy joins it even when the album listing does not name it. */
     private var sourceAlbumLinkId: String? = null
     fun setSourceAlbumLinkId(linkId: String?) { sourceAlbumLinkId = linkId }
 
@@ -638,6 +646,9 @@ class PhotoEditorViewModel @Inject constructor(
      *  Local/External source, or before the cloud download finishes. */
     private var cloudOriginalFilePath: String? = null
 
+    /** Whether the Drive source is a motion or Live Photo, whose video a replace with a still would lose. */
+    private var cloudSourceIsMotion = false
+
     /** Set for a Synced photo (device + cloud); local saves consult it to also replace the cloud copy. */
     private var cloudCounterpart: CloudPhoto? = null
 
@@ -723,33 +734,8 @@ class PhotoEditorViewModel @Inject constructor(
     /** Scale the full-res crop rect, redact strokes and face covers down to the small preview source, so a
      *  smooth small-source render still crops, redacts and covers in the right place. [sc] is the small
      *  source's scale factor (smallWidth / originalWidth). */
-    private fun scaleForSmall(adj: EditorAdjustments, sc: Float): EditorAdjustments {
-        if (sc >= 1f) return adj
-        return adj.copy(
-            cropRect = adj.cropRect?.let { crop ->
-                Rect(
-                    (crop.left * sc).roundToInt(),
-                    (crop.top * sc).roundToInt(),
-                    (crop.right * sc).roundToInt(),
-                    (crop.bottom * sc).roundToInt(),
-                )
-            },
-            redactStrokes = adj.redactStrokes.map { stroke ->
-                stroke.copy(
-                    points = stroke.points.map { android.graphics.PointF(it.x * sc, it.y * sc) },
-                    brushSize = stroke.brushSize * sc,
-                )
-            },
-            faceCovers = adj.faceCovers.map { oval ->
-                oval.copy(
-                    centerX = oval.centerX * sc,
-                    centerY = oval.centerY * sc,
-                    radiusX = oval.radiusX * sc,
-                    radiusY = oval.radiusY * sc,
-                )
-            },
-        )
-    }
+    private fun scaleForSmall(adj: EditorAdjustments, sc: Float): EditorAdjustments =
+        if (sc >= 1f) adj else scaleEditorAdjustments(adj, sc)
 
     /** On slider release: full-res re-render so the saved output matches the preview, and the whole
      *  drag is folded into one undo entry (snapshot taken at drag start, dropped if it was a no-op).
@@ -852,6 +838,12 @@ class PhotoEditorViewModel @Inject constructor(
         }
     }
 
+    private fun rejectRaw(mimeType: String, displayName: String): Boolean {
+        if (!isRawEditSource(mimeType, displayName)) return false
+        _state.update { it.copy(isLoading = false, errorMessage = context.getString(R.string.editor_error_raw_unsupported)) }
+        return true
+    }
+
     fun loadLocal(uri: String, displayName: String, mimeType: String, captureTimeMs: Long? = null) {
         // Drop the previous photo's cached small-source, else the slider renders against the old downscale.
         previewSourceSmall = null
@@ -859,13 +851,14 @@ class PhotoEditorViewModel @Inject constructor(
         cloudOriginalFilePath = null
         clearUndoStacks()
         _state.update { it.copy(source = EditorSource.Local(uri, displayName, mimeType, captureTimeMs), isLoading = true, errorMessage = null) }
+        if (rejectRaw(mimeType, displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             // BitmapFactory ignores EXIF orientation; bake it into pixels (save re-encodes without EXIF,
             // so baking here avoids double-rotation). Both the decode and the bake are guarded together.
             val outcome = guardedDecode {
                 decodeDownsampled(Uri.parse(uri))?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(context, uri))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, Uri.parse(uri), editorMaxDim)
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap
@@ -897,12 +890,13 @@ class PhotoEditorViewModel @Inject constructor(
             errorMessage = null,
             savedAsCopy = false,
         ) }
+        if (rejectRaw(mimeType, displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             // Honour EXIF orientation; see loadLocal. Decode + bake guarded together.
             val outcome = guardedDecode {
                 decodeDownsampled(Uri.parse(uri))?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(context, uri))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, Uri.parse(uri), editorMaxDim)
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap
@@ -928,8 +922,10 @@ class PhotoEditorViewModel @Inject constructor(
         previewSourceSmall = null
         // Reset until the fresh download lands, so a failed download can't leave a stale original path.
         cloudOriginalFilePath = null
+        cloudSourceIsMotion = photo.tags.any { it in MOTION_TAGS }
         clearUndoStacks()
         _state.update { it.copy(source = EditorSource.Cloud(photo), isLoading = true, errorMessage = null) }
+        if (rejectRaw(photo.mimeType, photo.displayName)) return
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()
             if (userId == null) {
@@ -946,12 +942,17 @@ class PhotoEditorViewModel @Inject constructor(
             // Keep the full-res original on hand so the save path can re-inject its EXIF (capture time,
             // camera, GPS) into the edited cloud copy, which Bitmap.compress would otherwise drop.
             cloudOriginalFilePath = file.storedFile.absolutePath
+            if (!cloudSourceIsMotion && overwriteFormatFor(photo.mimeType, photo.displayName) == Bitmap.CompressFormat.JPEG) {
+                cloudSourceIsMotion = runCatching { file.open(context).use { MotionPhotoUtil.hasMotionXmp(it) } }.getOrDefault(false)
+            }
             // Honour EXIF orientation off the downloaded full-res file; see loadLocal. This full-res
             // decode + bake is the editor's largest allocation, so it runs behind the OOM guard.
             val outcome = guardedDecode {
                 decodeDownsampled(file.storedFile)?.let {
                     ExifHelper.applyOrientation(it, ExifHelper.readOrientation(file.storedFile))
-                }
+                } ?: eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(
+                    context, Uri.fromFile(file.storedFile), editorMaxDim,
+                )
             }
             val oriented = when (outcome) {
                 is DecodeOutcome.Ok -> outcome.bitmap
@@ -1713,8 +1714,9 @@ class PhotoEditorViewModel @Inject constructor(
      * BANDED (a slab of rows at a time) so a full-resolution save never allocates a whole-image pixel
      * array; the preview runs on the 720px source where it is trivially cheap. Returns [source] when all
      * three are zero. Sharpen is guarded: a low-memory failure degrades to no sharpening, not a crash.
+     * [strict] rethrows that failure instead, for a render that has a smaller one to fall back on.
      */
-    private fun applyPixelEffects(source: Bitmap, adj: EditorAdjustments): Bitmap {
+    private fun applyPixelEffects(source: Bitmap, adj: EditorAdjustments, strict: Boolean = false): Bitmap {
         val hasCurve = !isIdentityCurve(adj.curveRgb) || !isIdentityCurve(adj.curveR) ||
             !isIdentityCurve(adj.curveG) || !isIdentityCurve(adj.curveB)
         val hasHsl = adj.hslBands.any { it.hue != 0 || it.sat != 0 || it.light != 0 }
@@ -1722,12 +1724,14 @@ class PhotoEditorViewModel @Inject constructor(
         val target = try {
             source.copy(Bitmap.Config.ARGB_8888, true)
         } catch (e: OutOfMemoryError) {
+            if (strict) throw e
             return source
         } ?: return source
         if (adj.sharpen != 0) {
             try {
                 sharpenInto(source, target, adj.sharpen)
             } catch (e: OutOfMemoryError) {
+                if (strict) throw e
                 // Keep the copied pixels (the rest can still run); just skip sharpening.
             }
         }
@@ -1985,12 +1989,17 @@ class PhotoEditorViewModel @Inject constructor(
      * Renders all adjustments onto a fresh bitmap. Heavy — call from a background dispatcher.
      * [recycleIntermediates] frees each transient stage as soon as the next one is made. Only [source] and
      * the result can be on screen, and neither is ever freed here, so the save path and the live preview
-     * path set it; the other preview paths leave the stages to GC.
+     * path set it; the other preview paths leave the stages to GC. [strict] runs out of memory rather than
+     * leave an effect out ([applyPixelEffects]). [pixelScale] is how many times larger [source] is than the
+     * copy the edit was seen on: the redaction mosaic and the face blur, sized in pixels, grow with it, so a
+     * larger save obscures as much as the editor showed.
      */
     private fun applyAdjustments(
         source: Bitmap,
         adj: EditorAdjustments,
         recycleIntermediates: Boolean = false,
+        strict: Boolean = false,
+        pixelScale: Float = 1f,
     ): Bitmap {
         fun recycle(bmp: Bitmap, result: Bitmap) {
             // Never recycle the shared source or a bitmap that survives as the result.
@@ -2042,7 +2051,7 @@ class PhotoEditorViewModel @Inject constructor(
         recycle(cropped, colored)
 
         // 3b. per-pixel colour effects (vibrance, sharpen, grain), between the colour matrix and vignette.
-        val toned = applyPixelEffects(colored, adj)
+        val toned = applyPixelEffects(colored, adj, strict)
         recycle(colored, toned)
 
         // 3c. vignette: radial edge shading on the cropped photo, inside any frame, before redaction so
@@ -2078,7 +2087,7 @@ class PhotoEditorViewModel @Inject constructor(
         // 3d. redaction strokes, on the photo before any frame, so the framed canvas and a blurred fill
         //     around the photo carry them. Their points are pixels of this photo ([RedactionStroke]).
         val redacted = if (adj.redactStrokes.isEmpty()) vignetted
-            else applyRedactStrokes(vignetted, adj.redactStrokes, recycleIntermediates)
+            else applyRedactStrokes(vignetted, adj.redactStrokes, recycleIntermediates, pixelScale)
         recycle(vignetted, redacted)
 
         // 3e. frame: the picture so far shrinks onto a canvas of the frame's ratio, a colour or a blur of
@@ -2113,6 +2122,7 @@ class PhotoEditorViewModel @Inject constructor(
             framed, adj.faceCovers, coversToRender(framePlacement), adj.faceCoverStyle, adj.faceCoverStrength,
             recycleIntermediates,
             clip = frameLayout?.photo?.let { RectF(it.left, it.top, it.right, it.bottom) },
+            pixelScale = pixelScale,
         )
         recycle(framed, faceCovered)
 
@@ -2139,6 +2149,7 @@ class PhotoEditorViewModel @Inject constructor(
         src: Bitmap,
         strokes: List<RedactionStroke>,
         recycleIntermediates: Boolean = false,
+        pixelScale: Float = 1f,
     ): Bitmap {
         val w = src.width
         val h = src.height
@@ -2147,7 +2158,7 @@ class PhotoEditorViewModel @Inject constructor(
 
         // Group strokes by mode so we can prepare the pixelated bitmap once.
         val pixelated by lazy {
-            val downscale = 24 // larger = chunkier mosaic
+            val downscale = (24 * pixelScale).roundToInt().coerceAtLeast(1) // larger = chunkier mosaic
             val small = Bitmap.createScaledBitmap(src, (w / downscale).coerceAtLeast(1), (h / downscale).coerceAtLeast(1), false)
             val up = Bitmap.createScaledBitmap(small, w, h, false)
             // Off the save path leave `small` to GC — see finalizeAdjustments.
@@ -2231,6 +2242,7 @@ class PhotoEditorViewModel @Inject constructor(
         strength: Float,
         recycleIntermediates: Boolean = false,
         clip: RectF? = null,
+        pixelScale: Float = 1f,
     ): Bitmap {
         if (covers.isEmpty()) return src
         val w = src.width
@@ -2301,7 +2313,7 @@ class PhotoEditorViewModel @Inject constructor(
             }
             FaceCoverStyle.Blur -> {
                 // One soft downscale of the whole render, shown only through the combined ovals.
-                val downscale = (10f + s * 30f).roundToInt().coerceAtLeast(1)
+                val downscale = ((10f + s * 30f) * pixelScale).roundToInt().coerceAtLeast(1)
                 val small = Bitmap.createScaledBitmap(
                     src, (w / downscale).coerceAtLeast(1), (h / downscale).coerceAtLeast(1), true)
                 val coverLayer = Bitmap.createScaledBitmap(small, w, h, true)
@@ -2417,10 +2429,12 @@ class PhotoEditorViewModel @Inject constructor(
     }
 
     /**
-     * Saves the edited bitmap per [mode] and [EditorSource]. Local: Overwrite writes back to the
-     * source URI, Copy inserts a new MediaStore entry. Cloud and synced sources always save as a new
-     * copy (the SaveSheet only offers Overwrite for a device-only photo): the Photos backend refuses
-     * a second revision on a photo link, so the original is left in place and a fresh file uploads.
+     * Saves the edit per [mode]. [SaveMode.Copy] saves a new file and leaves the original as it is; the copy
+     * takes the original's albums, favourite and labels ([CarryOverToCopy]). [SaveMode.Overwrite] (Replace
+     * the original) puts the edit in the original's place the way [replaceRouteFor] decides: a device file is
+     * written over in place, a Drive photo is replaced through [CloudPhotoReplacement], and a photo in both
+     * places gets both, its device file paired to the new Drive photo. An original that cannot take the edit
+     * (its format, a motion photo) gets a JPEG copy instead, carried the same way.
      */
     fun save(
         mode: SaveMode,
@@ -2430,6 +2444,8 @@ class PhotoEditorViewModel @Inject constructor(
         /** Longest-edge cap for the exported pixels; null keeps the full edited resolution. */
         maxDim: Int? = null,
         allowWriteRequestRecovery: Boolean = true,
+        /** The message a copy reports instead of the plain one, for a Replace that fell back to a copy. */
+        copyMessageRes: Int? = null,
     ) {
         val s = _state.value
         val source = s.source ?: return
@@ -2441,36 +2457,60 @@ class PhotoEditorViewModel @Inject constructor(
             if (!awaitFaceCoversForSave()) return@launch
             // Read after that wait: the covers the detection committed are part of the edit by now.
             val adjustments = _state.value.adjustments
-            // Never overwrite a container that Bitmap.compress cannot reproduce (RAW/DNG, HEIC, GIF, ...)
-            // OR a Motion Photo (a JPEG with an MP4 appended after the still): an in-place rewrite writes
-            // JPEG bytes over the file and destroys the original or truncates its video. Coerce such an
-            // Overwrite to a fresh JPEG Copy and tell the user the original was kept. External sources
-            // already always copy, so they are unaffected.
+            // A container Bitmap.compress cannot reproduce (RAW/DNG, HEIC, GIF, ...) or a Motion Photo (a JPEG
+            // with its video after the still) cannot take the edit in its place: the replace would destroy the
+            // format or the video. Such a Replace saves a fresh JPEG copy and tells the user the original was kept.
             val (sourceMime, sourceName) = when (source) {
                 is EditorSource.Local -> source.mimeType to source.displayName
                 is EditorSource.Cloud -> source.photo.mimeType to source.photo.displayName
                 is EditorSource.External -> source.mimeType to source.displayName
             }
             val overwritable = overwriteFormatFor(sourceMime, sourceName) != null
-            // Only a JPEG primary can hide a Motion Photo trailer, and only a device file is overwritten
-            // in place; the check is a bounded XMP prefix read, cheap and off the main thread here.
-            val isMotionOverwrite = mode == SaveMode.Overwrite && overwritable &&
-                source is EditorSource.Local && localSourceIsMotionPhoto(source)
-            val coercedToCopy = mode == SaveMode.Overwrite &&
-                (source is EditorSource.Local || source is EditorSource.Cloud) &&
-                overwriteCoercesToCopy(overwritable, isMotionOverwrite)
-            val effectiveMode = if (coercedToCopy) SaveMode.Copy else mode
+            // The check on a device file is a bounded XMP prefix read, cheap and off the main thread here.
+            val isMotionOriginal = mode == SaveMode.Overwrite && overwritable && when (source) {
+                is EditorSource.Local -> localSourceIsMotionPhoto(source)
+                is EditorSource.Cloud -> cloudSourceIsMotion
+                is EditorSource.External -> false
+            }
+            val counterpart = cloudCounterpart
+            val kind = editorSourceKind(
+                isExternal = source is EditorSource.External,
+                isCloud = source is EditorSource.Cloud,
+                hasCloudCounterpart = counterpart != null,
+            )
+            val route = if (mode == SaveMode.Overwrite) {
+                replaceRouteFor(kind, !overwriteCoercesToCopy(overwritable, isMotionOriginal))
+            } else {
+                null
+            }
+            val coercedToCopy = route == ReplaceRoute.SAVE_AS_COPY && kind != EditorSourceKind.FOREIGN
+            val effectiveMode = if (route != null && route != ReplaceRoute.SAVE_AS_COPY) SaveMode.Overwrite else SaveMode.Copy
             // Pick the coerce message: an unwritable format, versus a writable but Motion Photo source.
             val coerceMessageRes = if (overwritable) R.string.editor_overwrite_motion_coerced_to_copy
                 else R.string.editor_overwrite_coerced_to_copy
-            // Re-render full-res from the original, not the 720px slider preview (which would degrade the
-            // save). Off-screen, so intermediates are safe to recycle. Then apply the export size choice.
+            val doneMessageRes = when {
+                effectiveMode == SaveMode.Overwrite -> R.string.editor_replaced
+                source is EditorSource.External -> null
+                else -> copyMessageRes ?: R.string.editor_saved_as_copy
+            }
+            // A synced replace writes the device file first, so with no internet Drive would be left behind.
+            if (route == ReplaceRoute.OVERWRITE_DEVICE_AND_REPLACE_ON_DRIVE && !networkObserver.currentlyValidated()) {
+                _state.update {
+                    it.copy(
+                        isSaving = false,
+                        saveResult = SaveResult.Failed(context.getString(R.string.editor_save_failed_no_network), asDialog = true),
+                    )
+                }
+                return@launch
+            }
+            // Re-render from the original at its own resolution where memory allows ([renderForSave]), not
+            // from the 720px slider preview or the editor's capped copy. Then apply the export size choice.
             // adjustments is the committed edit, never the preview's: a face cover or stroke whose
             // preview render is still in flight is already in it, so the save carries it.
             // A frame renders a canvas larger than the photo, so this can run out of memory where the photo
             // alone would not; the save then fails on the low-memory message instead of crashing the app.
             val bitmap = try {
-                val rendered = applyAdjustments(orig, adjustments, recycleIntermediates = true)
+                val rendered = renderForSave(source, orig, adjustments, maxDim)
                 if (maxDim != null) downscaleToMax(rendered, maxDim) else rendered
             } catch (oom: OutOfMemoryError) {
                 // Free the image cache FIRST so the error path itself has headroom to run.
@@ -2493,12 +2533,14 @@ class PhotoEditorViewModel @Inject constructor(
             // to the original instead of jumping to the top of the timeline. Cloud captureTime is seconds;
             // a Local source carries its DATE_TAKEN (or is queried from MediaStore), falling back to now.
             // The device copy and the cloud copy both use THIS value so they share the same capture second
-            // and reconcile still pairs them. Overwrite paths ignore it (they keep the source captureTime).
+            // and reconcile still pairs them. A replace keeps the original's own capture time.
             val originalCaptureMs: Long = when (source) {
                 is EditorSource.Cloud -> source.photo.captureTime * 1000L
                 is EditorSource.Local -> source.captureTimeMs ?: queryDateTakenMs(Uri.parse(source.uri)) ?: editTimestampMs
                 is EditorSource.External -> editTimestampMs
             }
+            // Set when a refused in-place write has no consent route: the save then runs again as a copy.
+            var fallBackToCopy = false
             val saveResult: SaveResult = try {
                 // Cloud-only edit: there is no local file to write, so the whole save IS the network upload.
                 if (source is EditorSource.Cloud) {
@@ -2526,15 +2568,18 @@ class PhotoEditorViewModel @Inject constructor(
                         val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(thumbUri))
                         try {
                             val upload = runCatching {
-                                saveCloud(bitmap, source, effectiveMode, quality, editTimestampMs, originalCaptureMs)
+                                if (effectiveMode == SaveMode.Overwrite) {
+                                    replaceOnDrive(bitmap, source.photo, quality)
+                                } else {
+                                    saveCloud(bitmap, source, quality, editTimestampMs, originalCaptureMs)
+                                        ?.lastPathSegment
+                                        ?.let { newLinkId -> EditorSavedCopies.record(setOf(source.photo.linkId), newLinkId, copyIsLocal = false) }
+                                }
                             }
                             val failure = upload.exceptionOrNull()
                             if (failure is kotlinx.coroutines.CancellationException) throw failure
                             transferCenter.progress(tid, 1)
                             if (failure == null) {
-                                upload.getOrNull()?.lastPathSegment?.let { newLinkId ->
-                                    EditorSavedCopies.record(setOf(source.photo.linkId), newLinkId, copyIsLocal = false)
-                                }
                                 transferCenter.log(
                                     TransferCenter.Kind.UPLOAD, count = 1,
                                     name = context.getString(R.string.activity_hist_edited), uris = listOf(thumbUri),
@@ -2549,12 +2594,23 @@ class PhotoEditorViewModel @Inject constructor(
                     // A coerced overwrite still succeeds, just as a fresh JPEG copy, reported through the
                     // success-as-copy channel (toast) so the user learns the original format was kept.
                     val optimistic = if (coercedToCopy) SaveResult.SuccessAsCopy(null, coerceMessageRes)
-                        else SaveResult.Success(null)
+                        else SaveResult.Success(null, doneMessageRes)
                     _state.update { it.copy(isSaving = false, saveResult = optimistic) }
                     return@launch
                 }
+                // A backed-up photo's edit copy is uploaded by the editor itself, so the copy is claimed the moment
+                // the media index names it, before any sync pass can list it (see [EditUploadClaim]). A replace
+                // keeps the device file's own row, which the Drive replacement moves to the new link.
+                val editUserId = if (source is EditorSource.Local && counterpart != null) {
+                    accountManager.getPrimaryUserId().first()
+                } else {
+                    null
+                }
+                val editClaim = editUserId?.takeIf { effectiveMode == SaveMode.Copy }?.let {
+                    EditUploadClaim(syncStateRepo, staleUploadClaims, it, queueForRetry = true)
+                }
                 val uri = when (source) {
-                    is EditorSource.Local -> saveLocal(bitmap, source, effectiveMode, quality, editTimestampMs, originalCaptureMs, format)
+                    is EditorSource.Local -> saveLocal(bitmap, source, effectiveMode, quality, editTimestampMs, originalCaptureMs, format, editClaim)
                     is EditorSource.Cloud -> null // handled above
                     is EditorSource.External -> {
                         // Always a fresh MediaStore copy (foreign URI, no overwrite; device-only, no upload).
@@ -2564,7 +2620,6 @@ class PhotoEditorViewModel @Inject constructor(
                             bitmap = bitmap,
                             source = pseudoLocal,
                             quality = quality,
-                            useOriginalName = false,
                             editTimestampMs = editTimestampMs,
                             dateTakenMs = originalCaptureMs,
                             format = format,
@@ -2582,58 +2637,58 @@ class PhotoEditorViewModel @Inject constructor(
                 if (uri != null && (source is EditorSource.Local || source is EditorSource.External)) {
                     mirrorStripLocalCopyIfEnabled(uri)
                 }
-                if (uri != null && source is EditorSource.Local) recordSavedCopy(localSourceKeys(source), uri)
-                // Invalidate Coil caches on every local save — Overwrite reuses the URI (stale bytes),
-                // Copy's notifyChange wakes MediaStore observers. Cloud uploads have no existing key.
                 if (uri != null && source is EditorSource.Local) {
+                    recordSavedCopy(localSourceKeys(source), uri)
+                    if (effectiveMode == SaveMode.Copy) {
+                        copyCarry.toDeviceCopy(listOfNotNull(source.uri, counterpart?.linkId), uri.toString())
+                    }
+                    // Invalidate Coil caches on every local save: Overwrite reuses the URI (stale bytes),
+                    // Copy's notifyChange wakes MediaStore observers.
                     invalidateImageCache(uri)
                 }
-                // Synced photo: also push the edit to the cloud counterpart, but do NOT await the network
-                // upload here (that is the 10-15s freeze). Seed the UPLOADING placeholder inline (the
-                // MediaStore insert already fired the sync observer, so this row claims it and Reconcile/
-                // SyncWorker skip UPLOADING, else SyncWorker would race and upload a duplicate), then run
-                // the upload in appScope so the editor returns immediately. On success the row goes SYNCED;
-                // on ANY failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so the normal
-                // SyncWorker retries it, no lost edit.
-                val counterpart = cloudCounterpart
-                if (source is EditorSource.Local && counterpart != null && uri != null) {
-                    val userId = accountManager.getPrimaryUserId().first()
-                    if (userId != null) {
+                // Synced photo, Replace: the device file holds the edit now, and Drive gets a new photo in the
+                // original's place with the device file paired to it. Not awaited, as the copy upload below.
+                if (source is EditorSource.Local && counterpart != null && uri != null && effectiveMode == SaveMode.Overwrite) {
+                    val deviceUri = source.uri
+                    appScope.launch {
+                        val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(deviceUri))
+                        try {
+                            val landed = replaceSyncedOnDrive(bitmap, counterpart, deviceUri)
+                            transferCenter.progress(tid, 1)
+                            if (landed) {
+                                transferCenter.log(
+                                    TransferCenter.Kind.UPLOAD, count = 1,
+                                    name = context.getString(R.string.activity_hist_edited), uris = listOf(deviceUri),
+                                )
+                            }
+                        } finally {
+                            transferCenter.finish(tid)
+                        }
+                    }
+                }
+                // Synced photo, Copy: also push the copy to Drive, but do NOT await the network upload here
+                // (that is the 10-15s freeze). The copy's UPLOADING row ([EditUploadClaim]) was written while
+                // the media index still held the copy pending, and is written here for a copy saved outside the
+                // index (a vault copy). Reconcile and SyncWorker skip UPLOADING, so the backup never uploads the
+                // copy a second time. The upload runs in appScope so the editor returns immediately. On success
+                // the row goes SYNCED; on ANY failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so
+                // the normal SyncWorker retries it, no lost edit.
+                if (source is EditorSource.Local && counterpart != null && uri != null && editClaim != null) {
+                    editUserId?.let { userId ->
                         val savedUriStr = uri.toString()
                         // The device original, whose EXIF (GPS/camera/capture time) seeds the cloud copy's
                         // xAttr. Captured before the appScope handoff below.
                         val originalDeviceUri = source.uri
-                        val placeholderState = eu.akoos.photos.domain.entity.SyncState(
-                            localUri = savedUriStr,
-                            cloudFileId = null,
-                            localHash = "",
-                            cloudHash = null,
-                            status = eu.akoos.photos.domain.entity.SyncStatus.UPLOADING,
-                            lastSyncAttemptMs = System.currentTimeMillis(),
-                            lastSyncSuccessMs = null,
-                            backedUpAtMs = null,
-                            sizeBytes = 0L,
-                        )
-                        runCatching { syncStateRepo.upsert(placeholderState, userId) }
-                        // Mark the seeded row queued=EDITOR so a failed edit upload that demotes to
-                        // LOCAL_ONLY stays eligible under the future queue selector. The upsert above
-                        // round-trips a domain SyncState, whose mapper carries no queue columns, so this
-                        // separate DAO write is what sets queued/queueSource; it runs after the upsert so
-                        // it lands on the just-seeded row.
-                        runCatching {
-                            syncStateRepo.markQueued(
-                                savedUriStr, eu.akoos.photos.domain.entity.QueueSource.EDITOR,
-                                System.currentTimeMillis(),
-                            )
-                        }
+                        val placeholderState = editClaim.placeholder?.takeIf { it.localUri == savedUriStr }
+                            ?: editClaim.claim(savedUriStr)
                         appScope.launch {
-                            // Track the replacement upload on the Activity monitor + avatar ring for its
-                            // duration; the saved local copy's URI is the row thumbnail. finish() runs in
-                            // the finally so the ring clears whether the upload succeeds, fails, or cancels.
+                            // Track the copy upload on the Activity monitor + avatar ring for its duration; the
+                            // saved local copy's URI is the row thumbnail. finish() runs in the finally so the
+                            // ring clears whether the upload succeeds, fails, or cancels.
                             val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(savedUriStr))
                             try {
-                                val uploadResult = uploadEditAsCloudReplacement(
-                                    bitmap, counterpart, effectiveMode, editTimestampMs, originalCaptureMs, userId,
+                                val uploadResult = uploadEditCopy(
+                                    bitmap, counterpart, editTimestampMs, originalCaptureMs, userId,
                                     originalDeviceUri, uri,
                                 )
                                 val newLinkId = uploadResult.linkId
@@ -2692,9 +2747,9 @@ class PhotoEditorViewModel @Inject constructor(
                         }
                     }
                 }
-                SaveResult.Success(uri)
+                SaveResult.Success(uri, doneMessageRes)
             } catch (e: SecurityException) {
-                // Foreign MediaStore URI — try createWriteRequest for one-shot overwrite consent.
+                // Foreign MediaStore URI: try createWriteRequest for one-shot overwrite consent.
                 // IS_PENDING/IS_TRASHED items skip to copy (the consent dialog refuses them).
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                     && allowWriteRequestRecovery
@@ -2717,50 +2772,21 @@ class PhotoEditorViewModel @Inject constructor(
                         }
                     }
                 }
+                // No way to write the original: the edit is saved as a copy, carried like any other copy, and
+                // the original stays where it is on the device and in Drive.
                 if (source is EditorSource.Local && effectiveMode == SaveMode.Overwrite) {
-                    runCatching {
-                        insertLocalCopy(bitmap, source, quality, useOriginalName = true)
-                    }.fold(
-                        onSuccess = { uri ->
-                            // Same mirror-to-local strip as the normal Copy path: the overwrite fell back to
-                            // a fresh device copy (written with full EXIF), so strip it in place when enabled.
-                            uri?.let { mirrorStripLocalCopyIfEnabled(it) }
-                            uri?.let { recordSavedCopy(localSourceKeys(source), it) }
-                            // Synced Overwrite that fell back to Copy strands the original next to the edit.
-                            // Quiet delete works for app-owned files; foreign URIs need OS consent
-                            // (createDeleteRequest, launched by the screen). Sync re-pairs by hash afterwards.
-                            // Defensive/unreachable under the current SaveSheet gating: Overwrite is offered
-                            // ONLY for a device-only photo (!isCloud && !isSynced), so a Synced photo
-                            // (cloudCounterpart != null) never reaches this Overwrite path. Kept so that if
-                            // that gating ever changes, the stranded device original is still cleaned up
-                            // rather than left as a silent duplicate next to the edit.
-                            if (cloudCounterpart != null) {
-                                val srcUri = Uri.parse(source.uri)
-                                val rowsDeleted = runCatching {
-                                    context.contentResolver.delete(srcUri, null, null)
-                                }.getOrDefault(0)
-                                if (rowsDeleted == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                    val deleteRequest = runCatching {
-                                        MediaStore.createDeleteRequest(
-                                            context.contentResolver,
-                                            listOf(srcUri),
-                                        )
-                                    }.getOrNull()
-                                    if (deleteRequest != null) {
-                                        _state.update { it.copy(pendingDeleteIntent = deleteRequest) }
-                                    }
-                                }
-                            }
-                            SaveResult.SuccessAsCopy(uri)
-                        },
-                        onFailure = { e2 -> SaveResult.Failed(eu.akoos.photos.util.sanitizeErrorMessage(e2.message ?: e.message)) },
-                    )
+                    fallBackToCopy = true
+                    SaveResult.Failed(context.getString(R.string.editor_no_permission))
                 } else {
                     SaveResult.Failed(eu.akoos.photos.util.sanitizeErrorMessage(e.message ?: context.getString(R.string.editor_no_permission)))
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 SaveResult.Failed(eu.akoos.photos.util.sanitizeErrorMessage(e.message ?: context.getString(R.string.editor_save_failed)))
+            }
+            if (fallBackToCopy) {
+                save(SaveMode.Copy, quality, maxDim = maxDim, copyMessageRes = R.string.editor_saved_as_copy_toast)
+                return@launch
             }
             // A coerced overwrite still succeeded, just as a fresh JPEG copy. Report it through the
             // neutral success-as-copy channel (a toast, then navigate away) with a format-specific
@@ -2815,11 +2841,6 @@ class PhotoEditorViewModel @Inject constructor(
         pendingWriteMode = null
         _state.update { it.copy(pendingWriteIntent = null) }
         save(mode, quality, allowWriteRequestRecovery = false)
-    }
-
-    /** Clears the pending delete intent once the OS consent dialog closes (Allow or Deny). */
-    fun onDeletePermissionResolved() {
-        _state.update { it.copy(pendingDeleteIntent = null) }
     }
 
     fun onWritePermissionDenied() {
@@ -2890,6 +2911,89 @@ class PhotoEditorViewModel @Inject constructor(
         else -> "webp"
     }
 
+    /**
+     * The edit rendered for a save, on the original decoded again at the finest size memory allows
+     * ([decodeForSave]), so a photo larger than the editor's capped copy keeps its resolution. Renders [orig]
+     * instead when there is no finer decode, or when the larger one runs out of memory.
+     */
+    private fun renderForSave(source: EditorSource, orig: Bitmap, adj: EditorAdjustments, maxDim: Int?): Bitmap {
+        // A frame holds its canvas to FRAME_MAX_LONG_SIDE, which the editor's copy already fills.
+        val full = if (adj.frame != null) null else try {
+            decodeForSave(source, orig, maxDim)
+        } catch (oom: OutOfMemoryError) {
+            eu.akoos.photos.util.PerfDiagnostics.recordOom("editor-save-decode")
+            null
+        }
+        if (full != null) {
+            val scale = full.width.toFloat() / orig.width
+            try {
+                val rendered = applyAdjustments(
+                    full, scaleEditorAdjustments(adj, scale), recycleIntermediates = true, strict = true, pixelScale = scale,
+                )
+                if (rendered !== full) full.recycle()
+                return rendered
+            } catch (oom: OutOfMemoryError) {
+                full.recycle()
+                context.imageLoader.memoryCache?.clear()
+                eu.akoos.photos.util.PerfDiagnostics.recordOom("editor-save-full")
+            }
+        }
+        return applyAdjustments(orig, adj, recycleIntermediates = true)
+    }
+
+    /**
+     * The photo the editor opened, decoded again at [fullResSaveSampleSize] and oriented like [orig]. Null when
+     * that is no finer than [orig], when the original can no longer be read, or when it no longer has [orig]'s
+     * shape (replaced since the editor opened it).
+     */
+    private fun decodeForSave(source: EditorSource, orig: Bitmap, maxDim: Int?): Bitmap? {
+        val decode: (BitmapFactory.Options) -> Bitmap?
+        val orientation: Int
+        when (source) {
+            is EditorSource.Cloud -> {
+                val file = cloudOriginalFilePath?.let(::File) ?: return null
+                decode = { LocalFiles.decodeBitmap(context, file, it) }
+                orientation = ExifHelper.readOrientation(file)
+            }
+            is EditorSource.Local, is EditorSource.External -> {
+                val uri = if (source is EditorSource.Local) source.uri else (source as EditorSource.External).uri
+                val readable = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))
+                decode = { opts -> context.contentResolver.openInputStream(readable)?.use { BitmapFactory.decodeStream(it, null, opts) } }
+                orientation = ExifHelper.readOrientation(context, uri)
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { decode(bounds) }
+        val sample = fullResSaveSampleSize(
+            width = bounds.outWidth,
+            height = bounds.outHeight,
+            editorSample = editorSampleSize(bounds.outWidth, bounds.outHeight),
+            budgetPixels = saveDecodeBudgetPixels(availableMemoryBytes()),
+            maxDim = maxDim,
+        ) ?: return null
+        val raw = runCatching { decode(BitmapFactory.Options().apply { inSampleSize = sample }) }
+            .onFailure { if (it is OutOfMemoryError) throw it }
+            .getOrNull() ?: return null
+        val oriented = try {
+            ExifHelper.applyOrientation(raw, orientation)
+        } catch (oom: OutOfMemoryError) {
+            raw.recycle()
+            throw oom
+        }
+        if (oriented !== raw) raw.recycle()
+        val shapeError = abs(oriented.width.toLong() * orig.height - oriented.height.toLong() * orig.width)
+        if (shapeError > 2L * (oriented.width + oriented.height)) {
+            oriented.recycle()
+            return null
+        }
+        return oriented
+    }
+
+    private fun availableMemoryBytes(): Long {
+        val activityManager = context.getSystemService(android.app.ActivityManager::class.java) ?: return 0L
+        return android.app.ActivityManager.MemoryInfo().also { activityManager.getMemoryInfo(it) }.availMem
+    }
+
     /** Downscale [bitmap] so its longest edge is at most [maxDim] (export size choice); returns the same
      *  bitmap when it already fits, so "Original" and small photos pay nothing. */
     private fun downscaleToMax(bitmap: Bitmap, maxDim: Int): Bitmap {
@@ -2898,7 +3002,7 @@ class PhotoEditorViewModel @Inject constructor(
         return Bitmap.createScaledBitmap(bitmap, w, h, true)
     }
 
-    private suspend fun saveLocal(bitmap: Bitmap, source: EditorSource.Local, mode: SaveMode, quality: Int, editTimestampMs: Long, dateTakenMs: Long, format: Bitmap.CompressFormat): Uri? {
+    private suspend fun saveLocal(bitmap: Bitmap, source: EditorSource.Local, mode: SaveMode, quality: Int, editTimestampMs: Long, dateTakenMs: Long, format: Bitmap.CompressFormat, editClaim: EditUploadClaim?): Uri? {
         return when (mode) {
             SaveMode.Overwrite -> overwriteLocal(bitmap, source, quality)
             // A copy of a vaulted photo stays in the vault. The MediaStore insert below would put the
@@ -2908,7 +3012,7 @@ class PhotoEditorViewModel @Inject constructor(
                 if (hiddenStorage.isHiddenUri(source.uri))
                     insertVaultCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs)
                 else
-                    insertLocalCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs, format = format)
+                    insertLocalCopy(bitmap, source, quality, editTimestampMs = editTimestampMs, dateTakenMs = dateTakenMs, format = format, editClaim = editClaim)
         }
     }
 
@@ -3063,21 +3167,20 @@ class PhotoEditorViewModel @Inject constructor(
         bitmap: Bitmap,
         source: EditorSource.Local,
         quality: Int,
-        /** Keep the original name (the Overwrite-fallback path); otherwise stamp `_edit_<ts>` for a distinct copy. */
-        useOriginalName: Boolean = false,
         /** Shared timestamp for the FILENAME only; pass the same Long to the cloud upload so both copies
          *  carry an identical `_edit_<ts>` name and reconcile's byNameAndDate match pairs them. */
         editTimestampMs: Long = System.currentTimeMillis(),
         /** The DATE stamped on the copy: the original photo's capture time (ms), so the edit sorts next
-         *  to the original. Defaults to [editTimestampMs] for the Overwrite-fallback path. */
+         *  to the original. */
         dateTakenMs: Long = editTimestampMs,
-        /** Output container for the copy (the export format choice). Only the copy path exposes it; the
-         *  Overwrite-fallback keeps JPEG. A synced photo's copy is uploaded in the format it is saved in. */
+        /** Output container for the copy (the export format choice). A synced photo's copy is uploaded in the
+         *  format it is saved in. */
         format: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG,
+        /** Claims the copy for the editor's own upload while the media index still holds it pending. */
+        editClaim: EditUploadClaim? = null,
     ): Uri? {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val newName = if (useOriginalName) source.displayName
-            else stamp(source.displayName, editTimestampMs, extensionForFormat(format))
+        val newName = stamp(source.displayName, editTimestampMs, extensionForFormat(format))
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, newName)
             put(MediaStore.Images.Media.MIME_TYPE, mimeForFormat(format))
@@ -3092,6 +3195,8 @@ class PhotoEditorViewModel @Inject constructor(
         val uri = context.contentResolver.insert(collection, values)
             ?: error("MediaStore insert failed")
         try {
+            editClaim?.claim(uri.toString())
+            recordCopyCaptureDate(context, uri, dateTakenMs)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 requireEncoded(bitmap.compress(format, quality, out))
             } ?: error("openOutputStream returned null")
@@ -3116,13 +3221,15 @@ class PhotoEditorViewModel @Inject constructor(
             }
         } catch (e: Exception) {
             runCatching { context.contentResolver.delete(uri, null, null) }
+            editClaim?.release()
             throw e
         }
-        recordCaptureDateIfUnset(context, uri, dateTakenMs)
         return uri
     }
 
-    private suspend fun saveCloud(bitmap: Bitmap, source: EditorSource.Cloud, mode: SaveMode, quality: Int, editTimestampMs: Long, originalCaptureMs: Long): Uri? {
+    /** Uploads the edit of a Drive-only photo as a new photo beside the original, carrying the original's albums,
+     *  favourite and labels over to it. */
+    private suspend fun saveCloud(bitmap: Bitmap, source: EditorSource.Cloud, quality: Int, editTimestampMs: Long, originalCaptureMs: Long): Uri? {
         val cacheDir = eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context)
         val tempFile = File(cacheDir, "edit_${editTimestampMs}.jpg")
         try {
@@ -3132,25 +3239,16 @@ class PhotoEditorViewModel @Inject constructor(
             val userId = accountManager.getPrimaryUserId().first()
                 ?: error("Not signed in")
             val tempUri = Uri.fromFile(tempFile)
-            // Overwrite keeps the name; Copy stamps a distinct one (same editTimestampMs as the device copy).
-            val displayName = when (mode) {
-                SaveMode.Overwrite -> source.photo.displayName
-                SaveMode.Copy      -> stamp(source.photo.displayName, editTimestampMs)
-            }
+            // A distinct name, stamped with the same editTimestampMs as a device copy would be.
+            val displayName = stamp(source.photo.displayName, editTimestampMs)
             // Read the strip settings up front: strip-timestamp must floor the capture time BEFORE it
             // feeds both the LocalMediaItem (Drive captureTime) and the xAttr, matching the backup.
             // Mirror-to-local is unused here (this path only writes the CLOUD copy), so it is ignored.
             val (stripOnUpload, _, stripConfig) = readStripSettings()
-            // A cloud source always saves as a Copy (Overwrite is not offered for it), so the edit
-            // inherits the ORIGINAL capture time and sorts next to the original. Under strip-timestamp,
-            // floor to now so the cloud metadata (captureTime + xAttr capture time) cannot reveal when
-            // the shot was taken; UploadPendingUseCase floors the same way. The Overwrite branch below
-            // is unreachable here and kept only for symmetry with the device-save path.
-            val dateTaken = when {
-                mode == SaveMode.Overwrite -> source.photo.captureTime * 1000L
-                stripOnUpload && stripConfig.stripTimestamp -> System.currentTimeMillis()
-                else -> originalCaptureMs
-            }
+            // The copy inherits the ORIGINAL capture time and sorts next to the original. Under strip-timestamp,
+            // floor to now so the cloud metadata (captureTime + xAttr capture time) cannot reveal when the shot
+            // was taken; UploadPendingUseCase floors the same way.
+            val dateTaken = if (stripOnUpload && stripConfig.stripTimestamp) System.currentTimeMillis() else originalCaptureMs
             // Re-inject the Cloud original's EXIF into the temp, honouring the upload strip settings, and
             // mirror the surviving GPS/camera into the xAttr so Proton's map + camera UI keep working.
             // The size and the SHA-1 are taken only after these writes: the upload sends exactly the
@@ -3185,25 +3283,24 @@ class PhotoEditorViewModel @Inject constructor(
                 stripConfig = stripConfig,
             )
             val newLinkId = cloudRepo.uploadFile(userId, item, finished.sha1, tempUri.toString(), xAttr)
-
-            // Re-attach the new linkId to the source album (when there is one) so the edited
-            // copy lives in the same album as the source did. Never fails the save; a refusal is told.
-            sourceAlbumLinkId?.let { albumId -> addCopyToSourceAlbum(userId, albumId, newLinkId) }
-
-            if (mode == SaveMode.Overwrite) {
-                runCatching { cloudRepo.deleteFiles(userId, listOf(source.photo.linkId)) }
-            }
+            carryToDriveCopy(userId, source.photo, newLinkId)
             return Uri.parse("proton://drive/$newLinkId")
         } finally {
             tempFile.delete()
         }
     }
 
-    /** Puts the edited copy into the album the photo was edited from, and tells the user when it stays out. */
-    private suspend fun addCopyToSourceAlbum(userId: me.proton.core.domain.entity.UserId, albumId: String, linkId: String) {
-        val outcome = runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(linkId)) }
-        if (outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException) return
-        if (!albumAddSucceeded(outcome, linkId)) editUploadNotifier.notifyAlbumAddFailed()
+    /** Gives the Drive copy [copyLinkId] the albums, favourite and labels of [original], and tells the user when
+     *  it stays out of an album. [labels] is false when they went onto the device copy already. */
+    private suspend fun carryToDriveCopy(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        labels: Boolean = true,
+    ) {
+        if (!copyCarry.toDriveCopy(userId, original, copyLinkId, sourceAlbumLinkId, labels)) {
+            editUploadNotifier.notifyAlbumAddFailed()
+        }
     }
 
     /** The device uri and, for a backed-up photo, the Drive link the edited photo is listed under. */
@@ -3243,17 +3340,16 @@ class PhotoEditorViewModel @Inject constructor(
     }
 
     /**
-     * Synced-photo helper: after a local save, also push the edit to Drive. Overwrite uploads + trashes
-     * the old linkId; Copy uploads a new linkId and leaves the old one.
+     * Synced-photo Copy: after the device copy is saved, uploads it to Drive as a new photo beside the
+     * original, carrying the original's albums and favourite over to it (its labels went onto the device copy).
      *
      * What is uploaded is the device copy just saved at [deviceCopyUri], byte for byte and in its own format,
      * put through the upload strip as a backup of it would be, so its Drive copy holds the device copy's own
      * bytes. A device copy that cannot be read fails the upload, and the normal backup takes the copy then.
      */
-    private suspend fun uploadEditAsCloudReplacement(
+    private suspend fun uploadEditCopy(
         bitmap: Bitmap,
         cloud: CloudPhoto,
-        mode: SaveMode,
         /** Same instant as the device-side insertLocalCopy so both share the `_edit_<ts>` name and
          *  reconcile's byNameAndDate pairs them as Synced. */
         editTimestampMs: Long,
@@ -3282,24 +3378,15 @@ class PhotoEditorViewModel @Inject constructor(
             tempFile = File(cacheDir, "synced_${editTimestampMs}.${type.extension}")
             if (!readFile.renameTo(tempFile)) error("the saved copy could not be staged")
             val tempUri = Uri.fromFile(tempFile)
-            val displayName = when (mode) {
-                SaveMode.Overwrite -> cloud.displayName
-                SaveMode.Copy      -> stamp(cloud.displayName, editTimestampMs, type.extension)
-            }
+            val displayName = stamp(cloud.displayName, editTimestampMs, type.extension)
             // Read the strip settings up front: strip-timestamp must floor the capture time BEFORE it
             // feeds both the LocalMediaItem (Drive captureTime) and the xAttr, matching the backup.
             // Mirror-to-local is unused here (this path only writes the CLOUD copy), so it is ignored.
             val (stripOnUpload, _, stripConfig) = readStripSettings()
-            // A synced source always saves as a Copy (Overwrite is not offered for it), so the edit
-            // inherits the ORIGINAL capture time (same value as the device copy) and the two pair up on
-            // one second and sort together. Under strip-timestamp, floor to now so the cloud metadata
-            // cannot reveal the real shot time; UploadPendingUseCase floors the same way. The Overwrite
-            // branch below is unreachable here and kept only for symmetry with the device-save path.
-            val dateTaken = when {
-                mode == SaveMode.Overwrite -> cloud.captureTime * 1000L
-                stripOnUpload && stripConfig.stripTimestamp -> System.currentTimeMillis()
-                else -> originalCaptureMs
-            }
+            // The copy inherits the ORIGINAL capture time (same value as the device copy), so the two pair up
+            // on one second and sort together. Under strip-timestamp, floor to now so the cloud metadata
+            // cannot reveal the real shot time; UploadPendingUseCase floors the same way.
+            val dateTaken = if (stripOnUpload && stripConfig.stripTimestamp) System.currentTimeMillis() else originalCaptureMs
             // The device copy already carries the original's EXIF. The upload strip settings are honoured
             // on the uploaded bytes, and the surviving GPS/camera are mirrored into the xAttr. The size and
             // the SHA-1 are taken only after the strip (see saveCloud).
@@ -3334,10 +3421,7 @@ class PhotoEditorViewModel @Inject constructor(
             // derived from this same digest, unchanged.
             val hash = finished.sha1
             val newLinkId = cloudRepo.uploadFile(userId, item, hash, tempUri.toString(), xAttr)
-            sourceAlbumLinkId?.let { albumId -> addCopyToSourceAlbum(userId, albumId, newLinkId) }
-            if (mode == SaveMode.Overwrite) {
-                runCatching { cloudRepo.deleteFiles(userId, listOf(cloud.linkId)) }
-            }
+            carryToDriveCopy(userId, cloud, newLinkId, labels = false)
             return CloudUploadResult(newLinkId, hash, deviceSha1, deviceBytes)
         } finally {
             readFile.delete()
@@ -3354,6 +3438,155 @@ class PhotoEditorViewModel @Inject constructor(
         val deviceSha1: String,
         val deviceBytes: Long,
     )
+
+    /**
+     * Replace the original for a photo only in Drive: the edit, in the original's format and with its name,
+     * capture time and EXIF, replaces it through [CloudPhotoReplacement]. Throws when nothing reached Drive,
+     * so the caller keeps the edit in the gallery.
+     */
+    private suspend fun replaceOnDrive(bitmap: Bitmap, photo: CloudPhoto, quality: Int) {
+        val userId = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+        val format = overwriteFormatFor(photo.mimeType, photo.displayName) ?: error("the original's format cannot take the edit")
+        val (stripOnUpload, _, stripConfig) = readStripSettings()
+        val captureMs = photo.captureTime * 1000L
+        val prepare = CloudPhotoReplacement.Prepare { original ->
+            val edited = File(original.parentFile, "${original.name}.edit.${extensionForFormat(format)}")
+            FileOutputStream(edited).use { out -> requireEncoded(bitmap.compress(format, quality, out)) }
+            val originalExif = ExifHelper.readExifSnapshot(original)
+            val finished = finishEditFile(edited) {
+                if (originalExif != null) {
+                    ExifHelper.copyExifPreservingOrientation(originalExif, edited, bitmap.width, bitmap.height)
+                }
+                if (stripOnUpload) {
+                    runCatching { ExifHelper.stripFieldsInPlace(context, Uri.fromFile(edited).toString(), stripConfig) }
+                }
+            }
+            CloudPhotoReplacement.Prepared(
+                file = edited,
+                item = LocalMediaItem(
+                    uri = Uri.fromFile(edited).toString(),
+                    dateTaken = captureMs,
+                    displayName = photo.displayName,
+                    mimeType = mimeForFormat(format),
+                    sizeBytes = finished.sizeBytes,
+                    bucketName = null,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                    duration = 0L,
+                ),
+                xAttr = buildEditXAttr(originalExif, captureMs, bitmap.width, bitmap.height, stripOnUpload, stripConfig),
+                extraTags = photo.tags.filter { it in CompressCloudPhotoUseCase.CARRIED_TAGS }.toSet(),
+            )
+        }
+        val replacement = CloudPhotoReplacement(context, cloudRepo, replaceCarry, linkCheck::isLive)
+        when (val r = replacement.replace(userId, photo, prepare)) {
+            is CloudPhotoReplacement.Result.Success -> Unit
+            CloudPhotoReplacement.Result.Skipped -> error("nothing was uploaded")
+            is CloudPhotoReplacement.Result.Failed -> {
+                val copy = r.copyLinkId ?: throw IOException(r.reason)
+                originalKept(userId, photo, copy, r.carriedOver, r.albumMissed)
+            }
+        }
+    }
+
+    /**
+     * Replace the original for a photo on the device and in Drive, once the device file holds the edit: the
+     * device file's bytes, put through the upload strip, replace the Drive photo, and the device file is
+     * paired to the new one ([WriteSyncedPhotoMetadataUseCase.replaceWithEdit]). A replace that does not land
+     * leaves the device file paired to the original Drive photo, which then keeps the version before the edit.
+     */
+    /** Returns whether the edit replaced the Drive photo. */
+    private suspend fun replaceSyncedOnDrive(bitmap: Bitmap, cloud: CloudPhoto, deviceUri: String): Boolean {
+        val cacheDir = eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context)
+        val at = System.currentTimeMillis()
+        val readFile = File(cacheDir, "replace_$at.part")
+        var tempFile = readFile
+        try {
+            val result = runCatching {
+                val readable = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(deviceUri))
+                context.contentResolver.openInputStream(readable)?.use { input ->
+                    FileOutputStream(readFile).use { input.copyTo(it) }
+                } ?: error("the edited photo could not be read")
+                val deviceBytes = readFile.length()
+                val deviceSha1 = eu.akoos.photos.data.localcrypto.PlainContent.sha1Hex(readFile)
+                val type = savedImageType(readFile) ?: error("the edited photo is not a JPEG, PNG or WebP")
+                tempFile = File(cacheDir, "replace_$at.${type.extension}")
+                if (!readFile.renameTo(tempFile)) error("the edited photo could not be staged")
+                val (stripOnUpload, _, stripConfig) = readStripSettings()
+                val originalExif = ExifHelper.readExifSnapshot(context, deviceUri)
+                val finished = finishEditFile(tempFile) {
+                    if (stripOnUpload) {
+                        runCatching {
+                            ExifHelper.stripFieldsInPlace(context, Uri.fromFile(tempFile).toString(), stripConfig, announce = false)
+                        }
+                    }
+                }
+                val captureMs = cloud.captureTime * 1000L
+                syncedReplace.replaceWithEdit(
+                    cloud, deviceUri,
+                    WriteSyncedPhotoMetadataUseCase.EditedUpload(
+                        file = tempFile,
+                        item = LocalMediaItem(
+                            uri = Uri.fromFile(tempFile).toString(),
+                            dateTaken = captureMs,
+                            displayName = cloud.displayName,
+                            mimeType = type.mimeType,
+                            sizeBytes = finished.sizeBytes,
+                            bucketName = null,
+                            width = bitmap.width,
+                            height = bitmap.height,
+                            duration = 0L,
+                        ),
+                        xAttr = buildEditXAttr(originalExif, captureMs, bitmap.width, bitmap.height, stripOnUpload, stripConfig),
+                        sha1 = finished.sha1,
+                        deviceSha1 = deviceSha1,
+                        deviceSizeBytes = deviceBytes,
+                    ),
+                )
+            }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            return syncedReplaceSettled(result.getOrNull(), cloud)
+        } finally {
+            readFile.delete()
+            tempFile.delete()
+        }
+    }
+
+    /** Tells the user how a synced replace ended when it did not land, and returns whether it landed: [result]
+     *  null is a failure before it ran. */
+    private suspend fun syncedReplaceSettled(result: WriteSyncedPhotoMetadataUseCase.Result?, cloud: CloudPhoto): Boolean {
+        val failed = when (result) {
+            WriteSyncedPhotoMetadataUseCase.Result.Success, WriteSyncedPhotoMetadataUseCase.Result.NothingToDo -> return true
+            is WriteSyncedPhotoMetadataUseCase.Result.Failed -> result
+            null -> null
+        }
+        val copy = failed?.copyLinkId
+        val userId = accountManager.getPrimaryUserId().first()
+        if (copy != null && userId != null) {
+            originalKept(userId, cloud, copy, carriedOver = false, albumMissed = failed?.albumMissed == true)
+        } else {
+            // The device file holds the edit; Drive keeps the version before it.
+            editUploadNotifier.notifyFailed(keptOnDevice = true)
+        }
+        return false
+    }
+
+    /**
+     * A replace whose Drive copy is up but whose original stays (the copy missed an album, or the trash was
+     * refused): the copy is kept as a copy of the original. One that has not taken the original's favourite
+     * and labels yet gets them now, and the user is told the original was kept.
+     */
+    private suspend fun originalKept(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        carriedOver: Boolean,
+        albumMissed: Boolean,
+    ) {
+        EditorSavedCopies.record(setOf(original.linkId), copyLinkId, copyIsLocal = false)
+        if (!carriedOver) copyCarry.toDriveCopy(userId, original, copyLinkId, sourceAlbumLinkId)
+        editUploadNotifier.notifyOriginalKept(albumMissed)
+    }
 
     /**
      * Appends a "_edit_<ts>" suffix to the filename. Pass the SAME [atMs] to the device + cloud

@@ -58,6 +58,9 @@ import eu.akoos.photos.data.crypto.DriveCryptoHelper
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumShareLink
+import eu.akoos.photos.domain.entity.LinkRole
+import eu.akoos.photos.domain.entity.PhotoPublicLink
+import eu.akoos.photos.domain.entity.PublicLinkRules
 import eu.akoos.photos.domain.entity.PendingInvitation
 import eu.akoos.photos.domain.entity.ShareExternalInvitation
 import eu.akoos.photos.domain.entity.ShareInvitation
@@ -331,26 +334,41 @@ class AlbumSharingService @Inject constructor(
     }
 
     /**
-     * Reassembles the full openable public link for an existing/refetched share-URL item by
-     * re-deriving the #fragment: a random-password link's password lives in the fragment, which
-     * the bare PublicUrl omits, so we decrypt the stored password with the user's address key.
-     * Legacy links (Flags=0) and links with no stored password return the bare URL. Decrypt-only.
+     * Reassembles the full openable public link for an existing/refetched share-URL item. The
+     * generated half of the link password rides in the #fragment, which the bare PublicUrl omits,
+     * so the stored password is decrypted with the user's address key; a custom password never
+     * goes into the URL (see [PublicLinkRules.fragmentOf]). Decrypt-only.
      */
-    private suspend fun fullPublicLink(userId: UserId, dto: eu.akoos.photos.data.api.dto.ShareUrlDto): String {
+    private suspend fun fullPublicLink(userId: UserId, dto: eu.akoos.photos.data.api.dto.ShareUrlDto): String =
+        describePublicLink(userId, dto).url
+
+    private suspend fun describePublicLink(
+        userId: UserId,
+        dto: eu.akoos.photos.data.api.dto.ShareUrlDto,
+    ): PhotoPublicLink {
         val baseUrl = dto.publicUrl ?: "https://drive.proton.me/urls/${dto.token}"
+        val flags = dto.flags ?: 0L
+        val describe = { password: String? ->
+            val fragment = password?.let { PublicLinkRules.fragmentOf(flags, it) }
+            PhotoPublicLink(
+                url = if (fragment.isNullOrEmpty()) baseUrl else "$baseUrl#$fragment",
+                hasCustomPassword = PublicLinkRules.hasCustomPassword(flags),
+                expiresAt = PublicLinkRules.fromServerSeconds(dto.expirationTime),
+                role = LinkRole.fromPermissions(dto.permissions),
+                canUpdate = password != null && PublicLinkRules.generatedPartOf(flags, password) != null,
+            )
+        }
         val encryptedPassword = dto.encryptedUrlPassword
-        // Only Flags with the random-password bit (==2) carry a fragment; Flags==0 is legacy.
-        val isLegacy = (dto.flags ?: 0L) == 0L
-        if (isLegacy || encryptedPassword.isNullOrBlank()) return baseUrl
+        if (flags == 0L || encryptedPassword.isNullOrBlank()) return describe(null)
         val password = runCatching {
             cryptoHelper.decryptUrlPassword(userId, encryptedPassword)
         }.getOrElse { e ->
-            // Password from another address we can't open — fall back to the bare URL.
+            // Password from another address we cannot open: fall back to the bare URL.
             // The share token is a capability secret, so it stays out of the log line.
-            Log.w(TAG, "fullPublicLink: URL password decrypt failed — returning bare URL: ${e.message}")
-            return baseUrl
+            Log.w(TAG, "describePublicLink: URL password decrypt failed, returning bare URL: ${e.message}")
+            return describe(null)
         }
-        return "$baseUrl#$password"
+        return describe(password)
     }
 
     /**
@@ -433,7 +451,7 @@ class AlbumSharingService @Inject constructor(
      * shared by link (no share, or a share with no URL). Read-only — no share or URL is
      * created here.
      */
-    suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): PhotoPublicLink? = withContext(Dispatchers.IO) {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
         val photoLinkDetails = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(photoLinkId))[photoLinkId]
@@ -445,12 +463,12 @@ class AlbumSharingService @Inject constructor(
             }.shareUrls
         }.getOrDefault(emptyList())
         val first = urls.firstOrNull() ?: return@withContext null
-        fullPublicLink(userId, first)
+        describePublicLink(userId, first)
     }
 
     /**
      * Stops sharing a single photo by link: deletes every public URL on the share, then the
-     * share itself. Each step is wrapped independently; "already gone" is treated as success.
+     * share itself when nobody else is on it. Each step is wrapped independently; "already gone" is treated as success.
      * Only share metadata is removed — the photo's content blocks and revision are untouched.
      */
     suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String): Unit = withContext(Dispatchers.IO) {
@@ -483,7 +501,25 @@ class AlbumSharingService @Inject constructor(
             }
         }
 
-        // 2. Delete the share, wrapped independently from the URL deletes above.
+        // 2. Delete the share only when nobody else is on it: a photo shared with people (the
+        // desktop invites to a photo) keeps them when its link is switched off. A share whose
+        // people could not be read is kept too.
+        val members = runCatching {
+            semaphore.withPermit { manager.invoke { getShareMembers(shareId) }.valueOrThrow }.members
+        }
+        val invitations = runCatching {
+            semaphore.withPermit { manager.invoke { listShareInvitations(shareId) }.valueOrThrow }.invitations
+        }
+        val externalInvitations = runCatching {
+            semaphore.withPermit { manager.invoke { listExternalInvitations(shareId) }.valueOrThrow }.externalInvitations
+        }
+        val nobodyElse = members.getOrNull()?.isEmpty() == true &&
+            invitations.getOrNull()?.isEmpty() == true &&
+            externalInvitations.getOrNull()?.isEmpty() == true
+        if (!nobodyElse) {
+            Log.w(TAG, "revokePhotoShareLink: keeping share $shareId, it has people on it or they could not be read")
+            return@withContext
+        }
         runCatching {
             semaphore.withPermit {
                 manager.invoke { deleteShare(shareId) }.valueOrThrow
@@ -494,34 +530,46 @@ class AlbumSharingService @Inject constructor(
         }
     }
 
+    /** Sets ([password] non-blank) or clears the custom password on a photo's public link. */
+    suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): PhotoPublicLink =
+        updatePhotoLink(userId, photoLinkId, PhotoLinkChange.Password(password?.takeIf { it.isNotBlank() }))
+
+    /** Sets ([expiresAt] in epoch ms) or clears (null) the expiry of a photo's public link. */
+    suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?): PhotoPublicLink =
+        updatePhotoLink(userId, photoLinkId, PhotoLinkChange.Expiration(expiresAt))
+
+    private sealed interface PhotoLinkChange {
+        data class Password(val custom: String?) : PhotoLinkChange
+        data class Expiration(val expiresAt: Long?) : PhotoLinkChange
+    }
+
     /**
-     * Sets or clears the custom password on a single photo's public link, returning the new
-     * full link string. Blank/null [password] → random-password link (Flags=2) with the
-     * password in the #fragment; non-blank → custom-password link (Flags=1), bare URL (the
-     * recipient types it). The share session key is recovered via bootstrap and the SRP
-     * verifier/salts re-derived from the password. Only share metadata is touched.
+     * Changes one setting of a photo's public link. The PUT rewrites every setting at once (the
+     * Drive SDK's `updateURLAccess` payload), so the others are read off the link and sent back.
+     * The generated half of the password is kept, so the URL stays the same; a legacy link
+     * (no 12-character generated part) gets a new one, and with it a new URL. Only share
+     * metadata is touched.
      */
-    suspend fun setPhotoLinkPassword(
+    private suspend fun updatePhotoLink(
         userId: UserId,
         photoLinkId: String,
-        password: String?,
-    ): String = withContext(Dispatchers.IO) {
+        change: PhotoLinkChange,
+    ): PhotoPublicLink = withContext(Dispatchers.IO) {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
         val signingKey = cryptoHelper.getAddressSigningKey(userId)
 
         val photoLinkDetails = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(photoLinkId))[photoLinkId]
-            ?: error("Photo $photoLinkId not found while updating share-link password")
+            ?: error("Photo $photoLinkId not found while updating its public link")
         val shareId = photoLinkDetails.sharing?.shareId
-            ?: error("Photo $photoLinkId has no share — create a public link before setting a password")
+            ?: error("Photo $photoLinkId has no share; create a public link first")
         val shareUrl = runCatching {
             semaphore.withPermit { manager.invoke { getShareUrls(shareId) }.valueOrThrow }.shareUrls
         }.getOrDefault(emptyList()).firstOrNull()
-            ?: error("Share $shareId has no public URL — create a public link before setting a password")
+            ?: error("Share $shareId has no public URL; create a public link first")
         val shareUrlId = shareUrl.shareUrlId
             ?: error("Share URL on share $shareId is missing its ShareURLID")
 
-        // Recover the share's passphrase session key to re-wrap under the new salted URL password.
         val bootstrap = semaphore.withPermit {
             manager.invoke { getShareBootstrap(shareId) }.valueOrThrow
         }
@@ -529,21 +577,33 @@ class AlbumSharingService @Inject constructor(
             ?: error("Share $shareId has no Passphrase — cannot rebuild the URL password")
         val shareSessionKey = cryptoHelper.decryptSharePassphraseSessionKey(userId, passphraseArmored)
 
+        val oldFlags = shareUrl.flags ?: 0L
+        val oldPassword = shareUrl.encryptedUrlPassword?.takeIf { it.isNotBlank() }
+            ?.let { cryptoHelper.decryptUrlPassword(userId, it) }
+            .orEmpty()
+        // A legacy link is replaced rather than changed, as the Drive SDK does: it gets a new
+        // generated password, so a new URL, and keeps none of its old settings.
+        val kept = PublicLinkRules.generatedPartOf(oldFlags, oldPassword)
+        val generated = kept ?: cryptoHelper.generateRandomUrlPassword()
+        val custom = when (change) {
+            is PhotoLinkChange.Password -> change.custom
+            is PhotoLinkChange.Expiration -> if (kept != null) PublicLinkRules.customPartOf(oldFlags, oldPassword) else null
+        }
+        val expiresAt = when (change) {
+            is PhotoLinkChange.Expiration -> change.expiresAt
+            is PhotoLinkChange.Password -> if (kept != null) PublicLinkRules.fromServerSeconds(shareUrl.expirationTime) else null
+        }
+        val permissions = LinkRole.fromPermissions(shareUrl.permissions).permissions
+
         val sessionId = sessionProvider.getSessionId(userId)
         val modulus = authRepository.randomModulus(sessionId)
-
-        // Custom (1) when a password is given; random (2) when clearing it (a fresh password
-        // is minted so a previously-shared link's old fragment stops working).
-        val custom = !password.isNullOrBlank()
-        val effectivePassword = if (custom) password!! else cryptoHelper.generateRandomUrlPassword()
-        val flags = if (custom) 1L else 2L
         val pkg = cryptoHelper.buildShareUrlCryptoPackageFromPassword(
             addressPublicKeyArmored = signingKey.publicKeyArmored,
             shareSessionKey = shareSessionKey,
             modulus = modulus.modulus,
             modulusId = modulus.modulusId,
-            password = effectivePassword,
-            flags = flags,
+            password = generated + custom.orEmpty(),
+            flags = PublicLinkRules.flagsFor(custom),
         )
 
         val resp = semaphore.withPermit {
@@ -553,6 +613,9 @@ class AlbumSharingService @Inject constructor(
                     shareUrlId,
                     UpdateShareUrlRequest(
                         flags = pkg.flags,
+                        permissions = permissions,
+                        expirationTime = PublicLinkRules.toServerSeconds(expiresAt),
+                        maxAccesses = 0L,
                         sharePassphraseKeyPacket = pkg.sharePassphraseKeyPacketBase64,
                         encryptedUrlPassword = pkg.encryptedUrlPassword,
                         urlPasswordSalt = pkg.urlPasswordSalt,
@@ -566,8 +629,12 @@ class AlbumSharingService @Inject constructor(
         val baseUrl = resp.shareUrl?.publicUrl
             ?: shareUrl.publicUrl
             ?: "https://drive.proton.me/urls/${resp.shareUrl?.token ?: shareUrl.token}"
-        // Custom-password link → bare URL; random link → append the #fragment.
-        if (custom) baseUrl else "$baseUrl#${pkg.urlPassword}"
+        PhotoPublicLink(
+            url = "$baseUrl#$generated",
+            hasCustomPassword = custom != null,
+            expiresAt = expiresAt,
+            role = LinkRole.fromPermissions(permissions),
+        )
     }
 
     /**
@@ -1010,32 +1077,22 @@ class AlbumSharingService @Inject constructor(
      * `drive/photos/albums/shared-with-me`, the only endpoint that reliably returns
      * Photos-album member-shares (`drive/v2/sharedwithme` excludes album-type shares). The v2
      * feed is used as a backup, merged + de-duplicated by linkId.
+     *
+     * The cached shared rows follow the answer through [refreshSharedAlbumCache]: a complete listing,
+     * empty included, drops the albums it no longer returned; a partial one drops nothing; one that read
+     * no feed throws and leaves the cache as it was.
      */
     suspend fun loadSharedWithMeAlbums(userId: UserId): List<Album> = withContext(Dispatchers.IO) {
-        val result = sdkRouting.run(
-            eu.akoos.photos.data.sdk.SdkRoute.SHARED,
-            viaSdk = { listSharedWithMeViaSdk(userId) },
-        ) { listSharedWithMeOwnPath(userId) }
-
-        // Persist alongside the owned albums so the add-to-album picker can offer the ones this
-        // user may contribute to without a network round trip. Both statements are scoped to
-        // shared rows, so an owned album is never touched here, just as the owned refresh no
-        // longer evicts these. Best-effort for the same reason the owned path is: the cache is a
-        // performance optimisation and the caller already holds the real answer.
-        runCatching {
-            val now = System.currentTimeMillis()
-            cloudAlbumDao.upsertAll(result.map { eu.akoos.photos.data.db.entity.CloudAlbumEntity.fromDomain(it, now) })
-            // An empty list is not evidence that the user has none: a refresh whose feeds all
-            // failed reports the same empty result, and SQLite reads `NOT IN ()` as true for every
-            // row, so the prune would clear the whole cache on a bad network. Pruning only against
-            // a non-empty answer costs a stale row until the next refresh that actually read
-            // something, which is the cheaper of the two mistakes.
-            if (result.isNotEmpty()) cloudAlbumDao.deleteSharedWhereNotIn(result.map { it.linkId })
-        }.onFailure { e ->
-            Log.w(TAG, "loadSharedWithMeAlbums: cache persist failed (${e.message}), in-memory result still returned")
+        refreshSharedAlbumCache(
+            cloudAlbumDao,
+            listingStartedMs = System.currentTimeMillis(),
+            dropAlbum = { linkId -> albumCacheCleanup.dropCachedAlbum(userId, linkId) },
+        ) {
+            sdkRouting.run(
+                eu.akoos.photos.data.sdk.SdkRoute.SHARED,
+                viaSdk = { SharedAlbumListing.Complete(listSharedWithMeViaSdk(userId)) },
+            ) { listSharedWithMeOwnPath(userId) }
         }
-
-        result
     }
 
     /** The shared-with-me list through the SDK, named and pictured the way the app's own listing does it. */
@@ -1060,10 +1117,14 @@ class AlbumSharingService @Inject constructor(
     }
 
     /** The app's own shared-with-me listing: the Photos album feed, then the v2 shared-with-me feed as a backup. */
-    private suspend fun listSharedWithMeOwnPath(userId: UserId): List<Album> {
+    private suspend fun listSharedWithMeOwnPath(userId: UserId): SharedAlbumListing {
         val manager = apiProvider.get<DriveApiService>(userId)
         val result = mutableListOf<Album>()
         val seenLinkIds = mutableSetOf<String>()
+        // Each step that loses albums the server listed is recorded, so a prune never runs on a
+        // listing that only looks complete.
+        val failures = mutableListOf<SharedListingFailure>()
+        var feedsAnswered = 0
         // Resolved once for the whole walk: every share bootstrap below carries the caller's own
         // membership rows, and the address is what identifies which row is ours when an invitation
         // went to more than one of the user's addresses.
@@ -1090,12 +1151,14 @@ class AlbumSharingService @Inject constructor(
                 photosEndpointPages++
                 Log.d(TAG, "loadSharedWithMeAlbums: photos endpoint page=$photosEndpointPages albums=${response.albums.size} more=${response.more} anchor=${response.anchorId}")
                 albumStubs.addAll(response.albums)
-                anchorId = if (response.more) response.anchorId else null
+                anchorId = nextAlbumPageAnchor(response.more, response.anchorId)
             } while (anchorId != null)
+            feedsAnswered++
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             // Don't fail the whole call if the Photos endpoint hiccups — let the v2 backup run.
             Log.w(TAG, "loadSharedWithMeAlbums: drive/photos/albums/shared-with-me failed: ${e.message}", e)
+            failures += SharedListingFailure("photos feed", e)
         }
         Log.d(TAG, "loadSharedWithMeAlbums: photos endpoint total stubs=${albumStubs.size}")
 
@@ -1121,6 +1184,7 @@ class AlbumSharingService @Inject constructor(
                 continue
             }
 
+            val stubLinkIds = stubs.mapTo(HashSet()) { it.linkId }
             try {
                 // v1 bootstrap (`drive/shares/{id}`), not v2 — v2 404s for freshly created
                 // album sub-shares while v1 resolves both.
@@ -1131,6 +1195,7 @@ class AlbumSharingService @Inject constructor(
                 val sharePassphraseArmored = shareDetails.passphrase
                 if (shareKeyArmored == null || sharePassphraseArmored == null) {
                     Log.w(TAG, "loadSharedWithMeAlbums: share $shareId returned without Key/Passphrase — dropping ${stubs.size} stub(s). creator=${shareDetails.creator}")
+                    failures += SharedListingFailure("share $shareId", IllegalStateException("share returned without its key"), stubLinkIds)
                     continue
                 }
 
@@ -1139,6 +1204,7 @@ class AlbumSharingService @Inject constructor(
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: share key decrypt failed shareId=$shareId: ${e.message}", e)
+                    failures += SharedListingFailure("share $shareId key", e, stubLinkIds)
                     continue
                 }
                 Log.d(TAG, "loadSharedWithMeAlbums: shareKey decrypted for shareId=$shareId, processing ${stubs.size} stub(s)")
@@ -1209,6 +1275,7 @@ class AlbumSharingService @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "loadSharedWithMeAlbums: failed for shareId=$shareId: ${e.message}", e)
+                failures += SharedListingFailure("share $shareId", e, stubLinkIds)
             }
         }
 
@@ -1240,11 +1307,13 @@ class AlbumSharingService @Inject constructor(
                         it.shareTargetType in acceptedTargetTypes && it.linkId !in seenLinkIds
                     },
                 )
-                swmAnchor = if (resp.more) resp.anchorId else null
+                swmAnchor = nextAlbumPageAnchor(resp.more, resp.anchorId)
             } while (swmAnchor != null)
+            feedsAnswered++
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "loadSharedWithMeAlbums: drive/v2/sharedwithme backup failed: ${e.message}", e)
+            failures += SharedListingFailure("shared-with-me feed", e)
         }
         Log.d(TAG, "loadSharedWithMeAlbums: v2 backup raw=$v2RawTotal filteredAlbumOnly=${sharedLinks.size}")
 
@@ -1255,13 +1324,18 @@ class AlbumSharingService @Inject constructor(
                 val shareDetails = semaphore.withPermit {
                     manager.invoke { getShareBootstrap(link.shareId) }.valueOrThrow
                 }
-                val shareKeyArmored = shareDetails.key ?: continue
-                val sharePassphraseArmored = shareDetails.passphrase ?: continue
+                val shareKeyArmored = shareDetails.key
+                val sharePassphraseArmored = shareDetails.passphrase
+                if (shareKeyArmored == null || sharePassphraseArmored == null) {
+                    failures += SharedListingFailure("share ${link.shareId}", IllegalStateException("share returned without its key"), setOf(link.linkId))
+                    continue
+                }
                 val shareKeyBytes = try {
                     cryptoHelper.decryptExternalShareKey(userId, shareKeyArmored, sharePassphraseArmored)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: v2 share key decrypt failed: ${e.message}")
+                    failures += SharedListingFailure("share ${link.shareId} key", e, setOf(link.linkId))
                     continue
                 }
                 val linkDetails = try {
@@ -1271,6 +1345,7 @@ class AlbumSharingService @Inject constructor(
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.w(TAG, "loadSharedWithMeAlbums: v2 link fetch failed: ${e.message}")
+                    failures += SharedListingFailure("link ${link.linkId}", e, setOf(link.linkId))
                     null
                 }
                 var decryptedName: String? = null
@@ -1312,11 +1387,12 @@ class AlbumSharingService @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "loadSharedWithMeAlbums: v2 failed for ${link.linkId}: ${e.message}")
+                failures += SharedListingFailure("link ${link.linkId}", e, setOf(link.linkId))
             }
         }
 
-        Log.d(TAG, "loadSharedWithMeAlbums: DONE — photosStubs=${albumStubs.size} afterPhotosDecrypt=$resultsAfterPhotosEndpoint v2AlbumRaw=${sharedLinks.size} finalTotal=${result.size}")
-        return result
+        Log.d(TAG, "loadSharedWithMeAlbums: DONE: photosStubs=${albumStubs.size} afterPhotosDecrypt=$resultsAfterPhotosEndpoint v2AlbumRaw=${sharedLinks.size} finalTotal=${result.size} failures=${failures.size}")
+        return sharedAlbumListingOf(result, feedsAnswered, failures)
     }
 
     /**

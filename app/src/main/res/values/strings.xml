@@ -194,7 +194,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Couldn\'t load the image</string>
-    <string name="editor_saved_as_copy">Saved a copy to Photos for Proton</string>
+    <string name="editor_saved_as_copy">Saved as a copy</string>
+    <string name="editor_save_as_copy">Save as copy</string>
+    <string name="editor_replace_original">Replace the original</string>
+    <string name="editor_replaced">Original replaced</string>
+    <string name="editor_replace_kept_title">Original kept</string>
+    <string name="editor_replace_kept_original">Saved as a copy. The original was kept because it could not be added to every album.</string>
+    <string name="editor_replace_kept_not_replaced">Saved as a copy. The original was kept because it could not be replaced.</string>
+    <string name="editor_video_replace_coerced_to_copy">This video format can\'t be replaced. The edit was saved as an MP4 copy and the original was kept.</string>
     <string name="editor_external_load_error">Couldn\'t open that file</string>
     <string name="editor_saved_as_copy_toast">Original is read-only, saved as a copy to your gallery</string>
     <string name="editor_overwrite_coerced_to_copy">This file format can\'t be overwritten in place. The original was kept and the edit was saved as a new JPEG copy.</string>
@@ -203,6 +210,8 @@
     <string name="editor_error_not_signed_in">You\'re not signed in</string>
     <string name="editor_error_download_failed">Couldn\'t download the image</string>
     <string name="editor_error_decode_failed">Couldn\'t decode the image</string>
+    <string name="editor_error_raw_unsupported">Camera RAW photos cannot be edited.</string>
+    <string name="viewer_full_size_unavailable">Full size cannot be shown</string>
     <string name="editor_error_low_memory">Not enough memory to process this. Try closing other apps or using a smaller file.</string>
     <string name="editor_auto_fix">Auto-fix</string>
     <string name="editor_crop_free">Free</string>
@@ -298,19 +307,6 @@
     <string name="editor_export_size">Size</string>
     <string name="editor_export_size_full">Full</string>
     <string name="editor_export_quality">Quality %1$d</string>
-    <string name="editor_save_as_new_copy">Save as new copy</string>
-    <string name="editor_save_sheet_cloud">Choose how to save the edited photo to your Drive.</string>
-    <string name="editor_save_sheet_synced">Choose how to save the edited photo. Backed-up originals stay in Drive.</string>
-    <string name="editor_save_sheet_device">Choose how to save the edited photo to your device.</string>
-    <string name="editor_save_sheet_cloud_video">Choose how the edit lands back in your Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Choose how to save the edited video. Backed-up originals stay in Drive.</string>
-    <string name="editor_save_sheet_device_video">Choose how to save the edited video to your device.</string>
-    <string name="editor_save_copy_subtitle_cloud">Uploads as a new photo. The original stays in Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Uploads as a new file in Proton Drive. Keeps the original.</string>
-    <string name="editor_save_copy_subtitle_synced">Creates a new file in your gallery AND uploads a paired copy to Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Creates a new file in your gallery.</string>
-    <string name="editor_save_overwrite">Overwrite original</string>
-    <string name="editor_save_overwrite_subtitle_device">Replaces the original in your gallery.</string>
     <string name="editor_saving">Saving…</string>
     <string name="editor_please_wait">Please wait…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -376,8 +372,6 @@
     <string name="share_with_people">Share with people</string>
     <string name="share_with_people_desc">Add to a shared album</string>
     <string name="share_public_link">Public link</string>
-    <string name="share_create_link">Create public link</string>
-    <string name="share_upload_create_link">Back up &amp; create link</string>
     <string name="share_link_busy">Working…</string>
     <string name="share_copy_link">Copy link</string>
     <string name="share_remove_link">Remove link</string>
@@ -386,16 +380,37 @@
     <string name="share_link_failed">Couldn\'t create the public link</string>
     <string name="share_public_link_desc">Anyone with the link can view</string>
     <string name="share_manage_link_title">Public link</string>
-    <string name="share_manage_link_explainer">Create a link anyone can open to view this photo. You can add a password or remove the link at any time.</string>
-    <string name="share_require_password">Require a password</string>
-    <string name="share_require_password_desc">Recipients must enter it to open the link</string>
-    <string name="share_password_hint">Enter a password</string>
-    <string name="share_set_password">Set password</string>
-    <string name="share_update_password">Update</string>
     <string name="share_password_set">Password updated</string>
     <string name="share_password_removed">Password removed</string>
     <string name="share_password_failed">Couldn\'t update the password</string>
     <string name="share_retry">Try again</string>
+    <string name="share_e2e">Sharing is end-to-end encrypted</string>
+    <string name="share_link_active">Active</string>
+    <string name="share_link_inactive">Not active</string>
+    <string name="share_link_anyone">Anyone on the Internet with the link</string>
+    <string name="share_link_role_view">Can view</string>
+    <string name="share_link_role_edit">Can edit</string>
+    <string name="share_password_label">Password</string>
+    <string name="share_password_on">Required to open</string>
+    <string name="share_password_none">Not set</string>
+    <string name="share_password_placeholder">New password</string>
+    <string name="share_password_too_long">A password can be at most 50 characters.</string>
+    <string name="share_expiry_label">Expires</string>
+    <string name="share_expiry_never">Never</string>
+    <string name="share_expiry_range">Pick a day from tomorrow up to 90 days ahead.</string>
+    <string name="share_action_remove">Remove</string>
+    <string name="share_action_change">Change</string>
+    <string name="share_action_add">Add</string>
+    <string name="share_action_set">Set</string>
+    <string name="share_action_save">Save</string>
+    <string name="share_copied">Copied</string>
+    <string name="share_link_update_failed">Could not update sharing</string>
+    <string name="share_album_invite_only">Albums are shared by invitation, not by a public link.</string>
+    <string name="share_remove_link_title">Remove the link?</string>
+    <string name="share_remove_link_message">The link stops working for everyone who has it. People invited by email keep their access.</string>
+    <string name="share_replace_link_title">Replace the link?</string>
+    <string name="share_replace_link_message">This link is too old to be changed, so saving replaces it with a new one at a different address. The old link stops working for everyone who has it, and its password is cleared. The new link goes to your clipboard.</string>
+    <string name="share_replace_link_confirm">Replace link</string>
     <string name="gallery_download_selected">Download selected</string>
     <string name="gallery_download_done">Downloaded %1$d photos</string>
     <string name="gallery_download_done_singular">Downloaded 1 photo</string>
@@ -825,6 +840,24 @@
     <string name="settings_face_section">Recognized faces</string>
     <string name="settings_face_maintenance">Maintenance</string>
     <string name="settings_face_excluded">Excluded faces</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Looked at %1$s of %2$s photos. %3$s waits for another try.</item>
+        <item quantity="other">Looked at %1$s of %2$s photos. %3$s wait for another try.</item>
+    </plurals>
+    <string name="unreadable_files_title">Files that could not be read</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s file</item>
+        <item quantity="other">%1$s files</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">No picture to read in this video</string>
+    <string name="unreadable_reason_too_large">Too large to read here</string>
+    <string name="unreadable_reason_undecodable">Could not be decoded</string>
+    <string name="unreadable_reason_waits_connection">Waits for the connection</string>
+    <string name="unreadable_reason_unreadable">Could not be read</string>
+    <string name="unreadable_state_waiting">Waits for another try</string>
+    <string name="unreadable_state_skipped">Skipped</string>
+    <string name="unreadable_skip">Skip</string>
+    <string name="unreadable_try_again">Try again</string>
     <string name="face_excluded_empty">Nothing is hidden or excluded. People you hide, and faces you mark as not this person or as not a person, appear here so you can bring them back.</string>
     <string name="face_excluded_not_person_section">Not this person: %1$s</string>
     <string name="face_excluded_undo">Undo</string>
@@ -1109,6 +1142,10 @@
         <item quantity="one">Added to album. %1$d more photo will join once it finishes uploading</item>
         <item quantity="other">Added to album. %1$d more photos will join once they finish uploading</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d already in the album</item>
+        <item quantity="other">%1$d already in the album</item>
+    </plurals>
     <!-- Labels on the selection drawer's action rows. Each one names what the tap does, and the
          viewer's own menu draws the same rows from here, so one action reads the same everywhere. -->
     <string name="sel_label_back_up">Back up</string>
@@ -1300,6 +1337,11 @@
     <string name="import_failed_hint_resume">Pick the zip or folder again. It continues where it stopped.</string>
     <string name="import_failed_hint_archive">Try downloading that part of the export again.</string>
     <string name="import_review_partial">%1$s Only part of the export is listed below. Import these, then pick the zip or folder again to add the rest.</string>
+    <string name="import_review_cut_short">This zip is cut short: its end is missing, so not every photo is in it. Download it again to get the rest.</string>
+    <plurals name="import_review_unreadable">
+        <item quantity="one">%1$d photo or video in the export could not be read and is left out.</item>
+        <item quantity="other">%1$d photos or videos in the export could not be read and are left out.</item>
+    </plurals>
     <string name="import_scan_bytes">Reading the export: %1$s of %2$s</string>
     <string name="import_scan_notification">Reading the export: %1$d%%</string>
     <string name="import_resuming">Continuing where it stopped</string>
@@ -1379,6 +1421,35 @@
     <string name="albums_delete_would_lose_title">Some photos live only here</string>
     <string name="albums_delete_would_lose_body">People you shared this album with added photos that are not in your library. Deleting the album deletes those photos as well.</string>
     <string name="albums_delete_would_lose_action">Delete anyway</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Delete %d album?</item>
+        <item quantity="other">Delete %d albums?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">The albums will be deleted and cannot be restored. Photos in your timeline are kept.</string>
+    <string name="albums_bulk_delete_message_one">The album will be deleted and cannot be restored. Photos in your timeline are kept.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album deleted</item>
+        <item quantity="other">%d albums deleted</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%1$d of %2$d albums deleted</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Hide %d album?</item>
+        <item quantity="other">Hide %d albums?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">The albums and their photos leave every other view and open only from Hidden. Nothing changes on Proton Drive.</string>
+    <string name="albums_bulk_hide_message_one">The album and its photos leave every other view and open only from Hidden. Nothing changes on Proton Drive.</string>
+    <string name="albums_bulk_hide_label">Hide</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album hidden</item>
+        <item quantity="other">%d albums hidden</item>
+    </plurals>
+    <string name="albums_bulk_partial">%1$d of %2$d albums done</string>
+    <string name="albums_bulk_stranded_title">Some photos are only in these albums</string>
+    <string name="albums_bulk_stranded_body">People you shared these albums with added photos that are not in your library. Deleting the albums deletes those photos as well.</string>
     <string name="albums_renamed_to">Renamed to \"%1$s\"</string>
     <string name="folder_rename">Rename folder</string>
     <string name="folder_renamed">Renamed to \"%1$s\"</string>
@@ -1733,12 +1804,11 @@
     <string name="viewer_view_panorama">View panorama</string>
     <string name="viewer_exit_panorama">Exit</string>
     <string name="motion_photo_play_failed">Could not play this motion photo.</string>
-    <string name="viewer_video_play_failed">This video can\'t be played</string>
+    <string name="viewer_video_unplayable">This video format cannot be played here. Download it to watch in another player.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Trim</string>
     <string name="video_editor_rotate">Rotate</string>
-    <string name="video_editor_save_copy">Save as copy</string>
     <string name="video_editor_crop">Crop</string>
     <string name="video_editor_audio">Music</string>
     <string name="video_editor_add_music">Add music</string>
@@ -1780,6 +1850,10 @@
     <string name="calendar_title">Calendar</string>
     <string name="calendar_search_placeholder">Search by month, year, or description</string>
     <string name="calendar_search_cd">Search calendar</string>
+    <string name="calendar_layout_month">Month by month</string>
+    <string name="calendar_layout_scroll">All months in one scroll</string>
+    <string name="calendar_prev_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
     <string name="day_detail_description_hint">Add a note about this day</string>
     <string name="day_detail_edit_description_title">Edit description</string>
     <string name="day_detail_save">Save</string>
@@ -1928,7 +2002,7 @@
     <string name="rename_sheet_option_local_subtitle">Updates the file in place on your device.</string>
     <string name="rename_sheet_option_copy_title">Save as copy</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Uploads as a new photo. The original stays in Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Creates a new file in Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Creates a new file in the camera folder.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Creates a second copy in Hidden Photos.</string>
     <string name="save_to_library_confirm_title">Save to my library</string>
     <string name="save_to_library_confirm_body_fmt">Copying %1$d items into your library. They\'ll appear in your Photos as soon as the copy finishes.</string>
@@ -2121,6 +2195,7 @@
     <string name="label_section_title">Labels</string>
     <string name="label_add_hint">Add a label</string>
     <string name="label_remove_cd">Remove label %1$s</string>
+    <string name="search_name_remove_cd">Remove file name %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d of %2$d label</item>
         <item quantity="other">%1$d of %2$d labels</item>
@@ -2535,6 +2610,8 @@
     <string name="collage_bg_blur">Blur</string>
     <string name="collage_drop_remove">Release to remove from the collage</string>
     <string name="collage_trim_for_grid">Remove %1$d to switch to a grid layout</string>
+    <string name="collage_corners">Corners</string>
+    <string name="collage_size">Size</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Make GIF</string>
     <string name="gif_maker_title">GIF maker</string>
@@ -2657,7 +2734,7 @@
     <string name="whats_new_260_duplicates_title">Duplicate review</string>
     <string name="whats_new_260_duplicates_body">Pinch, drag or double tap to enlarge a copy up to 6x before you decide what to delete. “Delete group” selects every copy of a group at once.</string>
     <string name="whats_new_260_intro_title">Includes earlier test builds</string>
-    <string name="whats_new_260_intro_body">This build also contains everything from test builds 1 to 7. The cards that follow show only what is new since then.</string>
+    <string name="whats_new_260_intro_body">This build also contains everything from test builds 1 to 9. The cards that follow show only what is new since then.</string>
     <string name="whats_new_260_sdk_title">Proton Drive SDK switches</string>
     <string name="whats_new_260_sdk_body">Settings, More settings, Proton Drive SDK has a switch each for favourites and categories, the trash, full quality downloads, uploads, albums, the change feed and albums shared with you. All are off. Turn one on to run that action through Proton\'s own Drive SDK; if it fails, the app does it the usual way.</string>
     <string name="whats_new_260_setas_title">Set as, and pick for other apps</string>
@@ -2906,7 +2983,7 @@
     <string name="whats_new_260_labelsearch_title">Search and filter by label</string>
     <string name="whats_new_260_labelsearch_body">Type the word labels in Search to see your labels, then tap one, or type labels:name, to show only that label\'s photos. The filters in Search and on the timeline have a Labels section, where More opens the full list with its own search. With two or more labels picked, Any or All chooses whether a photo needs one of them or all of them.</string>
     <string name="whats_new_260_quotedsearch_title">Search for exact text</string>
-    <string name="whats_new_260_quotedsearch_body">Put a term in quotes, such as “old town”, to search for that exact text only, with its words kept together. Photos found only by what they show are left out, and a date or category word inside quotes stays text instead of turning into a filter.</string>
+    <string name="whats_new_260_quotedsearch_body">Put a term in quotes, such as “old town”, to search for that exact text only, with its words kept together. Photos found only by what they show are left out, and a date or category word inside quotes stays text instead of turning into a filter. Put name: before a word or a quoted term, such as name:IMG_2024, to search for it in file names only.</string>
     <string name="whats_new_260_editformat_title">Edited copies keep their format</string>
     <string name="whats_new_260_editformat_body">A copy saved in the photo editor from a backed-up photo on the phone is backed up in the format it was saved in. A PNG copy stays a PNG on Drive instead of becoming a JPEG.</string>
     <string name="whats_new_260_samename_title">Same name, own backup</string>
@@ -2971,6 +3048,98 @@
     <string name="whats_new_260_hideonce_body">A photo hidden on another device goes into Hidden Photos here only once, so unhiding it brings back one copy instead of several.</string>
     <string name="whats_new_260_newalbumpicker_title">New albums show up in Add to album</string>
     <string name="whats_new_260_newalbumpicker_body">An album you just created shows up in “Add to album” right away, without a refresh.</string>
+    <string name="whats_new_260_deepzoom_title">Deep zoom</string>
+    <string name="whats_new_260_deepzoom_body">Zoom deep into a photo to see the original\'s full detail, at least 8x. It works with JPEG, PNG, WebP, HEIC and AVIF, and in the duplicate review too.</string>
+    <string name="whats_new_260_replaceorig_title">Save a copy or replace the original</string>
+    <string name="whats_new_260_replaceorig_body">After editing a photo or video, choose Save as copy or Replace the original, also for photos in Drive. The edited copy keeps the original\'s albums, favourite, labels, hidden state, date and place.</string>
+    <string name="whats_new_260_phototext_title">Find the text on your photos</string>
+    <string name="whats_new_260_phototext_body">Put a word in quotes in Search to find photos with that text written on them. It needs Copy text and search indexing on, and the text stays on this phone.</string>
+    <string name="whats_new_260_albumselect_title">Select several albums</string>
+    <string name="whats_new_260_albumselect_body">Select several albums at once to hide, download or delete them together. Deleting albums keeps their photos.</string>
+    <string name="whats_new_260_drivedetails_title">More details for Drive photos</string>
+    <string name="whats_new_260_drivedetails_body">The details of a Drive photo show its signature check, who created it and its media type. Advanced details fold out with sizes and checksums and can be saved to a file, in full or without sensitive data.</string>
+    <string name="whats_new_260_rawformats_title">More file types</string>
+    <string name="whats_new_260_rawformats_body">Back up and view camera RAW, JPEG XL, HIF, BMP and more video types. A video the phone cannot play says so.</string>
+    <string name="whats_new_260_videoframes_title">Videos without a thumbnail in search</string>
+    <string name="whats_new_260_videoframes_body">Drive videos with no thumbnail join face and content search: the scan reads a frame from the video on Wi-Fi, up to 500 MB. A list shows the files that could not be read, with Skip and Try again.</string>
+    <string name="whats_new_260_videopreview_title">Pictures for videos without a thumbnail</string>
+    <string name="whats_new_260_videopreview_body">Drive videos with no thumbnail show a picture in the timeline, the viewer and face circles.</string>
+    <string name="whats_new_260_namesearch_title">Search file names</string>
+    <string name="whats_new_260_namesearch_body">Type name: in Search to look only at file names. The term becomes a pill you can remove.</string>
+    <string name="whats_new_260_camerareview_title">New shots from the camera</string>
+    <string name="whats_new_260_camerareview_body">A camera that asks the gallery to show a new shot can open it in the app, also without an account.</string>
+    <string name="whats_new_260_editsave2_title">Full size edits</string>
+    <string name="whats_new_260_editsave2_body">Edited photos are saved at full size and keep the original\'s date, and each edited copy is uploaded only once.</string>
+    <string name="whats_new_260_collage_title">Bigger collages</string>
+    <string name="whats_new_260_collage_body">Collages take up to nine photos, with rounded corners, a 3:4 shape and a choice of save size, and you can start one from photos selected in Search.</string>
+    <string name="whats_new_260_collagedetail_title">Sharp collages and panoramas</string>
+    <string name="whats_new_260_collagedetail_body">Saved collages and panoramas stay sharp when you zoom in.</string>
+    <string name="whats_new_260_calendar2_title">Calendar by month</string>
+    <string name="whats_new_260_calendar2_body">The Calendar shows one month at a time, or every month in one scrolling list, and goes back to your oldest photos.</string>
+    <string name="whats_new_260_publiclink_title">Public link controls</string>
+    <string name="whats_new_260_publiclink_body">Turn a public link off, give it an expiry date up to 90 days ahead, and see who can open it. An older link that cannot be changed is replaced after you confirm.</string>
+    <string name="whats_new_260_mapplaces_title">More photos on the map</string>
+    <string name="whats_new_260_mapplaces_body">Videos keep their place when backed up, and Drive photos with no place in their details get it from the file, on Wi-Fi.</string>
+    <string name="whats_new_260_placeremoval_title">Place removed everywhere</string>
+    <string name="whats_new_260_placeremoval_body">Removing a photo\'s place clears every copy of it in the file.</string>
+    <string name="whats_new_260_mappins2_title">Map pins with a count</string>
+    <string name="whats_new_260_mappins2_body">The map groups nearby photos into pins with a count that split as you zoom in, and a tap opens exactly that pin\'s photos. Two towns with the same name in one country stay apart in Places.</string>
+    <string name="whats_new_260_backupchoices_title">Your choices after signing in again</string>
+    <string name="whats_new_260_backupchoices_body">Your backup folders, album folders and view choices come back when you sign in again, kept for each account.</string>
+    <string name="whats_new_260_noduplicates_title">No photos shown twice</string>
+    <string name="whats_new_260_noduplicates_body">Photos no longer show twice after an app update.</string>
+    <string name="whats_new_260_hiddenstay_title">Hidden photos stay hidden</string>
+    <string name="whats_new_260_hiddenstay_body">Hidden photos stay hidden when you view, edit or copy them. A hidden Drive photo offers no sharing, albums or public links, and a copy of it is hidden too.</string>
+    <string name="whats_new_260_hiddenalbum_title">Deleted hidden albums</string>
+    <string name="whats_new_260_hiddenalbum_body">Photos in a deleted hidden album stay hidden.</string>
+    <string name="whats_new_260_hiddencloud_title">Backed up hidden photos</string>
+    <string name="whats_new_260_hiddencloud_body">A hidden photo shows as backed up only while its copy in Drive still exists, and the sign out message counts it the same way.</string>
+    <string name="whats_new_260_zipdamaged_title">Damaged zip files</string>
+    <string name="whats_new_260_zipdamaged_body">A zip import brings in every readable photo even when a file in it is damaged or its end is missing. The review says how many were left out, or that the zip is cut short.</string>
+    <string name="whats_new_260_importsidecar_title">Details from album folders</string>
+    <string name="whats_new_260_importsidecar_body">Google Takeout and Ente imports take each photo\'s date, place and description from the details file in its own album folder.</string>
+    <string name="whats_new_260_importcheck_title">Trashed photos in imports</string>
+    <string name="whats_new_260_importcheck_body">An import no longer counts a photo you trashed since an earlier import as already in Drive.</string>
+    <string name="whats_new_260_skipnonmedia_title">Other files skipped</string>
+    <string name="whats_new_260_skipnonmedia_body">Files that are not a photo or video are skipped, and you are told how many.</string>
+    <string name="whats_new_260_drivecheck_title">No second upload</string>
+    <string name="whats_new_260_drivecheck_body">Backing up a photo by hand links it to the same photo already in Drive instead of uploading it again.</string>
+    <string name="whats_new_260_heicupload_title">HEIC uploads</string>
+    <string name="whats_new_260_heicupload_body">HEIC photos upload in their own format when compression is on. With location removal also on, they upload as a JPEG without the location.</string>
+    <string name="whats_new_260_motionclip_title">Motion photos</string>
+    <string name="whats_new_260_motionclip_body">More motion photos are recognised and keep their video through compression and location removal.</string>
+    <string name="whats_new_260_alreadyin_title">Photos already in an album</string>
+    <string name="whats_new_260_alreadyin_body">Adding photos that are already in an album no longer reports them as failed, and says how many were already there.</string>
+    <string name="whats_new_260_albumadd_title">Album adds finish</string>
+    <string name="whats_new_260_albumadd_body">Adding photos to an album finishes even if you leave the screen.</string>
+    <string name="whats_new_260_detailsalbums_title">Albums in the details</string>
+    <string name="whats_new_260_detailsalbums_body">Take a photo out of an album or add it to one right from the albums in its details.</string>
+    <string name="whats_new_260_sharedlist_title">Shared list stays current</string>
+    <string name="whats_new_260_sharedlist_body">Albums no longer shared with you leave the Shared list, the last one too.</string>
+    <string name="whats_new_260_searchspeed_title">Faster search</string>
+    <string name="whats_new_260_searchspeed_body">Search is faster on large libraries, search by content too.</string>
+    <string name="whats_new_260_gridreturn_title">Back where you left off</string>
+    <string name="whats_new_260_gridreturn_body">Going back from a photo keeps search results, a person\'s photos and the grid behind a memory or a search row where you left them.</string>
+    <string name="whats_new_260_facenames_title">Names stay with faces</string>
+    <string name="whats_new_260_facenames_body">Named faces stay with their person when people are regrouped.</string>
+    <string name="whats_new_260_facecircle_title">Centred faces</string>
+    <string name="whats_new_260_facecircle_body">Faces stay centred in their circles, even near a photo\'s edge.</string>
+    <string name="whats_new_260_scanpause_title">Paused scans</string>
+    <string name="whats_new_260_scanpause_body">A paused face or search scan keeps its count and its Resume button.</string>
+    <string name="whats_new_260_scrollscan_title">Smoother scrolling</string>
+    <string name="whats_new_260_scrollscan_body">Scrolling is smoother while faces and search are indexed: indexing waits until the list is still.</string>
+    <string name="whats_new_260_steadysheet_title">Steady sheets</string>
+    <string name="whats_new_260_steadysheet_body">Sheets stay still when the system bars show or hide, and scrolling inside one no longer moves it.</string>
+    <string name="whats_new_260_peoplepicker_title">People picker and search sheets</string>
+    <string name="whats_new_260_peoplepicker_body">The people picker keeps its first row in view while you type, and the people and place search sheets stay put when the keyboard opens.</string>
+    <string name="whats_new_260_fullsize_title">Photos too large to show</string>
+    <string name="whats_new_260_fullsize_body">The viewer says when a photo cannot be shown at full size, instead of showing a broken image.</string>
+    <string name="whats_new_260_rawedit_title">RAW photos in the editor</string>
+    <string name="whats_new_260_rawedit_body">The editor says plainly that camera RAW photos cannot be edited.</string>
+    <string name="whats_new_260_dateorder_title">Dates in your language\'s order</string>
+    <string name="whats_new_260_dateorder_body">Month and day labels follow the date order of your language.</string>
+    <string name="whats_new_260_translations_title">Translations</string>
+    <string name="whats_new_260_translations_body">Each language addresses you the same way everywhere, with translation fixes.</string>
     <string name="viewer_save_to_drive">Save to my Drive</string>
     <string name="viewer_saved_to_drive">Saved to Drive</string>
     <string name="viewer_already_in_drive">Already in Drive</string>
@@ -3069,4 +3238,32 @@
     <string name="settings_change_not_saved">A settings change could not be saved. Try again in a moment.</string>
     <string name="sign_out_not_started">Signing out could not be started. Try again in a moment.</string>
     <string name="sign_out_failed">Could not sign out. You are still signed in. Try again.</string>
+    <string name="details_signature_verified">Digital signature verified. This file was securely uploaded by %1$s.</string>
+    <string name="details_signature_anonymous">an anonymous user</string>
+    <string name="details_signature_unverified">The digital signature could not be verified: %1$s.</string>
+    <string name="details_signature_part_key">key</string>
+    <string name="details_signature_part_name">name</string>
+    <string name="details_signature_part_content">content</string>
+    <string name="details_created_by">Created by</string>
+    <string name="details_media_type">Media type</string>
+    <string name="details_advanced">Advanced details</string>
+    <string name="details_size_bytes">Size in bytes</string>
+    <string name="details_original_size_bytes">Original size in bytes</string>
+    <string name="details_easy_switch">Imported by Easy Switch</string>
+    <string name="details_yes">Yes</string>
+    <string name="details_no">No</string>
+    <string name="details_download">Download details</string>
+    <string name="details_full_data">Full data</string>
+    <string name="details_no_sensitive">No sensitive data</string>
+    <string name="details_save_failed">Could not save the details</string>
+    <string name="details_saved">1 file downloaded.</string>
+    <string name="details_media_type_unknown">Unknown</string>
+    <string name="details_uid" translatable="false">UID</string>
+    <string name="details_sha1" translatable="false">SHA1</string>
+    <string name="hidden_copy_not_kept_hidden">The new copy could not be kept hidden; the original is kept</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d file skipped: not a photo or video</item>
+        <item quantity="other">%1$d files skipped: not a photo or video</item>
+    </plurals>
+    <string name="import_nothing_found">No photos or videos were found there, so nothing was uploaded.</string>
 </resources>

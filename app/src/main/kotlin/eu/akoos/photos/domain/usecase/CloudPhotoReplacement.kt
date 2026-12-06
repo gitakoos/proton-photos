@@ -30,10 +30,11 @@ import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.util.isTransientApiError
-import eu.akoos.photos.util.mimeToFileExtension
+import eu.akoos.photos.util.cachedBlobFile
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import eu.akoos.photos.data.hidden.CopyNotHiddenException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,13 +101,17 @@ class CloudPhotoReplacement(
          * [transient] marks a failure a retry could plausibly clear (a network blip, 429/5xx). [copyLinkId]
          * is the copy already on Drive when the failure came after the upload, null before it; [carriedOver]
          * says the original's labels, faces and favourite already moved to that copy, so the copy may no
-         * longer be removed to undo the attempt.
+         * longer be removed to undo the attempt. [copyNotHidden] says the copy of a hidden photo could not be
+         * kept hidden, and [reason] is then the line shown to the user. [albumMissed] says the copy missed one
+         * of the original's albums, the reason the original stays.
          */
         data class Failed(
             val reason: String,
             val transient: Boolean = false,
             val copyLinkId: String? = null,
             val carriedOver: Boolean = false,
+            val copyNotHidden: Boolean = false,
+            val albumMissed: Boolean = false,
         ) : Result
     }
 
@@ -127,7 +132,7 @@ class CloudPhotoReplacement(
         // The download lands in the full-res cache the viewer shares. One that was not there before stays
         // only as long as this replacement needs it, and one whose photo is gone (trashed below) goes with
         // it, so a batch of thousands never fills the phone with originals.
-        val cached = File(context.cacheDir, "fullres/${safeFileId(photo.linkId)}.${mimeToFileExtension(photo.mimeType)}")
+        val cached = cachedBlobFile(File(context.cacheDir, "fullres"), safeFileId(photo.linkId), photo.mimeType)
         val wasCached = cached.exists()
         var replaced = false
         var newLinkId: String? = null
@@ -238,6 +243,8 @@ class CloudPhotoReplacement(
                 toAdd = albumIds - map[resume].orEmpty()
             }
 
+            carryOver.hideCopy(photo.linkId, copyLink)
+
             onPhase?.invoke(CloudSavePhase.FINISHING)
             // A re-add counts only when the server confirms the new link joined; a partial or thrown add is
             // a miss, and one transient miss makes the whole re-add worth retrying.
@@ -258,11 +265,13 @@ class CloudPhotoReplacement(
 
             // The trash guard: a missed album leaves the original untouched and reports the partial.
             if (failedAlbums.isNotEmpty()) {
+                carryOver.keepCopyHidden(photo.linkId, copyLink, failedAlbums)
                 return Result.Failed(
                     "re-add failed for ${failedAlbums.size} of ${albumIds.size} album(s); original kept",
                     transient = anyTransientAlbumMiss,
                     copyLinkId = copyLink,
                     carriedOver = carried,
+                    albumMissed = true,
                 )
             }
             // Recorded together with the move, so a stop in between never forgets the copy now holds them.
@@ -289,6 +298,8 @@ class CloudPhotoReplacement(
             return Result.Success(copyLink)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: CopyNotHiddenException) {
+            return Result.Failed(e.message.orEmpty(), false, newLinkId, carried, copyNotHidden = true)
         } catch (e: Exception) {
             Log.w(TAG, "replacement failed for ${photo.linkId}: ${e.message}")
             return Result.Failed(e.message ?: "replacement failed", isTransientApiError(e), newLinkId, carried)

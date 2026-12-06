@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.common.FloatingHeader
+import eu.akoos.photos.presentation.common.alreadyInAlbumText
 import eu.akoos.photos.presentation.common.AppSearchField
 import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.common.photoVideoCountText
@@ -222,6 +223,8 @@ fun AlbumPhotoPickerScreen(
                     resources.getString(R.string.gallery_add_to_album_queued),
                     Toast.LENGTH_LONG,
                 ).show()
+            } else if (done.added == 0 && done.already > 0) {
+                Toast.makeText(context, alreadyInAlbumText(resources, done.already), Toast.LENGTH_LONG).show()
             }
             viewModel.resetAddState()
             onAdded()

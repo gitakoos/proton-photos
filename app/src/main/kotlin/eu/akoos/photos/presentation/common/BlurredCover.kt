@@ -26,6 +26,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import eu.akoos.photos.presentation.editor.FRAME_BLUR_PASSES
+import eu.akoos.photos.presentation.editor.FRAME_BLUR_RADIUS
+import eu.akoos.photos.presentation.editor.softenArgb
 import kotlin.math.roundToInt
 
 /**
@@ -48,16 +51,14 @@ internal fun drawBlurredCover(
     width: Float,
     height: Float,
     workingLongSide: Float = (maxOf(width, height) / 10f).coerceIn(96f, 320f),
+    softened: Boolean = false,
 ) {
     val iw = bmp.width.toFloat()
     val ih = bmp.height.toFloat()
     if (iw <= 0f || ih <= 0f) return
-    // Downscale to the working size, then upscale to cover.
-    val targetLong = workingLongSide
-    val srcScale = (targetLong / maxOf(iw, ih)).coerceAtMost(1f)
-    val tw = (iw * srcScale).roundToInt().coerceAtLeast(2)
-    val th = (ih * srcScale).roundToInt().coerceAtLeast(2)
-    val tiny = runCatching { Bitmap.createScaledBitmap(bmp, tw, th, true) }.getOrNull() ?: return
+    val tiny = blurSmallCopy(bmp, workingLongSide, softened) ?: return
+    val tw = tiny.width
+    val th = tiny.height
     val cover = maxOf(width / iw, height / ih)
     val drawW = iw * cover
     val drawH = ih * cover
@@ -71,4 +72,27 @@ internal fun drawBlurredCover(
     canvas.restore()
     // createScaledBitmap hands back [bmp] itself when there is nothing to scale, and that one is the caller's.
     if (tiny !== bmp) tiny.recycle()
+}
+
+/**
+ * [bmp] shrunk so its long side is [workingLongSide] (never enlarged, at least 2 pixels a side), and with
+ * [softened] box blurred by [softenArgb] as a blurred frame is. Unsoftened, it hands back [bmp] itself when there is nothing to scale.
+ */
+internal fun blurSmallCopy(bmp: Bitmap, workingLongSide: Float, softened: Boolean): Bitmap? {
+    val iw = bmp.width.toFloat()
+    val ih = bmp.height.toFloat()
+    if (iw <= 0f || ih <= 0f) return null
+    val srcScale = (workingLongSide / maxOf(iw, ih)).coerceAtMost(1f)
+    val tw = (iw * srcScale).roundToInt().coerceAtLeast(2)
+    val th = (ih * srcScale).roundToInt().coerceAtLeast(2)
+    val tiny = runCatching { Bitmap.createScaledBitmap(bmp, tw, th, true) }.getOrNull() ?: return null
+    if (!softened) return tiny
+    // A software copy: a hardware bitmap can be neither read nor written pixel by pixel.
+    val soft = tiny.copy(Bitmap.Config.ARGB_8888, true)
+    if (tiny !== bmp) tiny.recycle()
+    soft ?: return null
+    val pixels = IntArray(tw * th)
+    soft.getPixels(pixels, 0, tw, 0, 0, tw, th)
+    soft.setPixels(softenArgb(pixels, tw, th, FRAME_BLUR_RADIUS, FRAME_BLUR_PASSES), 0, tw, 0, 0, tw, th)
+    return soft
 }

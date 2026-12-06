@@ -22,6 +22,9 @@
 
 package eu.akoos.photos.presentation.viewer
 
+import eu.akoos.photos.domain.entity.LinkRole
+import eu.akoos.photos.domain.entity.PhotoPublicLink
+
 /** Per-photo public-link state for [ManagePublicLinkSheet], reset to [None] on every page/selection
  *  change so a link from the previous photo can't bleed onto the next. */
 sealed class PublicLinkState {
@@ -29,9 +32,32 @@ sealed class PublicLinkState {
     data object None : PublicLinkState()
     /** A create/lookup round-trip is in flight. */
     data object Loading : PublicLinkState()
-    /** A live link; [hasPassword] true when it requires a typed password (bare URL, no
-     *  `#fragment`), false for the default anyone-with-the-link share. */
-    data class Active(val url: String, val hasPassword: Boolean = false) : PublicLinkState()
-    /** The last operation failed; [message] is already localized for display. */
-    data class Error(val message: String) : PublicLinkState()
+    /** A live link; [hasPassword] true when visitors must also type a custom password. */
+    data class Active(
+        val url: String,
+        val hasPassword: Boolean = false,
+        /** Epoch ms when the link stops working; null when it never does. */
+        val expiresAt: Long? = null,
+        val role: LinkRole = LinkRole.VIEWER,
+        /** False for a legacy link, which a change gives a new URL. */
+        val canUpdate: Boolean = true,
+        /** A change that failed on this link, already localized; the link itself is as shown. */
+        val error: String? = null,
+    ) : PublicLinkState() {
+        constructor(link: PhotoPublicLink, error: String? = null) :
+            this(link.url, link.hasCustomPassword, link.expiresAt, link.role, link.canUpdate, error)
+    }
+    /** The last operation failed; [message] is already localized for display. [readFailed]: the
+     *  link could not even be read, so trying again reads it rather than creating one. */
+    data class Error(val message: String, val readFailed: Boolean = false) : PublicLinkState()
+}
+
+/** What flipping the link card's switch does from [state]. */
+enum class LinkSwitchAction { CREATE, UPLOAD_AND_CREATE, CONFIRM_REMOVE, NONE }
+
+fun linkSwitchAction(state: PublicLinkState, needsUpload: Boolean): LinkSwitchAction = when (state) {
+    is PublicLinkState.Active -> LinkSwitchAction.CONFIRM_REMOVE
+    is PublicLinkState.Loading -> LinkSwitchAction.NONE
+    is PublicLinkState.None, is PublicLinkState.Error ->
+        if (needsUpload) LinkSwitchAction.UPLOAD_AND_CREATE else LinkSwitchAction.CREATE
 }

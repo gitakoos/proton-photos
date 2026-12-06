@@ -32,6 +32,9 @@ import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
 import eu.akoos.photos.data.db.dao.ImageEmbeddingRow
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
 import eu.akoos.photos.data.semantic.SEMANTIC_MODEL_VERSION
+import eu.akoos.photos.util.SkippedMarker
+import eu.akoos.photos.util.SourceSkipReason
+import eu.akoos.photos.util.skippedPhotosToRetry
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -254,6 +257,16 @@ class SearchSnapshotRoundTripTest {
             assertArrayEquals("and within half precision of the original", original, back, HALF_PRECISION)
         }
         assertArrayEquals("a tombstone stays a tombstone", tombstone, restored.getValue("link-t"))
+        assertEquals(
+            "a restored tombstone stays settled as a file that could not be read",
+            listOf(SkippedMarker("link-t", SourceSkipReason.UNREADABLE.code, null)),
+            phoneB.imageEmbeddingDao().markersWithEmbedding(ACCOUNT, tombstone),
+        )
+        assertEquals(
+            "so a pass never reopens it, even for a Drive video",
+            emptyList<String>(),
+            skippedPhotosToRetry(phoneB.imageEmbeddingDao().markersWithEmbedding(ACCOUNT, tombstone), mapOf("link-t" to "rev"), setOf("link-t")),
+        )
         assertEquals("every row lands at this build's model", restored.keys, phoneB.contents().second)
         assertEquals("the plaintext scratch files are gone", 0, scratchDir.listFiles()!!.size)
     }

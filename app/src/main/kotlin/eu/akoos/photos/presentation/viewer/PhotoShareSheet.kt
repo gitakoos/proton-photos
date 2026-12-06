@@ -145,6 +145,9 @@ internal fun PhotoShareSheet(
                     showChevron = canCreateLink || localUploadEnabled,
                 )
             }
+            if (showShareWithPeople || showPublicLink) {
+                ShareE2eLine(modifier = Modifier.padding(top = 16.dp))
+            }
 
             Spacer(Modifier.height(16.dp))
         }

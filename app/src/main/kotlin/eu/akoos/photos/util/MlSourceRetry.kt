@@ -22,13 +22,18 @@
 
 package eu.akoos.photos.util
 
+import eu.akoos.photos.data.repository.drive.CdnBlockHttpException
 import eu.akoos.photos.data.repository.drive.PhotoUnavailableException
+import me.proton.core.network.domain.ApiException
+import me.proton.core.network.domain.ApiResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -55,6 +60,24 @@ enum class SourceMiss {
 }
 
 /**
+ * What a photo waiting out a retry last failed on, which the list of files that could not be read names:
+ * the connection on the way to it, a reason found in the file, or [OTHER], read as "could not be read".
+ * [code] is what a walk's saved state keeps.
+ */
+enum class RetryCause(val code: Int) {
+    OTHER(0),
+    CONNECTION(1),
+    NO_PICTURE(2),
+    TOO_LARGE(3),
+    UNDECODABLE(4),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): RetryCause = entries.firstOrNull { it.code == code } ?: OTHER
+    }
+}
+
+/**
  * Carries why one photo's source load came back empty, from the load step that gave up to the walk that
  * acts on it. Confined to one photo on one worker. A load that gave up without naming a reason reads as
  * [SourceMiss.TRANSIENT], the choice that neither settles the photo nor skips its backoff.
@@ -64,12 +87,83 @@ class SourceMissNote {
     var reason: SourceMiss = SourceMiss.TRANSIENT
         private set
 
-    /** Notes [reason] and returns null, so a load step gives up with `return note.giveUp(reason)`. */
-    fun giveUp(reason: SourceMiss): Nothing? {
+    /** What the list of files that could not be read says once the photo is settled, when the load knew. */
+    @Volatile
+    var skip: SourceSkipReason? = null
+        private set
+
+    /** What a transient miss failed on, when the load knew; [retryCause] reads it with [skip]. */
+    @Volatile
+    var cause: RetryCause? = null
+        private set
+
+    /** What the photo waits on in the list: the reason found in the file, else [cause], else [RetryCause.OTHER]. */
+    val retryCause: RetryCause
+        get() = when (skip) {
+            SourceSkipReason.NO_PICTURE -> RetryCause.NO_PICTURE
+            SourceSkipReason.TOO_LARGE -> RetryCause.TOO_LARGE
+            SourceSkipReason.UNDECODABLE -> RetryCause.UNDECODABLE
+            SourceSkipReason.UNREADABLE -> RetryCause.OTHER
+            null -> cause ?: RetryCause.OTHER
+        }
+
+    /** Notes [reason] (and [skip] and [cause], when known) and returns null, so a load step gives up with
+     *  `return note.giveUp(reason)`. */
+    fun giveUp(reason: SourceMiss, skip: SourceSkipReason? = null, cause: RetryCause? = null): Nothing? {
         this.reason = reason
+        if (skip != null) this.skip = skip
+        if (cause != null) this.cause = cause
         return null
     }
 }
+
+/**
+ * What a failed Drive read failed on, sorted as the desktop sorts it: no connection, a refused or busy
+ * server, a timeout or a reset connection ([timedOut] included) are the connection; a failure of the
+ * crypto is a file that could not be decoded; anything else, or nothing recorded, is [RetryCause.OTHER].
+ */
+fun retryCauseForFailure(error: Throwable?, timedOut: Boolean = false): RetryCause {
+    if (timedOut) return RetryCause.CONNECTION
+    var current = error
+    var depth = 0
+    while (current != null && depth < MAX_CAUSE_DEPTH) {
+        if (current is IOException && isNetworkIo(current)) return RetryCause.CONNECTION
+        if (current is kotlinx.coroutines.TimeoutCancellationException) return RetryCause.CONNECTION
+        if (current is CdnBlockHttpException && isConnectionStatus(current.httpCode)) return RetryCause.CONNECTION
+        when (val apiError = (current as? ApiException)?.error) {
+            is ApiResult.Error.Http -> if (isConnectionStatus(apiError.httpCode)) return RetryCause.CONNECTION
+            is ApiResult.Error.Connection, is ApiResult.Error.Timeout -> return RetryCause.CONNECTION
+            else -> Unit
+        }
+        if (CRYPTO_TEXT.containsMatchIn("${current::class.java.simpleName} ${current.message.orEmpty()}")) {
+            return RetryCause.UNDECODABLE
+        }
+        current = current.cause
+        depth++
+    }
+    return RetryCause.OTHER
+}
+
+/** A busy or failing server, a refused session or a request timeout: about the connection, not the file. */
+private fun isConnectionStatus(code: Int): Boolean = code == 408 || code == 429 || code == 401 || code == 403 || code in 500..599
+
+/**
+ * What a miss is filed as waiting on: [note]'s cause, or the connection when a Drive load ([cloud]) noted
+ * no cause and no reason while the phone had no network, since a step that swallows its error (a
+ * thumbnail fetch) leaves none and offline is then what it failed on. A device file keeps its own.
+ */
+fun retryCauseWhenFiled(note: SourceMissNote, cloud: Boolean, online: Boolean): RetryCause =
+    if (cloud && !online && note.cause == null && note.skip == null) RetryCause.CONNECTION else note.retryCause
+
+/** A socket, TLS or HTTP stream failure, never a local file's (a missing or full cache file is not the connection). */
+private fun isNetworkIo(error: IOException): Boolean {
+    if (error is InterruptedIOException) return true
+    val name = error.javaClass.name
+    return name.startsWith("java.net.") || name.startsWith("javax.net.ssl.") || name.startsWith("okhttp3.")
+}
+
+private const val MAX_CAUSE_DEPTH = 8
+private val CRYPTO_TEXT = Regex("crypto|pgp|signature|decrypt", RegexOption.IGNORE_CASE)
 
 /**
  * How a failed full-resolution download counts: permanent only when the download service reports the
@@ -171,16 +265,16 @@ class SourcePassPlan<T>(val queue: List<T>, val retries: Int, val waiting: Int, 
  * outcomes concurrently.
  */
 class SourceRetryBook(private val backoffMs: List<Long> = SOURCE_RETRY_BACKOFF_MS) {
-    private class Entry(val attempts: Int, val dueMs: Long)
+    private class Entry(val attempts: Int, val dueMs: Long, val cause: RetryCause)
 
     private val entries = HashMap<String, Entry>()
 
-    /** Files one more transient failure for [key] at [nowMs]; it is due again one ladder step later. */
+    /** Files one more transient failure for [key] at [nowMs], on [cause]; it is due again one ladder step later. */
     @Synchronized
-    fun recordFailure(key: String, nowMs: Long) {
+    fun recordFailure(key: String, nowMs: Long, cause: RetryCause = RetryCause.OTHER) {
         val attempts = (entries[key]?.attempts ?: 0) + 1
         val step = backoffMs[(attempts - 1).coerceAtMost(backoffMs.size - 1)]
-        entries[key] = Entry(attempts, nowMs + step)
+        entries[key] = Entry(attempts, nowMs + step, cause)
     }
 
     /** Drops [key]'s record: its source loaded, or the photo was settled. */
@@ -198,6 +292,14 @@ class SourceRetryBook(private val backoffMs: List<Long> = SOURCE_RETRY_BACKOFF_M
     @Synchronized
     fun attempts(key: String): Int = entries[key]?.attempts ?: 0
 
+    /** Every photo holding a record, due or not. */
+    @Synchronized
+    fun keys(): Set<String> = HashSet(entries.keys)
+
+    /** Every photo holding a record, with what its last failure was on. */
+    @Synchronized
+    fun causes(): Map<String, RetryCause> = entries.mapValuesTo(HashMap()) { it.value.cause }
+
     /** When [key] is due again, or null when it has no record. */
     @Synchronized
     fun dueMs(key: String): Long? = entries[key]?.dueMs
@@ -210,7 +312,7 @@ class SourceRetryBook(private val backoffMs: List<Long> = SOURCE_RETRY_BACKOFF_M
     @Synchronized
     fun export(nowMs: Long, nowEpochMs: Long): List<RetryRecord> =
         entries.entries.take(MAX_PERSISTED_RETRIES).map { (key, entry) ->
-            RetryRecord(key, entry.attempts, epochFromElapsed(entry.dueMs, nowMs, nowEpochMs))
+            RetryRecord(key, entry.attempts, epochFromElapsed(entry.dueMs, nowMs, nowEpochMs), entry.cause)
         }
 
     /**
@@ -226,7 +328,7 @@ class SourceRetryBook(private val backoffMs: List<Long> = SOURCE_RETRY_BACKOFF_M
         for (record in records.take(MAX_PERSISTED_RETRIES)) {
             if (entries.containsKey(record.key)) continue
             val remaining = (record.dueEpochMs - nowEpochMs).coerceIn(0L, longest)
-            entries[record.key] = Entry(record.attempts.coerceAtLeast(1), nowMs + remaining)
+            entries[record.key] = Entry(record.attempts.coerceAtLeast(1), nowMs + remaining, record.cause)
         }
     }
 
@@ -311,12 +413,12 @@ class SourcePassTally(private val book: SourceRetryBook, private val guard: Resc
         if (permanent) permanentMisses.incrementAndGet()
     }
 
-    /** [key] stays pending for [reason]: a transient miss is filed for a backoff from [nowMs], an
-     *  over-budget or deferred one only counted. */
-    fun stayed(key: String, reason: SourceMiss, nowMs: Long) {
+    /** [key] stays pending for [reason]: a transient miss is filed for a backoff from [nowMs] with its
+     *  [cause], an over-budget or deferred one only counted, never as an attempt. */
+    fun stayed(key: String, reason: SourceMiss, nowMs: Long, cause: RetryCause = RetryCause.OTHER) {
         when (reason) {
             SourceMiss.TRANSIENT -> {
-                book.recordFailure(key, nowMs)
+                book.recordFailure(key, nowMs, cause)
                 transientMisses.incrementAndGet()
             }
             SourceMiss.OVER_BUDGET -> overBudgetMisses.incrementAndGet()

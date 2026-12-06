@@ -90,7 +90,6 @@ import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.hidden.HiddenVaultDiagnostics
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.hidden.HiddenVaultRestorer
 import eu.akoos.photos.data.label.LabelKeyReconciler
 import eu.akoos.photos.data.label.PhotoLabelRepository
@@ -243,6 +242,9 @@ internal fun viewerOffersPeopleInPhoto(
     hidden: Boolean,
 ): Boolean = faceFeaturesOn && !readOnlyAlbum && !secure && !vaulted && !hidden
 
+/** The Drive photos hidden one by one and the albums hidden whole, by link. */
+data class HiddenLinks(val photoIds: Set<String> = emptySet(), val albumIds: Set<String> = emptySet())
+
 /**
  * Whether a face with [personId] is shown as a chip of its own, named on its own: one in the Unsorted bucket
  * ([otherId]), or one no grouping has placed yet, such as a face just taken off a person.
@@ -299,6 +301,7 @@ class PhotoViewerViewModel @Inject constructor(
     private val hiddenVaultJournal: HiddenVaultJournal,
     private val hiddenVaultRestorer: HiddenVaultRestorer,
     private val hiddenVaultEditor: eu.akoos.photos.data.hidden.HiddenVaultEditor,
+    private val hiddenCloudCarry: eu.akoos.photos.data.hidden.HiddenCloudCarry,
     private val offlineStore: OfflineStorageManager,
     private val syncStateSnapshot: SyncStateSnapshot,
     private val localMediaRepo: LocalMediaRepository,
@@ -325,6 +328,7 @@ class PhotoViewerViewModel @Inject constructor(
     private val syncStateRepo: eu.akoos.photos.domain.repository.SyncStateRepository,
     private val uploadAlbumTargetDao: eu.akoos.photos.data.db.dao.UploadAlbumTargetDao,
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private companion object {
@@ -505,6 +509,15 @@ class PhotoViewerViewModel @Inject constructor(
     private val _cloudVideoMeta = MutableStateFlow<CloudVideoMeta?>(null)
     val cloudVideoMeta: StateFlow<CloudVideoMeta?> = _cloudVideoMeta.asStateFlow()
 
+    private val _detailsLoading = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** The details inputs still loading, counted by [detailsLoadToken], so the details page holds their rows. */
+    val detailsLoading: StateFlow<Map<String, Int>> = _detailsLoading.asStateFlow()
+
+    private fun detailsLoadStarted(input: DetailsInput, key: String): String =
+        detailsLoadToken(input, key).also { token -> _detailsLoading.update { startedLoad(it, token) } }
+
+    private fun detailsLoadEnded(token: String) = _detailsLoading.update { endedLoad(it, token) }
+
     /** True when auto full-res was skipped (Wi-Fi-only setting + metered network); the screen then
      *  shows a "Connect to Wi-Fi for full quality" hint. */
     private val _fullResBlockedByMetered = MutableStateFlow(false)
@@ -543,6 +556,13 @@ class PhotoViewerViewModel @Inject constructor(
 
     private val _isHidden = MutableStateFlow(false)
     val isHidden: StateFlow<Boolean> = _isHidden.asStateFlow()
+
+    /** The Drive photos and albums hidden on this phone, live, so the actions follow a hide made while the viewer is open. */
+    val hiddenLinks: StateFlow<HiddenLinks> = context.settingsDataStore.data
+        .map { HiddenLinks(it[SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS].orEmpty(), it[SettingsKeys.HIDDEN_ALBUM_IDS].orEmpty()) }
+        .distinctUntilChanged()
+        .catch { emit(HiddenLinks()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HiddenLinks())
 
     private val _isFavorite = MutableStateFlow(false)
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
@@ -728,14 +748,13 @@ class PhotoViewerViewModel @Inject constructor(
      *
      * A vaulted photo reaches every screen as a device-only item — vaulting removes the MediaStore row
      * that made it a [GalleryItem.Synced] — so nothing about the item itself can say a Drive copy is
-     * there, and the vault's own cloud-id records are the only thing that still can. Keyed by vault
-     * uri, so membership already means the photo is one the vault holds and nothing further has to be
-     * asked. A rename re-keys the record in the same edit that moves the file, so the badge follows the
-     * photo instead of being left on a path nothing is at.
+     * there, and the vault's own cloud-id records, checked against the cloud listing
+     * ([eu.akoos.photos.data.hidden.HiddenVaultDriveCopies]), are the only thing that still can. Keyed by
+     * vault uri, so membership already means the photo is one the vault holds and nothing further has to
+     * be asked. A rename re-keys the record in the same edit that moves the file, so the badge follows
+     * the photo instead of being left on a path nothing is at.
      */
-    val pairedVaultUris: StateFlow<Set<String>> = context.settingsDataStore.data
-        .map { HiddenVaultRecords.pairedUris(it[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet()) }
-        .distinctUntilChanged()
+    val pairedVaultUris: StateFlow<Set<String>> = vaultDriveCopies.observeConfirmedUris()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /** Master AI-features gate (Settings, AI and machine learning). Off suppresses the Copy-text long
@@ -1184,9 +1203,20 @@ class PhotoViewerViewModel @Inject constructor(
     /** Reads through [originalUriForExif] so a device photo's GPS survives the Android 10+ redaction
      *  and the details sheet can show the coordinates the file actually carries. */
     fun loadMetadata(uri: String) {
+        val token = detailsLoadStarted(DetailsInput.FILE, uri)
         viewModelScope.launch(Dispatchers.IO) {
             _metadata.value = ExifHelper.readMetadata(context, originalUriForExif(context, uri))
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
+    }
+
+    /** [loadMetadata] for a cloud photo's downloaded or pinned file, leaving out a place its Drive attributes
+     *  were saved without on purpose, the same rule the map follows. */
+    private fun loadCloudMetadata(userId: me.proton.core.domain.entity.UserId, photo: CloudPhoto, uri: String) {
+        val token = detailsLoadStarted(DetailsInput.FILE, photo.linkId)
+        viewModelScope.launch(Dispatchers.IO) {
+            val meta = ExifHelper.readMetadata(context, uri)
+            _metadata.value = placeShownFromFile(meta) { cloudRepo.fileMayFillPlace(userId, photo) }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     private fun clearMetadata() {
@@ -1211,6 +1241,7 @@ class PhotoViewerViewModel @Inject constructor(
     fun loadDetailsPlace(item: GalleryItem) {
         _detailsPlace.value = null
         _detailsGps.value = null
+        val token = detailsLoadStarted(DetailsInput.PLACE, detailsKey(item))
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()?.id
             val latLng = when (item) {
@@ -1226,7 +1257,7 @@ class PhotoViewerViewModel @Inject constructor(
             if (latLng != null) {
                 _detailsPlace.value = OfflineGeocoder.reverseGeocodeDetailed(context, latLng.first, latLng.second)
             }
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     /** Fallback coordinates for the place name: the GPS already read from the viewed photo's own
@@ -1917,7 +1948,13 @@ class PhotoViewerViewModel @Inject constructor(
             val result = runCatching {
                 when (item) {
                     is GalleryItem.LocalOnly -> renameLocal(item.local.uri, trimmed, replaceOriginal)
-                    is GalleryItem.Synced    -> renameLocal(item.local.uri, trimmed, replaceOriginal)
+                    is GalleryItem.Synced    ->
+                        if (!replaceOriginal &&
+                            eu.akoos.photos.presentation.common.HiddenPhotoActions.copiesOnDrive(
+                                item, driveHidden = hiddenCloudCarry.isHidden(item.cloud.linkId),
+                            )
+                        ) renameCloud(item.cloud, trimmed, replaceOriginal, sourceAlbumLinkId)
+                        else renameLocal(item.local.uri, trimmed, replaceOriginal)
                     is GalleryItem.CloudOnly -> renameCloud(item.cloud, trimmed, replaceOriginal, sourceAlbumLinkId)
                 }
             }
@@ -1936,6 +1973,8 @@ class PhotoViewerViewModel @Inject constructor(
                         RenameState.NeedsPermission(
                             MediaStore.createWriteRequest(context.contentResolver, listOf(Uri.parse(uri))),
                         )
+                    } else if (e is eu.akoos.photos.data.hidden.CopyNotHiddenException) {
+                        RenameState.Failed(e.message.orEmpty())
                     } else {
                         RenameState.Failed(e.message?.let { eu.akoos.photos.util.sanitizeErrorMessage(it) } ?: context.getString(R.string.viewer_rename_failed))
                     }
@@ -2063,8 +2102,12 @@ class PhotoViewerViewModel @Inject constructor(
             return
         }
         val newLinkId = cloudRepo.copyCloudPhotoAs(userId, photo, newName)
+        // A copy of a hidden photo is a second hidden photo, as a vaulted one's copy is.
+        val hiddenAlbums = hiddenCloudCarry.carryToCopy(photo.linkId, newLinkId, { cloudRepo.deleteFiles(userId, listOf(it)) }) { albumId ->
+            newLinkId in cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)).succeededLinkIds
+        }
         // Keep the new linkId in the same album the source was in (best-effort).
-        sourceAlbumLinkId?.let { albumId ->
+        sourceAlbumLinkId?.takeIf { it !in hiddenAlbums }?.let { albumId ->
             runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)) }
         }
     }
@@ -2184,6 +2227,7 @@ class PhotoViewerViewModel @Inject constructor(
             }
         }
         if (cloudLinkId == null) return
+        val token = detailsLoadStarted(DetailsInput.ALBUMS, detailsKey(item))
         viewModelScope.launch {
             // The stored albums and memberships answer at once; the walk of every album below is
             // the complete answer and replaces this one when it arrives.
@@ -2200,7 +2244,7 @@ class PhotoViewerViewModel @Inject constructor(
             val ids = byPhoto[cloudLinkId].orEmpty()
             val names = albumNamesFor(ids, _albums.value.ifEmpty { cloudRepo.loadAlbumsCached() })
             _detailsAlbums.value = DetailsAlbums(localFolder = localFolder, cloudAlbums = names, albumIds = ids)
-        }
+        }.invokeOnCompletion { detailsLoadEnded(token) }
     }
 
     /** Moves the details sheet's album state for [albumLinkId] after an add or a removal, so its Albums box
@@ -2306,7 +2350,8 @@ class PhotoViewerViewModel @Inject constructor(
     /** Adds the viewed item to a cloud album. A LocalOnly photo is queued to upload first and
      *  auto-joins the album once backed up — same as the gallery's multi-select. */
     fun addToAlbum(albumLinkId: String, item: GalleryItem) {
-        viewModelScope.launch {
+        // On the app scope: leaving the viewer must not cancel the add half-way.
+        appScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             // Resolve the target album's display name for the success snackbar before the
             // network call — looking it up afterwards risks a stale list reference if the
@@ -2362,7 +2407,8 @@ class PhotoViewerViewModel @Inject constructor(
     fun createCloudAlbumAndAdd(name: String, item: GalleryItem) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        viewModelScope.launch {
+        // On the app scope: leaving the viewer must not cancel the create and add half-way.
+        appScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             val linkId = when (item) {
                 is GalleryItem.Synced    -> item.cloud.linkId
@@ -2538,6 +2584,8 @@ class PhotoViewerViewModel @Inject constructor(
      *  custom password. No-op if no link exists yet. */
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     /** Cloud Drive linkId for a Synced/CloudOnly item, or null for LocalOnly. */
     private fun GalleryItem.cloudLinkIdOrNull(): String? = when (this) {
         is GalleryItem.Synced    -> cloud.linkId
@@ -2592,6 +2640,7 @@ class PhotoViewerViewModel @Inject constructor(
             _state.value = ViewerState.Loading(itemKey)
         }
 
+        val fileToken = detailsLoadStarted(DetailsInput.FILE, itemKey)
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 if (thumbUrl == null) _state.value = ViewerState.Error(context.getString(R.string.viewer_not_logged_in))
@@ -2609,8 +2658,10 @@ class PhotoViewerViewModel @Inject constructor(
                     ViewerState.ShowVideo(pinnedUri, itemKey = itemKey, isFullRes = true)
                 else
                     ViewerState.ShowImage(pinnedUri, itemKey = itemKey, isFullRes = true)
-                if (!isVideo) loadMetadata(pinnedUri.toString())
+                if (!isVideo) loadCloudMetadata(userId, photo, pinnedUri.toString())
                 else _cloudVideoMeta.value = readVideoMeta(pinnedUri)
+                // A pinned copy is a downloaded file too, so its own GPS reaches the map like a download's.
+                withContext(Dispatchers.IO) { cloudRepo.recordFileLocation(userId, photo, pinnedUri.toString()) }
                 return@launch
             }
             // Wi-Fi-only-for-fullres gate: on a metered network hold the auto-download and let the
@@ -2654,7 +2705,7 @@ class PhotoViewerViewModel @Inject constructor(
                         ViewerState.ShowImage(fileUri, itemKey = itemKey, isFullRes = true)
                     // Read EXIF from the decrypted full-res so the details sheet matches a local
                     // photo's. Videos have none; stripped-on-upload simply shows nothing.
-                    if (!isVideo) loadMetadata(fileUri.toString())
+                    if (!isVideo) loadCloudMetadata(userId, photo, fileUri.toString())
                     // A video's resolution + length live in the container, not EXIF — read them off
                     // the decrypted blob so a cloud-only video's details fill in like a local one's.
                     else _cloudVideoMeta.value = readVideoMeta(fileUri)
@@ -2666,7 +2717,7 @@ class PhotoViewerViewModel @Inject constructor(
                     // else keep showing thumbnail silently
                 },
             )
-        }
+        }.invokeOnCompletion { detailsLoadEnded(fileToken) }
     }
 }
 

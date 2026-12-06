@@ -27,10 +27,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -70,12 +73,13 @@ import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.Line2
+import eu.akoos.photos.presentation.theme.SheetBg
 
 /** One album the photo is in. [pending] marks a device photo that joins it once it is backed up. */
 internal data class DetailsAlbumEntry(val album: Album, val pending: Boolean)
 
 
-/** How many album covers the main page's Albums box shows before the rest becomes a count. */
+/** The most album covers the main page's Albums box shows, however wide it is; the rest becomes a count. */
 internal const val DETAILS_ALBUM_COVERS = 3
 
 /**
@@ -91,6 +95,22 @@ internal fun detailsMemberAlbums(albums: List<Album>, albumIds: Set<String>, que
 /** The covers the Albums box draws, at most [max], and how many albums are left over for the count tile. */
 internal fun <T> coversAndRest(list: List<T>, max: Int = DETAILS_ALBUM_COVERS): Pair<List<T>, Int> =
     list.take(max) to (list.size - max).coerceAtLeast(0)
+
+private const val DETAILS_TILE_DP = 64
+private const val DETAILS_TILE_GAP_DP = 10
+
+/** How many tiles a row [widthDp] wide holds, gaps included. */
+internal fun detailsTilesThatFit(widthDp: Float): Int =
+    ((widthDp + DETAILS_TILE_GAP_DP) / (DETAILS_TILE_DP + DETAILS_TILE_GAP_DP)).toInt().coerceAtLeast(0)
+
+/**
+ * How many of [total] covers a row of [slots] tiles shows, at most [max]: one slot goes to the add tile when
+ * [withAdd], and one to the count tile when not every cover fits.
+ */
+internal fun detailsCoversShown(slots: Int, total: Int, withAdd: Boolean, max: Int = DETAILS_ALBUM_COVERS): Int {
+    val room = slots - if (withAdd) 1 else 0
+    return if (total <= minOf(room, max)) total else minOf(room - 1, max).coerceAtLeast(0)
+}
 
 /**
  * One cover the Albums or the Folder box draws and one row of its page: [cover] is the image model (null
@@ -121,16 +141,19 @@ private fun DetailsAlbumEntry.asCover() = DetailsCoverEntry(
 )
 
 /**
- * The main page's Albums section: up to three covers of the albums the photo is in and a count of the rest,
- * or the dashed Add to album chip when it is in none. A cover opens its album through [onOpenAlbum], Edit and
- * the count open the Albums page through [onOpen], and the chip goes straight to the album picker through
- * [onAdd].
+ * The main page's Albums section: the covers of the albums the photo is in that fit the row, a count of the
+ * rest and an Add tile, or the dashed Add to album chip when it is in none. A cover opens its album through
+ * [onOpenAlbum], its remove badge takes the photo out through [onRemove] (where this user may), Edit and the
+ * count open the Albums page through [onOpen], and the tile and the chip go straight to the album picker
+ * through [onAdd]. While [busy], the badges and the tile wait.
  */
 @Composable
 internal fun DetailsAlbumsSection(
     member: List<DetailsAlbumEntry>,
+    busy: Boolean,
     onOpen: () -> Unit,
     onOpenAlbum: (Album) -> Unit,
+    onRemove: (Album) -> Unit,
     onAdd: () -> Unit,
 ) {
     DetailsCoversSection(
@@ -140,13 +163,18 @@ internal fun DetailsAlbumsSection(
         onOpen = onOpen,
         onOpenEntry = { cover -> member.firstOrNull { it.album.linkId == cover.key }?.let { onOpenAlbum(it.album) } },
         onAdd = onAdd,
+        addTileLabel = stringResource(R.string.details_add),
+        onRemoveEntry = { cover -> member.firstOrNull { it.album.linkId == cover.key }?.let { onRemove(it.album) } },
+        busy = busy,
     )
 }
 
 /**
- * A main-page section of covers under [title]: up to three and a count of the rest, or the dashed [addLabel]
- * chip when there are none. A cover opens through [onOpenEntry], Edit and the count open the section's page
- * through [onOpen] (no Edit while it is null), and the chip runs [onAdd].
+ * A main-page section of covers under [title]: as many as fit the row (three at most) and a count of the rest,
+ * or the dashed [addLabel] chip when there are none. A cover opens through [onOpenEntry], Edit and the count
+ * open the section's page through [onOpen] (no Edit while it is null), and the chip runs [onAdd]. With
+ * [addTileLabel], a dashed tile after the covers runs [onAdd] too; with [onRemoveEntry], a cover marked
+ * Remove carries a badge that runs it. While [busy], the badges and the tile wait.
  */
 @Composable
 internal fun DetailsCoversSection(
@@ -156,6 +184,9 @@ internal fun DetailsCoversSection(
     onOpen: (() -> Unit)?,
     onOpenEntry: (DetailsCoverEntry) -> Unit,
     onAdd: () -> Unit,
+    addTileLabel: String? = null,
+    onRemoveEntry: ((DetailsCoverEntry) -> Unit)? = null,
+    busy: Boolean = false,
 ) {
     Column {
         DetailsSectionHeader(title, onEdit = onOpen)
@@ -165,24 +196,48 @@ internal fun DetailsCoversSection(
             }
             return@Column
         }
-        val (covers, rest) = coversAndRest(entries)
-        Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            covers.forEach { entry ->
-                AlbumTile(name = entry.name, onClick = { onOpenEntry(entry) }) {
-                    AlbumCover(entry.cover, size = 64, modifier = if (entry.pending) Modifier.alpha(0.55f) else Modifier)
+        BoxWithConstraints(modifier = Modifier.padding(top = 6.dp)) {
+            val shown = detailsCoversShown(detailsTilesThatFit(maxWidth.value), entries.size, withAdd = addTileLabel != null)
+            val (covers, rest) = coversAndRest(entries, shown)
+            Row(horizontalArrangement = Arrangement.spacedBy(DETAILS_TILE_GAP_DP.dp)) {
+                covers.forEach { entry ->
+                    Box {
+                        AlbumTile(name = entry.name, onClick = { onOpenEntry(entry) }) {
+                            AlbumCover(entry.cover, size = DETAILS_TILE_DP, modifier = if (entry.pending) Modifier.alpha(0.55f) else Modifier)
+                        }
+                        if (onRemoveEntry != null && entry.mark == DetailsRowMark.Remove) {
+                            RemoveBadge(
+                                enabled = !busy,
+                                onClick = { onRemoveEntry(entry) },
+                                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp),
+                            )
+                        }
+                    }
                 }
-            }
-            if (rest > 0 && onOpen != null) {
-                AlbumTile(name = stringResource(R.string.viewer_menu_more), onClick = onOpen) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Bg0)
-                            .border(0.5.dp, Line2, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("+$rest", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                if (rest > 0 && onOpen != null) {
+                    AlbumTile(name = stringResource(R.string.viewer_menu_more), onClick = onOpen) {
+                        Box(
+                            modifier = Modifier
+                                .size(DETAILS_TILE_DP.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Bg0)
+                                .border(0.5.dp, Line2, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("+$rest", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (addTileLabel != null) {
+                    AlbumTile(name = addTileLabel, onClick = onAdd, enabled = !busy, nameColor = Accent) {
+                        Box(
+                            modifier = Modifier
+                                .size(DETAILS_TILE_DP.dp)
+                                .dashedOutline(Accent.copy(alpha = 0.7f), 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = addLabel, tint = Accent, modifier = Modifier.size(24.dp))
+                        }
                     }
                 }
             }
@@ -198,18 +253,54 @@ internal fun DetailsCoversSection(
 
 /** A cover over its name, both tapping through to [onClick]. */
 @Composable
-private fun AlbumTile(name: String, onClick: () -> Unit, cover: @Composable () -> Unit) {
+private fun AlbumTile(
+    name: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    nameColor: Color = FgPrimary,
+    cover: @Composable () -> Unit,
+) {
     Column(
         modifier = Modifier
-            .width(64.dp)
+            .width(DETAILS_TILE_DP.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         cover()
         Text(
             name,
-            color = FgPrimary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = nameColor, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+/**
+ * The small remove button on a cover's corner. A solid ring of the sheet's colour keeps it readable over any
+ * image, and the press area is wider than the drawn circle.
+ */
+@Composable
+private fun RemoveBadge(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .pressArea(5.dp, 5.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(5.dp)
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(SheetBg)
+            .padding(2.dp)
+            .clip(CircleShape)
+            .background(ErrorColor.copy(alpha = if (enabled) 0.16f else 0.08f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Default.Remove,
+            contentDescription = stringResource(R.string.album_remove_from_album),
+            tint = if (enabled) ErrorColor else FgMute,
+            modifier = Modifier.size(14.dp),
         )
     }
 }

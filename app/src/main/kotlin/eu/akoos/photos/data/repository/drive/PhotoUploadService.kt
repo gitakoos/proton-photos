@@ -154,14 +154,28 @@ private const val ORPHAN_DELETE_ON_CANCEL_TIMEOUT_MS = 10_000L
  */
 private const val THUMBNAIL_TYPE_DEFAULT = 1
 private const val THUMBNAIL_TYPE_PHOTO = 2
-private const val THUMBNAIL_DEFAULT_MAX_PX = 512
+internal const val THUMBNAIL_DEFAULT_MAX_PX = 512
 private const val THUMBNAIL_PHOTO_MAX_PX = 1920
 private const val THUMBNAIL_DEFAULT_INDEX = -5
 private const val THUMBNAIL_PHOTO_INDEX = -4
 // Thumbnail size budget, matching the official client: the DEFAULT (grid) thumbnail caps at 64 KiB,
 // the PHOTO (viewer) thumbnail at 1 MiB. We step JPEG quality down until the encoded bytes fit.
-private const val THUMBNAIL_DEFAULT_MAX_BYTES = 64 * 1024
+internal const val THUMBNAIL_DEFAULT_MAX_BYTES = 64 * 1024
 private const val THUMBNAIL_PHOTO_MAX_BYTES = 1024 * 1024
+
+/** Compresses [bitmap] to JPEG, stepping quality down a ladder until the result fits [maxBytes]
+ *  (or the floor quality is hit). Mirrors the official client's thumbnail size budget instead of
+ *  a fixed quality, so grid thumbnails don't bloat the encrypted block and its later download. */
+internal fun compressJpegToBudget(bitmap: Bitmap, maxBytes: Int): ByteArray {
+    var bytes = ByteArray(0)
+    for (q in intArrayOf(90, 80, 70, 60, 50, 40, 30, 20, 10)) {
+        bytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, out); out.toByteArray()
+        }
+        if (bytes.size <= maxBytes) break
+    }
+    return bytes
+}
 
 /**
  * Per-call retry for upload-side metadata endpoints. 5 attempts × 1500 ms base / 15 s cap
@@ -351,7 +365,7 @@ class PhotoUploadService @Inject constructor(
             // before the photo was backed up rides along with the backup. The size handed to the
             // detector is the SOURCE file's, not item.sizeBytes: the latter measures the bytes being
             // sent, which on the compress path is a temp copy, and the detector reads the source, so
-            // a shrunk photo would fall under its XMP floor and lose its motion / panorama tag.
+            // a shrunk photo would fall under its panorama XMP floor and lose its panorama tag.
             val sourceUri = Uri.parse(item.uri)
             val detectedTags = PhotoTagDetector.detectTags(
                 context,
@@ -1352,6 +1366,42 @@ class PhotoUploadService @Inject constructor(
         return SdkUploadedPhoto(result.linkId, result.revisionId, thumbnails[me.proton.drive.sdk.entity.ThumbnailType.THUMBNAIL])
     }
 
+    /**
+     * A live photo of the library named exactly [name] whose bytes have SHA-1 [sha1Hex]: one listing lookup by
+     * name and [driveContentHash] (Drive's form of the SHA-1, null when it cannot be made), then, with the SDK
+     * upload route on, Drive's own duplicate lookup, which also finds a photo the listing has not caught up
+     * with. Null when neither finds one or a lookup fails.
+     */
+    suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String, driveContentHash: String?): String? {
+        if (name.isEmpty() || sha1Hex.isEmpty()) return null
+        if (driveContentHash != null) {
+            try {
+                photoListingDao.ownStreamLinkByNameAndHash(userId.id, name, driveContentHash)?.let { return it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "findUploadedPhoto: listing lookup failed: ${e.message}")
+            }
+        }
+        if (!sdkRouting.isOn(eu.akoos.photos.data.sdk.SdkRoute.UPLOAD)) return null
+        val sha1 = runCatching { eu.akoos.photos.data.sdk.hexToBytes(sha1Hex) }.getOrNull() ?: return null
+        return findUploadedOrNull(userId, name, sha1)?.firstOrNull()?.linkId
+    }
+
+    /**
+     * What an upload carries to its Drive photo, for device file [item] linked to photo [linkId] already on
+     * Drive instead: the heart it had on the device, when the photo is listed, and its labels. Never throws.
+     */
+    suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) = withContext(NonCancellable) {
+        val listed = runCatching { photoListingDao.getByLinkId(linkId) }.getOrNull()
+        if (listed != null) {
+            carryFavoriteToCloud(userId, item.uri, item, linkId, listed.shareId, listed.volumeId, listed.revisionId)
+        }
+        runCatching { photoLabels.rekeyFor(userId, item.uri, linkId) }
+            .onFailure { Log.w(TAG, "carryToExistingPhoto: moving labels to fileId=$linkId failed: ${it.message}") }
+        Unit
+    }
+
     private suspend fun findUploadedOrNull(userId: UserId, name: String, sha1: ByteArray) = try {
         sdkPhotoUploadOps.findUploaded(userId, name, sha1)
     } catch (e: CancellationException) {
@@ -1519,20 +1569,6 @@ class PhotoUploadService @Inject constructor(
         }
     }
 
-    /** Compresses [bitmap] to JPEG, stepping quality down a ladder until the result fits [maxBytes]
-     *  (or the floor quality is hit). Mirrors the official client's thumbnail size budget instead of
-     *  a fixed quality, so grid thumbnails don't bloat the encrypted block and its later download. */
-    private fun compressJpegToBudget(bitmap: Bitmap, maxBytes: Int): ByteArray {
-        var bytes = ByteArray(0)
-        for (q in intArrayOf(90, 80, 70, 60, 50, 40, 30, 20, 10)) {
-            bytes = ByteArrayOutputStream().use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, q, out); out.toByteArray()
-            }
-            if (bytes.size <= maxBytes) break
-        }
-        return bytes
-    }
-
     private fun generateVideoThumbnailBytes(uri: String, maxPx: Int, maxBytes: Int): ByteArray? = runCatching {
         val retriever = MediaMetadataRetriever()
         try {
@@ -1588,7 +1624,7 @@ class PhotoUploadService @Inject constructor(
                 val fd = pfd.fileDescriptor
                 val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFileDescriptor(fd, null, opts)
-                if (opts.outMimeType == null) return null
+                if (opts.outMimeType == null) return extraFormatThumbnailBytes(androidUri, maxPx, maxBytes)
                 val w = opts.outWidth.coerceAtLeast(1)
                 val h = opts.outHeight.coerceAtLeast(1)
                 var sample = 1
@@ -1596,7 +1632,8 @@ class PhotoUploadService @Inject constructor(
                 while (tw / 2 >= maxPx || th / 2 >= maxPx) { sample *= 2; tw = w / sample; th = h / sample }
 
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val sampled = BitmapFactory.decodeFileDescriptor(fd, null, decodeOpts) ?: return null
+                val sampled = BitmapFactory.decodeFileDescriptor(fd, null, decodeOpts)
+                    ?: return extraFormatThumbnailBytes(androidUri, maxPx, maxBytes)
 
                 val scaledBitmap = if (sampled.width > maxPx || sampled.height > maxPx) {
                     val scale = maxPx.toFloat() / maxOf(sampled.width, sampled.height)
@@ -1632,6 +1669,12 @@ class PhotoUploadService @Inject constructor(
             Log.w(TAG, "generateThumbnailBytes: failed for $uri — ${e.message}")
             null
         }
+    }
+
+    /** The thumbnail of a still only the app's own decoders read (JPEG XL, a RAW Android cannot decode), already upright. */
+    private fun extraFormatThumbnailBytes(uri: Uri, maxPx: Int, maxBytes: Int): ByteArray? {
+        val bitmap = eu.akoos.photos.data.image.ExtraStillDecode.decodeUri(context, uri, maxPx) ?: return null
+        return compressJpegToBudget(bitmap, maxBytes).also { bitmap.recycle() }
     }
 
     /** Returns [bitmap] rotated/mirrored to its display orientation. Recycles the input

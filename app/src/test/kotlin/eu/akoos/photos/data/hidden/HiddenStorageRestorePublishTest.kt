@@ -30,8 +30,10 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -144,5 +146,29 @@ class HiddenStorageRestorePublishTest {
 
         assertNull(restored)
         assertTrue(exists(uri))
+    }
+
+    /** A JPEG with no EXIF block, so a reveal has a capture time to write into the copy it brings back. */
+    private suspend fun bareJpegVaultFile(): String =
+        storage.create("jpg", 1_700_000_000_000L) { out -> out.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())) }!!
+
+    @Test
+    fun `a reveal leaves the vault file byte for byte as it was`() = runBlocking {
+        val uri = bareJpegVaultFile()
+        val before = File(Uri.parse(uri).path!!).readBytes()
+
+        // Records that do not settle keep the vault file, so what the reveal did to it can be read.
+        storage.restore(uri, "photo.jpg") { false }
+
+        assertArrayEquals(before, File(Uri.parse(uri).path!!).readBytes())
+    }
+
+    @Test
+    fun `the capture time a reveal writes lands on the restored copy`() = runBlocking {
+        val uri = bareJpegVaultFile()
+
+        assertNotNull(storage.restore(uri, "photo.jpg"))
+
+        assertNotNull(ExifInterface(FakeMedia.backing!!.absolutePath).getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
     }
 }

@@ -24,9 +24,11 @@ package eu.akoos.photos.presentation.util
 
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -50,6 +52,8 @@ import java.util.TimeZone
  * single photo ends up showing two different sizes on two screens, so any new byte rendering
  * routes through this function rather than a local variant.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class FormatUtilsTest {
 
     private lateinit var systemLocale: Locale
@@ -101,30 +105,52 @@ class FormatUtilsTest {
     }
 
     @Test
-    fun `month-year factory equals the inline construction it replaced`() {
-        val date = Date(0L)
-        val reference = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-        assertEquals(reference.format(date), monthYearFormat().format(date))
+    fun `month-year label puts the year first in Hungarian`() {
+        assertEquals("2026. december", monthYear(Locale("hu")))
     }
 
     @Test
-    fun `month-year factory renders a month name then a four-digit year`() {
-        val label = monthYearFormat().format(Date(0L))
-        assertTrue(label, Regex(""".+\s\d{4}$""").containsMatchIn(label))
+    fun `month-year label reads month then year in English`() {
+        assertEquals("December 2026", monthYear(Locale.ENGLISH))
     }
 
     @Test
-    fun `day-month-year factory equals the inline construction it replaced`() {
-        val date = Date(0L)
-        val reference = SimpleDateFormat("d MMMM yyyy", Locale.getDefault())
-        assertEquals(reference.format(date), dayMonthYearFormat().format(date))
+    fun `month-year label reads month then year in German`() {
+        assertEquals("Dezember 2026", monthYear(Locale.GERMAN))
     }
 
     @Test
-    fun `day-month-year factory renders a day, a month name and a four-digit year`() {
-        val label = dayMonthYearFormat().format(Date(0L))
-        assertTrue(label, Regex("""^\d{1,2}\s.+\s\d{4}$""").containsMatchIn(label))
+    fun `month-year label uses the standalone month name in Czech`() {
+        assertEquals("prosinec 2026", monthYear(Locale("cs")))
     }
+
+    @Test
+    fun `month-year label follows the default locale when none is pinned`() {
+        Locale.setDefault(Locale("hu"))
+        val fmt = monthYearFormat().apply { timeZone = TimeZone.getTimeZone("UTC") }
+        assertEquals("2026. december", fmt.format(Date(MID_DECEMBER_2026_UTC)))
+    }
+
+    private fun monthYear(locale: Locale): String =
+        monthYearFormat(locale).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(MID_DECEMBER_2026_UTC))
+
+    @Test
+    fun `day label reads year, month, day in Hungarian`() {
+        assertEquals("2026. december 15.", dayMonthYear(Locale("hu")))
+    }
+
+    @Test
+    fun `day label reads month, day, year in US English`() {
+        assertEquals("December 15, 2026", dayMonthYear(Locale.US))
+    }
+
+    @Test
+    fun `day label reads day, month, year in German`() {
+        assertEquals("15. Dezember 2026", dayMonthYear(Locale.GERMAN))
+    }
+
+    private fun dayMonthYear(locale: Locale): String =
+        dayMonthYearFormat(locale).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(MID_DECEMBER_2026_UTC))
 
     @Test
     fun `iso factory round-trips a leap day and both sides of a year boundary`() {
@@ -152,5 +178,9 @@ class FormatUtilsTest {
         val factory = isoDateFormat()
         assertEquals(reference.timeZone, factory.timeZone)
         assertEquals(reference.parse("2023-12-31")!!.time, factory.parse("2023-12-31")!!.time)
+    }
+
+    private companion object {
+        const val MID_DECEMBER_2026_UTC = 1_797_336_000_000L
     }
 }

@@ -23,8 +23,11 @@
 package eu.akoos.photos.domain.usecase
 
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.hidden.CopyNotHiddenException
+import eu.akoos.photos.data.hidden.HiddenCloudCarry
 import eu.akoos.photos.data.label.PhotoLabelRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -51,7 +54,9 @@ class CarryOverToReplacementTest {
     private val labels: PhotoLabelRepository = mockk(relaxed = true)
     private val faces: RekeyPhotoFacesUseCase = mockk(relaxed = true)
     private val embeddings: ImageEmbeddingDao = mockk(relaxed = true)
-    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings)
+    private val texts: PhotoTextDao = mockk(relaxed = true)
+    private val hidden: HiddenCloudCarry = mockk(relaxed = true)
+    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings, texts, hidden)
 
     private fun listed(linkId: String, tagsCsv: String) = PhotoListingEntity(
         linkId = linkId, shareId = "s", volumeId = "v", userId = "u", captureTime = 1L, displayName = "a.jpg",
@@ -68,6 +73,21 @@ class CarryOverToReplacementTest {
         coVerify { labels.rekeyFor(userId, "old", "new") }
         coVerify { faces.invoke("u", "old", "new", any()) }
         coVerify { embeddings.rekeyPhoto("u", "old", "new") }
+        coVerify { texts.rekeyPhotos("u", listOf("old" to "new")) }
+    }
+
+    @Test
+    fun `hiding the copy goes to the hide carry`() = runTest {
+        carryOver.hideCopy("old", "new")
+
+        coVerify { hidden.carry("old", "new") }
+    }
+
+    @Test(expected = CopyNotHiddenException::class)
+    fun `a copy that cannot be kept hidden is passed up, not swallowed`() = runTest {
+        coEvery { hidden.carry(any(), any()) } throws CopyNotHiddenException("not hidden")
+
+        carryOver.hideCopy("old", "new")
     }
 
     @Test

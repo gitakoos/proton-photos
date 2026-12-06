@@ -42,7 +42,7 @@ import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.importer.ImportCaptureDate
 import eu.akoos.photos.domain.importer.ImportFailure
-import eu.akoos.photos.domain.importer.SidecarMeta
+import eu.akoos.photos.domain.importer.SidecarIndex
 import eu.akoos.photos.domain.importer.TakeoutSidecar
 import eu.akoos.photos.presentation.metadata.FilenameDate
 import eu.akoos.photos.util.ExifHelper
@@ -80,8 +80,16 @@ data class StageProgress(
 )
 
 /** What a staging pass produced: the rows now staged, whether the archive stopped being readable partway
- *  ([endedEarly], with [readPercent] of the file reached), the rest being a normal completion. */
-data class StageResult(val staged: Int, val endedEarly: Boolean, val readPercent: Int)
+ *  ([endedEarly], with [readPercent] of the file reached, and [cutShort] when that is because the file itself
+ *  ends early rather than damage in it), the rest being a normal completion, and how many photos and videos
+ *  of it could not be read and were left out ([unreadable]). */
+data class StageResult(
+    val staged: Int,
+    val endedEarly: Boolean,
+    val readPercent: Int,
+    val unreadable: Int = 0,
+    val cutShort: Boolean = false,
+)
 
 /**
  * The staging pass of the import review flow: it walks a picked Takeout/Ente `.zip` or folder once for the
@@ -147,6 +155,7 @@ class StageImportUseCase @Inject constructor(
 
         var phase = "open"
         var scanEndedEarly = false
+        var scanCutShort = false
         try {
             val alreadyStaged: Set<String>
             if (resumed) {
@@ -192,6 +201,7 @@ class StageImportUseCase @Inject constructor(
                     }
                 }
                 scanEndedEarly = fresh.walk.endedEarly || fresh.walk.endedShort(zipBytes)
+                scanCutShort = fresh.walk.cutShort
                 ImportEventLog.record(
                     filesDir,
                     "scan done media=${fresh.mediaCount} sidecars=${fresh.sidecars.size} " +
@@ -202,7 +212,7 @@ class StageImportUseCase @Inject constructor(
                 scanCache.save(zipId, zipBytes, fresh)
                 fresh
             }
-            val index = scan.sidecars
+            val index = SidecarIndex(scan.sidecars)
             val total = scan.mediaCount
 
             phase = "stage"
@@ -246,7 +256,7 @@ class StageImportUseCase @Inject constructor(
                         try {
                             temp.outputStream().use { input.copyTo(it) }
 
-                            val meta = TakeoutSidecar.lookup(index, name)
+                            val meta = index.lookup(name)
                             val mimeType = ImportTakeoutUseCase.mimeTypeFor(name)
                             val nowMs = System.currentTimeMillis()
                             val dateMs = ImportCaptureDate.resolve(
@@ -282,7 +292,6 @@ class StageImportUseCase @Inject constructor(
                                     ImportDriveMatcher.Entry(listOf(sha1), sha1, title, mimeType, dateMs),
                                     compression,
                                     stripOnUpload,
-                                    confirmLedgerLink = false,
                                 ) != null
                             } catch (e: CancellationException) {
                                 throw e
@@ -364,6 +373,8 @@ class StageImportUseCase @Inject constructor(
             val staged = importStagedDao.countForZip(zipId)
             val walkEndedEarly = walk.endedEarly || walk.endedShort(zipBytes)
             val endedEarly = scanEndedEarly || walkEndedEarly
+            // Cut short only when each walk that stopped early stopped at the file's end: damage outranks it.
+            val cutShort = endedEarly && (!scanEndedEarly || scanCutShort) && (!walkEndedEarly || walk.cutShort)
             val readPercent = when {
                 !endedEarly -> 100
                 zipBytes > 0 -> (walk.bytesRead * 100 / zipBytes).toInt().coerceIn(0, 99)
@@ -372,13 +383,19 @@ class StageImportUseCase @Inject constructor(
             ImportEventLog.record(
                 filesDir,
                 "stage done staged=$staged failedEntries=$failedEntries damaged=${walk.damagedEntries} " +
-                    "endedEarly=$endedEarly" +
+                    "endedEarly=$endedEarly cutShort=$cutShort" +
                     (if (walkEndedEarly) " atMb=${walk.bytesRead / MB}" else "") +
                     (walk.endedBy?.let { " by=${ImportFailure.describe(it)}" } ?: ""),
             )
             scanCache.delete(zipId)
             ImportDiagnostics.recordStage(staged)
-            return StageResult(staged = staged, endedEarly = endedEarly, readPercent = readPercent)
+            return StageResult(
+                staged = staged,
+                endedEarly = endedEarly,
+                readPercent = readPercent,
+                unreadable = failedEntries + walk.damagedEntries,
+                cutShort = cutShort,
+            )
         } catch (e: CancellationException) {
             ImportEventLog.record(filesDir, "stage interrupted phase=$phase")
             throw e
@@ -544,12 +561,12 @@ class StageImportUseCase @Inject constructor(
          */
         internal fun pairingEntries(
             rows: List<ImportStagedEntity>,
-            index: Map<String, SidecarMeta>,
+            index: SidecarIndex,
             nowMs: Long,
         ): List<LivePhotoPairing.Entry> = rows.map { row ->
             LivePhotoPairing.Entry(
                 row.entryName,
-                ImportTakeoutUseCase.resolveDateMs(TakeoutSidecar.lookup(index, row.entryName), row.entryName, nowMs),
+                ImportTakeoutUseCase.resolveDateMs(index.lookup(row.entryName), row.entryName, nowMs),
             )
         }
 

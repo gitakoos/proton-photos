@@ -280,6 +280,14 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         userId, photo, preResolvedLinkDetail, onProgress,
     )
 
+    override suspend fun recordFileLocation(userId: UserId, photo: CloudPhoto, fileUri: String) =
+        downloadService.recordFileFix(userId, photo, fileUri)
+
+    override suspend fun fileMayFillPlace(userId: UserId, photo: CloudPhoto): Boolean =
+        runCatching { downloadService.fileMayFillPlaceOf(userId, photo) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrDefault(false)
+
     override suspend fun uploadFile(
         userId: UserId,
         item: LocalMediaItem,
@@ -294,6 +302,12 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     ): String = uploadService.uploadFile(
         userId, item, sha1HexContentDigest, uploadUri, xAttrMetadata, onProgress = onProgress,
     )
+
+    override suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String): String? =
+        uploadService.findUploadedPhoto(userId, name, sha1Hex, cloudContentHash(sha1Hex))
+
+    override suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) =
+        uploadService.carryToExistingPhoto(userId, item, linkId)
 
     override suspend fun uploadFileLinked(
         userId: UserId,
@@ -352,14 +366,17 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String =
         albumSharingService.createPhotoShareLink(userId, photoLinkId)
 
-    override suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? =
-        albumSharingService.getPhotoShareLink(userId, photoLinkId)
+    override suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String) =
+        albumSharingService.getPhotoPublicLink(userId, photoLinkId)
 
     override suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String) =
         albumSharingService.revokePhotoShareLink(userId, photoLinkId)
 
-    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String =
+    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?) =
         albumSharingService.setPhotoLinkPassword(userId, photoLinkId, password)
+
+    override suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?) =
+        albumSharingService.setPhotoLinkExpiration(userId, photoLinkId, expiresAt)
 
     override suspend fun inviteToAlbum(
         userId: UserId,
@@ -563,6 +580,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         // sign-out route reaches this method (explicit sign-out, force-logout, 2FA and key-check
         // failures all converge on onAccountDisabled), so this is the one place that covers them.
         runCatching { streamService.cancelRefreshFor(userId) }
+        // The map's GPS walk runs on its own scope too and would write fixes for the leaving account.
+        runCatching { cloudGpsBackfillScheduler.stop() }
         // Stop the background face-indexing walk and drop its in-session state BEFORE the rows below
         // are wiped, so it is already standing down when the wipe lands and writes no face for the
         // account that is leaving. Face embeddings are biometric data, so the rows go with the session.
@@ -713,8 +732,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         thumbnailScheduler.backfillAll(userId)
     }
 
-    override suspend fun backfillCloudGps(userId: UserId) {
-        cloudGpsBackfillScheduler.backfillAll(userId)
+    override fun startCloudGpsBackfill(userId: UserId, respectHealthGate: Boolean) {
+        cloudGpsBackfillScheduler.start(userId, respectHealthGate)
     }
 
     override suspend fun backfillVideoDurations(userId: UserId) {

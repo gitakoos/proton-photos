@@ -205,6 +205,7 @@ import eu.akoos.photos.presentation.common.AddToAlbumMessage
 import eu.akoos.photos.presentation.common.AlbumMembership
 import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.addToAlbumMessage
+import eu.akoos.photos.presentation.common.alreadyInAlbumText
 import eu.akoos.photos.presentation.common.albumMembershipState
 import eu.akoos.photos.presentation.common.anyLocalOnly
 import eu.akoos.photos.presentation.common.deleteConfirmRows
@@ -341,6 +342,8 @@ internal fun galleryBackTarget(
 @Composable
 fun GalleryScreen(
     onPhotoClick: (items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String>) -> Unit,
+    /** An On this day memory tapped in the row above the timeline. */
+    onMemoryClick: (items: List<GalleryItem>, index: Int, hiddenCloudLinkIds: Set<String>) -> Unit = onPhotoClick,
     onAlbumClick: (Album) -> Unit = {},
     /** Opens an owned album with its share drawer already up, from the Albums-tab long-press sheet. */
     onAlbumShareClick: (Album) -> Unit = {},
@@ -574,7 +577,7 @@ fun GalleryScreen(
     var showAlbumsFilterSheet by remember { mutableStateOf(false) }
     val albumsFilterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Bump to ask AlbumsScreen to open its create-album dialog (the Albums-tab "New album" pill).
-    var albumCreateSignal by remember { mutableIntStateOf(0) }
+    var albumCreateSignal by rememberSaveable { mutableIntStateOf(0) }
 
     // ── Thumbnail look-ahead ──────────────────────────────────────────────────
     // Feed the decrypt scheduler the rows just past the bottom of the viewport in the
@@ -674,7 +677,9 @@ fun GalleryScreen(
     // half-finished swipe doesn't decide the answer. This composes BEFORE the selection handler on
     // purpose: back dispatch runs the callbacks in reverse registration order, so the later one
     // wins and selection mode keeps the press.
-    val backTarget = galleryBackTarget(pagerState.settledPage, landingTab, state.isSelectionMode)
+    // Albums picked on the Albums tab, which takes the dock and the header away as a photo selection does.
+    var albumsSelecting by remember { mutableStateOf(false) }
+    val backTarget = galleryBackTarget(pagerState.settledPage, landingTab, state.isSelectionMode || albumsSelecting)
     androidx.activity.compose.BackHandler(enabled = backTarget != null) {
         val target = backTarget ?: return@BackHandler
         // Set the tab and slide the pager, and nothing else. Routing this through the dock's
@@ -1128,7 +1133,7 @@ fun GalleryScreen(
                         addToAlbumState.skipped,
                         cloudAdded, addToAlbumState.albumName, addToAlbumState.skipped,
                     )
-                } else when (val outcome = addToAlbumMessage(cloudAdded, queued)) {
+                } else when (val outcome = addToAlbumMessage(cloudAdded, queued, addToAlbumState.already)) {
                     // Clean success — the drawer was enough, no extra message.
                     AddToAlbumMessage.Added -> null
                     // Queued photos only join after they upload, which the backup pill does not say,
@@ -1137,8 +1142,9 @@ fun GalleryScreen(
                         R.plurals.gallery_add_to_album_some_queued, outcome.uploading, outcome.uploading,
                     )
                     is AddToAlbumMessage.Uploading -> resources.getString(R.string.gallery_add_to_album_queued)
-                    // Edge case: nothing added and nothing queued but the op still "succeeded"
-                    // (e.g. the photos were already in the picked album). Surface a snackbar anyway.
+                    is AddToAlbumMessage.AlreadyInAlbum -> alreadyInAlbumText(resources, outcome.count)
+                    // Edge case: nothing added and nothing queued but the op still "succeeded".
+                    // Surface a snackbar anyway.
                     AddToAlbumMessage.NothingAdded ->
                         resources.getString(R.string.gallery_added_to_album, 0, addToAlbumState.albumName)
                 }
@@ -1195,7 +1201,7 @@ fun GalleryScreen(
         // out beneath it, exactly as the floating header expects.
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !state.isSelectionMode,
+            userScrollEnabled = !state.isSelectionMode && !albumsSelecting,
             modifier = Modifier.fillMaxSize().glassSource(glass),
         ) { page ->
         when (page) {
@@ -1268,6 +1274,7 @@ fun GalleryScreen(
                                 permissionState    = state.permissionState,
                                 onPermissionGrant  = { permissionLauncher.launch(mediaPermissions) },
                                 onPhotoClick       = { items, idx -> onPhotoClick(items, idx, state.hiddenCloudLinkIds) },
+                                onMemoryClick      = { items, idx -> onMemoryClick(items, idx, state.hiddenCloudLinkIds) },
                                 selectedItems      = state.selectedItems,
                                 isSelectionMode    = state.isSelectionMode,
                                 // Freeze drag-to-select while a bulk delete is running so a new sweep
@@ -1318,6 +1325,7 @@ fun GalleryScreen(
                 sharedBadge = sharedUiState.pendingInvitations.isNotEmpty(),
                 createRequestSignal = albumCreateSignal,
                 displayFilter = albumFilter,
+                onSelectionModeChange = { albumsSelecting = it },
             )
         }
         }
@@ -1352,7 +1360,7 @@ fun GalleryScreen(
             )
         }
         AnimatedVisibility(
-            visible = showOverlays && !state.isSelectionMode,
+            visible = showOverlays && !state.isSelectionMode && !albumsSelecting,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter),
@@ -1496,7 +1504,7 @@ fun GalleryScreen(
 
         // ── BOTTOM DOCK ───────────────────────────────────────────────────────
         AnimatedVisibility(
-            visible = showOverlays && !state.isSelectionMode,
+            visible = showOverlays && !state.isSelectionMode && !albumsSelecting,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier
@@ -1824,6 +1832,7 @@ fun GalleryScreen(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password ->
                 viewModel.setLinkPassword(password)
                 val msg = if (password.isNullOrBlank()) passwordRemovedMsg else passwordSetMsg

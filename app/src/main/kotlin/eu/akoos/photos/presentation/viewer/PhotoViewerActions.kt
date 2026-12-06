@@ -206,6 +206,7 @@ internal fun RenameDialog(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onConfirm: (newName: String, replaceOriginal: Boolean) -> Unit,
+    copiesOnDrive: Boolean = isCloud,
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = { if (!isWorking) onDismiss() }) {
         Column(
@@ -216,7 +217,7 @@ internal fun RenameDialog(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(stringResource(R.string.rename_sheet_title), color = FgPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            RenameForm(currentName, isCloud, isVaulted, isWorking, errorMessage, onConfirm)
+            RenameForm(currentName, isCloud, isVaulted, isWorking, errorMessage, onConfirm, copiesOnDrive)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -246,6 +247,8 @@ internal fun RenameForm(
     isWorking: Boolean,
     errorMessage: String?,
     onConfirm: (newName: String, replaceOriginal: Boolean) -> Unit,
+    /** Whether "Save as copy" makes the copy on Drive, as it does for a hidden backed-up photo. */
+    copiesOnDrive: Boolean = isCloud,
 ) {
     var text by remember(currentName) {
         mutableStateOf(
@@ -300,7 +303,7 @@ internal fun RenameForm(
         RenameOptionButton(
             title = stringResource(R.string.rename_sheet_option_copy_title),
             subtitle = when {
-                isCloud -> stringResource(R.string.rename_sheet_option_copy_subtitle_cloud)
+                copiesOnDrive -> stringResource(R.string.rename_sheet_option_copy_subtitle_cloud)
                 isVaulted -> stringResource(R.string.rename_sheet_option_copy_subtitle_vault)
                 else -> stringResource(R.string.rename_sheet_option_copy_subtitle_local)
             },

@@ -1859,8 +1859,67 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrations_registerEveryStepUpToV60() {
-        for (from in 48..59) {
+    fun migrate_v60_to_v61_createsThePhotoTextTable() {
+        Migrations.MIGRATION_60_61.migrate(db)
+
+        db.execSQL("INSERT INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', 'tofu', 1)")
+        db.execSQL("INSERT OR REPLACE INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', '', 2)")
+        db.query("SELECT text, modelVersion FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per photo, the newer read replacing the older", "", cur.getString(0))
+            assertEquals(2, cur.getInt(1))
+            assertTrue(!cur.moveToNext())
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'photo_text' AND name NOT LIKE 'sqlite_%'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("index_photo_text_userId", cur.getString(0))
+        }
+
+        Migrations.MIGRATION_60_61.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("running the step again keeps the rows", 1, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v61_to_v62_addsSkipReasonAndRevision_keepingEveryRow() {
+        db.execSQL(
+            "CREATE TABLE `face_scan` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, " +
+                "`hiResScanned` INTEGER NOT NULL DEFAULT 0, `skipped` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`userId`, `photoKey`))",
+        )
+        db.execSQL(
+            "CREATE TABLE `image_embedding` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, `embedding` BLOB NOT NULL, " +
+                "`modelVersion` INTEGER NOT NULL, `indexedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`))",
+        )
+        db.execSQL("INSERT INTO face_scan (userId, photoKey, skipped) VALUES ('u', 'video-1', 1)")
+        db.execSQL("INSERT INTO image_embedding (userId, photoKey, embedding, modelVersion, indexedAt) VALUES ('u', 'video-1', x'00', 2, 5)")
+
+        Migrations.MIGRATION_61_62.migrate(db)
+
+        db.query("SELECT skipped, skipReason, skipRevision FROM face_scan WHERE photoKey = 'video-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+            assertTrue("a marker written before the column has no reason", cur.isNull(1))
+            assertTrue("a marker written before the column has no revision", cur.isNull(2))
+        }
+        db.query("SELECT modelVersion, skipReason, skipRevision FROM image_embedding WHERE photoKey = 'video-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(2, cur.getInt(0))
+            assertTrue(cur.isNull(1))
+            assertTrue(cur.isNull(2))
+        }
+        db.execSQL("INSERT INTO face_scan (userId, photoKey, skipped, skipReason, skipRevision) VALUES ('u', 'video-2', 1, 2, 'rev-a')")
+        db.query("SELECT skipReason, skipRevision FROM face_scan WHERE photoKey = 'video-2'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(2, cur.getInt(0))
+            assertEquals("rev-a", cur.getString(1))
+        }
+    }
+
+    @Test
+    fun migrations_registerEveryStepUpToV62() {
+        for (from in 48..61) {
             assertTrue("$from -> ${from + 1}", Migrations.ALL.any { it.startVersion == from && it.endVersion == from + 1 })
         }
     }

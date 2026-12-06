@@ -333,6 +333,7 @@ fun SettingsScreen(
             // when this chooser opened. Counts and byte totals only, like every section beside it, so
             // it answers "is this vault consistent" without naming a single photo or folder.
             val vault = state.vaultDiagnostics
+            val map = state.mapDiagnostics
             val body = buildString {
                 append("Performance:\n").append(perfSnapshot)
                 if (perfBuffer.isNotBlank()) append('\n').append(perfBuffer)
@@ -343,6 +344,10 @@ fun SettingsScreen(
                 if (sync.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")
                     append("Sync:\n").append(sync)
+                }
+                if (map.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Map:\n").append(map)
                 }
                 run {
                     if (isNotEmpty()) append("\n\n")
@@ -1210,6 +1215,7 @@ fun FaceRecognitionScreen(
     onBack: () -> Unit,
     onOpenPerson: (Long) -> Unit,
     onOpenExcluded: () -> Unit,
+    onOpenUnreadable: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val faceUi by viewModel.faceIndexingUi.collectAsStateWithLifecycle()
@@ -1332,6 +1338,7 @@ fun FaceRecognitionScreen(
                     onClick = onOpenExcluded,
                 )
             }
+            UnreadableFilesRow(onOpen = onOpenUnreadable)
             Spacer(Modifier.height(20.dp))
             FaceMaintenanceCard(
                 onRescan = viewModel::rescanFaces,
@@ -1387,6 +1394,19 @@ fun FaceRecognitionScreen(
     }
 }
 
+/** The scan's waiting line, its counts grouped as the language writes them. */
+@Composable
+internal fun scanWaitsForRetryLine(indexed: Int, total: Int, waiting: Int): String {
+    val format = java.text.NumberFormat.getIntegerInstance()
+    return pluralStringResource(
+        R.plurals.settings_ai_scan_waiting_retry,
+        waiting,
+        format.format(indexed),
+        format.format(total),
+        format.format(waiting),
+    )
+}
+
 /**
  * Status of the face scan: the groups found (named and not-yet-named) and the faces detected, a one-line
  * state label, a progress bar only while a walk is running or paused, a preview row of the groups where
@@ -1416,7 +1436,10 @@ private fun FaceStatusCard(
     // un-downloadable photos, and every index after the first, no longer look stuck on re-entry.
     // A walk that stopped for Wi-Fi is idle but not done, so it keeps the bar and says what it waits for.
     val waitingForWifi = state == FaceIndexingState.Idle && ui.waitingForWifi
-    val faceBulkIndex = (state == FaceIndexingState.Running || state == FaceIndexingState.Paused || waitingForWifi) &&
+    // A walk with photos waiting for another try has not finished either, however few wait.
+    val waitingRetry = faceScanWaitsForRetry(ui)
+    val faceBulkIndex = waitingRetry ||
+        (state == FaceIndexingState.Running || state == FaceIndexingState.Paused || waitingForWifi) &&
         (ui.total - ui.indexed).coerceAtLeast(0) >= FACE_INDEX_FOREGROUND_THRESHOLD
     val healthLabel = if (faceBulkIndex) {
         when (ui.blockReason) {
@@ -1440,6 +1463,7 @@ private fun FaceStatusCard(
         !faceBulkIndex -> null
         waitingForOther -> stringResource(R.string.settings_ai_indexing_waiting_other)
         waitingForWifi -> stringResource(R.string.sync_deferred_waiting_wifi)
+        waitingRetry -> scanWaitsForRetryLine(ui.indexed, ui.total, ui.waitingRetry)
         else -> healthLabel ?: when {
             state != FaceIndexingState.Running -> null
             ui.grouping -> stringResource(R.string.settings_ai_grouping_running)
@@ -1504,15 +1528,18 @@ private fun FaceStatusCard(
                         color = colors.accent,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(
-                        if (ui.grouping) R.string.settings_ai_grouping_progress else R.string.settings_ai_indexing_progress,
-                        ui.indexed, ui.total,
-                    ),
-                    color = colors.fgMute,
-                    fontSize = 12.sp,
-                )
+                // The waiting line above already says how many of how many.
+                if (!waitingRetry || waitingForWifi) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(
+                            if (ui.grouping) R.string.settings_ai_grouping_progress else R.string.settings_ai_indexing_progress,
+                            ui.indexed, ui.total,
+                        ),
+                        color = colors.fgMute,
+                        fontSize = 12.sp,
+                    )
+                }
             }
 
             // The groups the scan has formed, named and not-yet-named alike, as round face tiles. A named
@@ -1554,7 +1581,7 @@ private fun FaceStatusCard(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                faceBulkIndex && state == FaceIndexingState.Running -> {
+                faceBulkIndex && (state == FaceIndexingState.Running || waitingRetry) -> {
                     Spacer(Modifier.height(16.dp))
                     PrimaryButton(
                         label = stringResource(R.string.settings_ai_pause),
@@ -1690,10 +1717,12 @@ private fun FaceClearWhereSheet(onPick: (everywhere: Boolean) -> Unit, onDismiss
 @Composable
 fun SemanticSearchScreen(
     onBack: () -> Unit,
+    onOpenUnreadable: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val progress by viewModel.semanticIndexingProgress.collectAsStateWithLifecycle()
+    val semanticWaitingRetry by viewModel.semanticWaitingRetry.collectAsStateWithLifecycle()
     val semanticIndexedCount by viewModel.semanticIndexedCount.collectAsStateWithLifecycle()
     val mlActiveRail by viewModel.mlActiveRail.collectAsStateWithLifecycle()
     val mlBlock by viewModel.mlBlockReason.collectAsStateWithLifecycle()
@@ -1768,6 +1797,7 @@ fun SemanticSearchScreen(
             Spacer(Modifier.height(20.dp))
             SemanticStatusCard(
                 progress = progress,
+                waitingRetry = semanticWaitingRetry,
                 indexedCount = semanticIndexedCount,
                 // Running state but the face walk holds the shared model gate = standing by behind it.
                 waitingForOther = mlActiveRail == eu.akoos.photos.util.MlRail.FACE &&
@@ -1775,6 +1805,7 @@ fun SemanticSearchScreen(
                 blockReason = mlBlock,
                 onSetPaused = viewModel::setSemanticIndexingPaused,
             )
+            UnreadableFilesRow(onOpen = onOpenUnreadable)
             Spacer(Modifier.height(20.dp))
             SemanticMaintenanceCard(
                 onRescan = viewModel::rescanSemantic,
@@ -1831,6 +1862,7 @@ fun SemanticSearchScreen(
 @Composable
 private fun SemanticStatusCard(
     progress: SemanticIndexingProgress,
+    waitingRetry: Int,
     indexedCount: Int,
     waitingForOther: Boolean,
     blockReason: HealthBlockReason,
@@ -1858,6 +1890,15 @@ private fun SemanticStatusCard(
     SettingsCard {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text(title, color = colors.fgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+
+            if (semanticScanWaitsForRetry(progress, waitingRetry)) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    scanWaitsForRetryLine(progress.indexed, progress.total, waitingRetry),
+                    color = colors.fgMute,
+                    fontSize = 12.5.sp,
+                )
+            }
 
             // Standing by behind the other on-device walk (they share one model gate), so say so rather
             // than leave the count looking frozen. Only while a bulk index is on screen; a small residual

@@ -28,7 +28,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import eu.akoos.photos.data.db.entity.CloudPlaceCounts
 import eu.akoos.photos.data.db.entity.LinkIdName
+import eu.akoos.photos.data.db.entity.LinkRevision
 import kotlinx.coroutines.flow.Flow
 import eu.akoos.photos.data.db.entity.PhotoListingDisplayRow
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
@@ -271,6 +273,10 @@ interface PhotoListingDao {
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
     suspend fun listedLinkIds(userId: String, linkIds: List<String>): List<String>
 
+    /** [listedLinkIds], re-read whenever the listing changes. Bind at most one SQL chunk of [linkIds]. */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
+    fun observeListedLinkIds(userId: String, linkIds: List<String>): Flow<List<String>>
+
     /** Returns all linkIds currently stored for a user. Used by the smart-merge refresh strategy. */
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId")
     suspend fun getAllLinkIds(userId: String): List<String>
@@ -353,6 +359,14 @@ interface PhotoListingDao {
     )
     suspend fun ownStreamByLowerNames(userId: String, lowerNames: List<String>): List<LinkIdName>
 
+    /** One own-stream photo of this user named exactly [name] whose Drive content hash is [contentHash], or
+     *  null. A single lookup that returns at most one link, never the listing itself. */
+    @Query(
+        "SELECT linkId FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0 " +
+            "AND displayName = :name AND contentHash = :contentHash LIMIT 1",
+    )
+    suspend fun ownStreamLinkByNameAndHash(userId: String, name: String, contentHash: String): String?
+
     /** Whether this user's library holds a row for [linkId]. */
     @Query("SELECT EXISTS(SELECT 1 FROM photo_listing WHERE userId = :userId AND linkId = :linkId)")
     suspend fun hasLink(userId: String, linkId: String): Boolean
@@ -396,6 +410,10 @@ interface PhotoListingDao {
     @Query("SELECT linkId, thumbnailUrl FROM photo_listing WHERE userId = :userId AND thumbnailUrl IS NOT NULL")
     suspend fun getThumbnailUrlSeed(userId: String): List<ThumbnailUrlSeed>
 
+    /** Every Drive video of the user's library with the revision it is listed at. */
+    @Query("SELECT linkId, revisionId FROM photo_listing WHERE userId = :userId AND mimeType LIKE 'video/%' AND revisionId != ''")
+    suspend fun videoRevisions(userId: String): List<LinkRevision>
+
     /** Nulls every cached `file://` path after the on-disk thumbnails are deleted, re-enabling the
      *  lazy decrypt path (the scheduler skips rows whose thumbnailUrl is still non-null). */
     @Query("UPDATE photo_listing SET thumbnailUrl = NULL WHERE thumbnailUrl LIKE 'file://%'")
@@ -424,6 +442,40 @@ interface PhotoListingDao {
     /** Marks rows as GPS-processed so the backfill never revisits them, whether or not a fix was found. */
     @Query("UPDATE photo_listing SET gpsChecked = 1 WHERE linkId IN (:linkIds)")
     suspend fun markGpsChecked(linkIds: List<String>)
+
+    /** Puts rows into GPS backfill state [state], one of [eu.akoos.photos.data.db.entity.GpsCheck]. */
+    @Query("UPDATE photo_listing SET gpsChecked = :state WHERE linkId IN (:linkIds)")
+    suspend fun setGpsCheck(linkIds: List<String>, state: Int)
+
+    /** Sets the user's rows whose key could not be decrypted (state 8) back to unchecked, for one more try. */
+    @Query("UPDATE photo_listing SET gpsChecked = 0 WHERE userId = :userId AND gpsChecked = 8")
+    suspend fun releaseGpsKeyPending(userId: String)
+
+    /** The user's rows the GPS backfill passed over while they were hidden (state 3). */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND gpsChecked = 3")
+    suspend fun gpsSkippedHiddenLinkIds(userId: String): List<String>
+
+    /** The user's own-volume rows whose XAttr was read (state 1, or 5 and 6 with failed file reads counted)
+     *  without leaving a location, in linkId order after [afterLinkId], so a walk that passes some over
+     *  still moves on. */
+    @Query(
+        "SELECT * FROM photo_listing WHERE userId = :userId AND volumeId = :volumeId AND gpsChecked IN (1, 5, 6) " +
+            "AND revisionId != '' AND linkId > :afterLinkId " +
+            "AND NOT EXISTS (SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId) " +
+            "ORDER BY linkId LIMIT :limit",
+    )
+    suspend fun getXAttrReadWithoutLocation(userId: String, volumeId: String, afterLinkId: String, limit: Int): List<PhotoListingEntity>
+
+    /** The user's built cloud rows, those the map has a place for, and those the GPS walk checked (states
+     *  1, 2 and 4 to 7) without finding one, for the diagnostics report. */
+    @Query(
+        "SELECT COUNT(*) AS total, " +
+            "COALESCE(SUM(EXISTS (SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId)), 0) AS located, " +
+            "COALESCE(SUM(gpsChecked IN (1, 2, 4, 5, 6, 7) AND NOT EXISTS " +
+            "(SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId)), 0) AS checkedWithout " +
+            "FROM photo_listing WHERE userId = :userId AND revisionId != ''",
+    )
+    suspend fun cloudPlaceCounts(userId: String): CloudPlaceCounts
 
     /** Page of VIDEO rows whose duration hasn't been recovered yet, newest first, which bounds the
      *  duration backfill so it never re-walks a photo whose duration is already known. Matches only

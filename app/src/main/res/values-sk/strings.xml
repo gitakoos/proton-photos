@@ -93,7 +93,14 @@
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Obrázok sa nepodarilo načítať</string>
-    <string name="editor_saved_as_copy">Kópia uložená do Photos for Proton</string>
+    <string name="editor_saved_as_copy">Uložené ako kópia</string>
+    <string name="editor_save_as_copy">Uložiť ako kópiu</string>
+    <string name="editor_replace_original">Nahradiť originál</string>
+    <string name="editor_replaced">Originál nahradený</string>
+    <string name="editor_replace_kept_title">Originál ponechaný</string>
+    <string name="editor_replace_kept_original">Uložené ako kópia. Originál bol ponechaný, pretože kópiu nebolo možné pridať do všetkých albumov.</string>
+    <string name="editor_replace_kept_not_replaced">Uložené ako kópia. Originál zostal zachovaný, pretože ho nebolo možné nahradiť.</string>
+    <string name="editor_video_replace_coerced_to_copy">Tento formát videa nie je možné nahradiť. Úprava bola uložená ako kópia MP4 a originál zostal zachovaný.</string>
     <string name="editor_external_load_error">Tento súbor sa nepodarilo otvoriť</string>
     <string name="editor_saved_as_copy_toast">Originál je len na čítanie, uložené ako kópia do vašej galérie</string>
     <string name="editor_overwrite_coerced_to_copy">Tento formát súboru nie je možné prepísať na mieste. Originál bol zachovaný a úprava bola uložená ako nová kópia JPEG.</string>
@@ -101,6 +108,8 @@
     <string name="editor_error_not_signed_in">Nie ste prihlásení</string>
     <string name="editor_error_download_failed">Obrázok sa nepodarilo stiahnuť</string>
     <string name="editor_error_decode_failed">Obrázok sa nepodarilo dekódovať</string>
+    <string name="editor_error_raw_unsupported">Fotky vo formáte RAW z fotoaparátu sa nedajú upravovať.</string>
+    <string name="viewer_full_size_unavailable">Plnú veľkosť nemožno zobraziť</string>
     <string name="editor_error_low_memory">Na spracovanie tohto nie je dostatok pamäte. Skúste zavrieť iné aplikácie alebo použiť menší súbor.</string>
     <string name="editor_auto_fix">Automatická úprava</string>
     <string name="editor_crop_free">Voľný</string>
@@ -117,7 +126,7 @@
     <!-- Photo editor tool tabs. Crop and Rotate reuse the video_editor_* equivalents. -->
     <string name="editor_tool_adjust">Upraviť</string>
     <string name="editor_tool_filter">Filter</string>
-    <string name="editor_tool_redact">Začierniť</string>
+    <string name="editor_tool_redact">Zakryť</string>
     <!-- Filter preset labels under the Filter tab. -->
     <string name="editor_filter_original">Originál</string>
     <string name="editor_filter_bw">Č/B</string>
@@ -128,7 +137,7 @@
     <string name="editor_filter_warm">Teplé</string>
     <!-- Redact tab. -->
     <string name="editor_redact_blackout">Začierniť</string>
-    <string name="editor_redact_pixelate">Rozpixelovať</string>
+    <string name="editor_redact_pixelate">Pixelovať</string>
     <!-- Rotate tab flip actions (Rotate reuses video_editor_rotate). -->
     <string name="editor_flip_h">Prevrátiť vodorovne</string>
     <string name="editor_flip_v">Prevrátiť zvisle</string>
@@ -137,19 +146,6 @@
     <string name="editor_error_title_video">Chyba editora videa</string>
     <!-- Save sheet, shared between the photo and video editors where the copy matches. -->
     <string name="editor_save_edits">Uložiť úpravy</string>
-    <string name="editor_save_as_new_copy">Uložiť ako novú kópiu</string>
-    <string name="editor_save_sheet_cloud">Vyberte, ako sa upravená fotka uloží na váš Drive.</string>
-    <string name="editor_save_sheet_synced">Vyberte, ako sa upravená fotka uloží. Zálohované originály zostanú na Drive.</string>
-    <string name="editor_save_sheet_device">Vyberte, ako sa upravená fotka uloží do vášho zariadenia.</string>
-    <string name="editor_save_sheet_cloud_video">Vyberte, ako sa úprava dostane späť na váš Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Vyberte, ako sa upravené video uloží. Zálohované originály zostanú na Drive.</string>
-    <string name="editor_save_sheet_device_video">Vyberte, ako sa upravené video uloží do vášho zariadenia.</string>
-    <string name="editor_save_copy_subtitle_cloud">Nahrá sa ako nová fotka. Originál zostane na Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Nahrá sa ako nový súbor na Proton Drive. Originál zostane zachovaný.</string>
-    <string name="editor_save_copy_subtitle_synced">Vytvorí nový súbor vo vašej galérii A nahrá spárovanú kópiu na Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Vytvorí nový súbor vo vašej galérii.</string>
-    <string name="editor_save_overwrite">Prepísať originál</string>
-    <string name="editor_save_overwrite_subtitle_device">Nahradí originál vo vašej galérii.</string>
     <string name="editor_saving">Ukladá sa…</string>
     <string name="editor_please_wait">Čakajte, prosím…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
@@ -195,16 +191,16 @@
         <item quantity="other">%1$d fotiek sa presunie do Skrytých fotiek a zmizne z galérie zariadenia, takže ich ostatné aplikácie prestanú zobrazovať.</item>
     </plurals>
     <plurals name="hide_confirm_cloud_copy">
-        <item quantity="one">Kópia %1$d fotky na Proton Drive zostane taká, aká je, a po vrátení sa fotka na túto kópiu znova naviazže.</item>
+        <item quantity="one">Kópia %1$d fotky na Proton Drive zostane taká, aká je, a po vrátení sa fotka na túto kópiu znova naviaže.</item>
         <item quantity="few">Kópie %1$d fotiek na Proton Drive zostanú také, aké sú, a po vrátení sa fotky na tieto kópie znova naviažu.</item>
         <item quantity="many">Kópie %1$d fotiek na Proton Drive zostanú také, aké sú, a po vrátení sa fotky na tieto kópie znova naviažu.</item>
         <item quantity="other">Kópie %1$d fotiek na Proton Drive zostanú také, aké sú, a po vrátení sa fotky na tieto kópie znova naviažu.</item>
     </plurals>
     <plurals name="hide_confirm_cloud_only">
-        <item quantity="one">%1$d fotka je len na Proton Drive, takže v telefóne nie je čo presúvatť. Skryje sa vnútri tejto aplikácie.</item>
-        <item quantity="few">%1$d fotky sú len na Proton Drive, takže v telefóne nie je čo presúvatť. Skryjú sa vnútri tejto aplikácie.</item>
-        <item quantity="many">%1$d fotky sú len na Proton Drive, takže v telefóne nie je čo presúvatť. Skryjú sa vnútri tejto aplikácie.</item>
-        <item quantity="other">%1$d fotiek je len na Proton Drive, takže v telefóne nie je čo presúvatť. Skryjú sa vnútri tejto aplikácie.</item>
+        <item quantity="one">%1$d fotka je len na Proton Drive, takže v telefóne nie je čo presúvať. Skryje sa vnútri tejto aplikácie.</item>
+        <item quantity="few">%1$d fotky sú len na Proton Drive, takže v telefóne nie je čo presúvať. Skryjú sa vnútri tejto aplikácie.</item>
+        <item quantity="many">%1$d fotky sú len na Proton Drive, takže v telefóne nie je čo presúvať. Skryjú sa vnútri tejto aplikácie.</item>
+        <item quantity="other">%1$d fotiek je len na Proton Drive, takže v telefóne nie je čo presúvať. Skryjú sa vnútri tejto aplikácie.</item>
     </plurals>
     <string name="hide_confirm_counting">Zisťuje sa, čo je v tomto priečinku.</string>
     <string name="hidden_delete_selected_body">Odstránením sa skryté kópie z tohto zariadenia natrvalo stratia. Kópie na Proton Drive zostanú také, aké sú.</string>
@@ -227,8 +223,6 @@
     <string name="share_with_people">Zdieľať s ľuďmi</string>
     <string name="share_with_people_desc">Pridať do zdieľaného albumu</string>
     <string name="share_public_link">Verejný odkaz</string>
-    <string name="share_create_link">Vytvoriť verejný odkaz</string>
-    <string name="share_upload_create_link">Zálohovať &amp; vytvoriť odkaz</string>
     <string name="share_link_busy">Pracuje sa…</string>
     <string name="share_copy_link">Kopírovať odkaz</string>
     <string name="share_remove_link">Odstrániť odkaz</string>
@@ -237,16 +231,37 @@
     <string name="share_link_failed">Verejný odkaz sa nepodarilo vytvoriť</string>
     <string name="share_public_link_desc">Ktokoľvek s odkazom si to môže pozrieť</string>
     <string name="share_manage_link_title">Verejný odkaz</string>
-    <string name="share_manage_link_explainer">Vytvorte odkaz, ktorý si ktokoľvek môže otvoriť a pozrieť túto fotku. Heslo môžete kedykoľvek pridať alebo odkaz odstrániť.</string>
-    <string name="share_require_password">Vyžadovať heslo</string>
-    <string name="share_require_password_desc">Príjemcovia ho musia zadať na otvorenie odkazu</string>
-    <string name="share_password_hint">Zadajte heslo</string>
-    <string name="share_set_password">Nastaviť heslo</string>
-    <string name="share_update_password">Aktualizovať</string>
     <string name="share_password_set">Heslo aktualizované</string>
     <string name="share_password_removed">Heslo odstránené</string>
     <string name="share_password_failed">Heslo sa nepodarilo aktualizovať</string>
     <string name="share_retry">Skúsiť znova</string>
+    <string name="share_e2e">Zdieľanie je end-to-end šifrované</string>
+    <string name="share_link_active">Aktívny</string>
+    <string name="share_link_inactive">Neaktívny</string>
+    <string name="share_link_anyone">Ktokoľvek na internete, kto má odkaz</string>
+    <string name="share_link_role_view">Môže zobraziť</string>
+    <string name="share_link_role_edit">Môže upravovať</string>
+    <string name="share_password_label">Heslo</string>
+    <string name="share_password_on">Potrebné na otvorenie</string>
+    <string name="share_password_none">Nenastavené</string>
+    <string name="share_password_placeholder">Nové heslo</string>
+    <string name="share_password_too_long">Heslo môže mať najviac 50 znakov.</string>
+    <string name="share_expiry_label">Vyprší</string>
+    <string name="share_expiry_never">Nikdy</string>
+    <string name="share_expiry_range">Vyberte deň od zajtra až 90 dní dopredu.</string>
+    <string name="share_action_remove">Odstrániť</string>
+    <string name="share_action_change">Zmeniť</string>
+    <string name="share_action_add">Pridať</string>
+    <string name="share_action_set">Nastaviť</string>
+    <string name="share_action_save">Uložiť</string>
+    <string name="share_copied">Skopírované</string>
+    <string name="share_link_update_failed">Zdieľanie sa nepodarilo zmeniť</string>
+    <string name="share_album_invite_only">Albumy sa zdieľajú pozvánkou, nie verejným odkazom.</string>
+    <string name="share_remove_link_title">Odstrániť odkaz?</string>
+    <string name="share_remove_link_message">Odkaz prestane fungovať všetkým, ktorí ho majú. Ľudia pozvaní e-mailom si prístup ponechajú.</string>
+    <string name="share_replace_link_title">Nahradiť odkaz?</string>
+    <string name="share_replace_link_message">Tento odkaz je príliš starý na to, aby sa dal zmeniť, takže uložením sa nahradí novým na inej adrese. Starý odkaz prestane fungovať všetkým, ktorí ho majú, a jeho heslo sa zruší. Nový odkaz sa skopíruje do schránky.</string>
+    <string name="share_replace_link_confirm">Nahradiť odkaz</string>
     <string name="gallery_download_selected">Stiahnuť vybrané</string>
     <string name="gallery_download_done">Stiahnutých %1$d fotiek</string>
     <string name="gallery_download_done_singular">Stiahnutá 1 fotka</string>
@@ -334,7 +349,7 @@
     <string name="album_add_count">Pridať (%1$d)</string>
     <string name="picker_done">Hotovo</string>
     <string name="picker_nothing_selected">Nie sú vybraté žiadne fotky</string>
-    <string name="picker_selection_limit">Naraz môžeš vybrať najviac %1$d</string>
+    <string name="picker_selection_limit">Naraz môžete vybrať najviac %1$d</string>
     <string name="album_picker_empty">Žiadne fotky na pridanie.</string>
 
     <!-- Permission -->
@@ -405,7 +420,7 @@
     <string name="delete_multi_mixed_msg">Vyberte, ktoré kópie odstrániť.</string>
     <string name="delete_multi_remove_device">Odstrániť zo zariadenia</string>
     <string name="delete_multi_remove_device_desc">Záloha na Proton Drive zostane zachovaná</string>
-    <string name="delete_multi_move_trash">Presunúť do koša</string>
+    <string name="delete_multi_move_trash">Do koša</string>
     <string name="delete_multi_move_trash_desc">Presunuté do Nedávno odstránených, obnoviteľné 30 dní</string>
     <string name="delete_multi_remove_cloud">Odstrániť z cloudu</string>
     <string name="delete_multi_remove_cloud_desc">Ponechať v tomto zariadení, zálohu presunúť do koša Drive</string>
@@ -580,7 +595,7 @@
     <string name="settings_storage_app_cache_desc">Náhľady, streamované videá a dočasné bloky nahrávania</string>
     <string name="settings_storage_clear_cache_dialog_title">Vymazať vyrovnávaciu pamäť aplikácie?</string>
     <string name="settings_storage_clear_cache_dialog_message">Týmto sa odstráni %s súborov vo vyrovnávacej pamäti. V prípade potreby sa znova stiahnu.</string>
-    <string name="settings_offline_storage_title">Fotky offline</string>
+    <string name="settings_offline_storage_title">Offline fotky</string>
     <string name="settings_offline_storage_subtitle">Uložené súkromne v tejto aplikácii, nie v galérii</string>
     <string name="settings_offline_storage_clear_dialog_title">Odstrániť offline fotky?</string>
     <string name="settings_offline_storage_clear_dialog_message">Týmto sa z tohto zariadenia odstráni %s offline fotiek. V Proton Drive zostanú.</string>
@@ -782,7 +797,7 @@
     <string name="about_source_subtitle">Zobraziť zdrojový kód na GitHube</string>
     <string name="about_section_license">Licencia</string>
     <string name="about_license_title">Licencia GPL-3.0</string>
-    <string name="about_license_subtitle">Slobodný softvér pod GNU GPL v3, pozri súbor LICENSE</string>
+    <string name="about_license_subtitle">Slobodný softvér pod GNU GPL v3, pozrite súbor LICENSE</string>
     <string name="about_lib_android_drive">Referenčná implementácia Drive API</string>
     <string name="about_lib_protoncore">SDK pre overenie, kryptografiu a sieť</string>
     <string name="about_lib_compose">Deklaratívna sada nástrojov pre UI od Google</string>
@@ -810,7 +825,7 @@
     <!-- Background album-download notification. -->
     <string name="album_download_channel_name">Sťahovanie albumov</string>
     <string name="album_download_channel_desc">Zobrazuje priebeh počas sťahovania albumu na pozadí.</string>
-    <string name="album_download_notification_title">Sťahuje sa %1$s</string>
+    <string name="album_download_notification_title">Sťahovanie %1$s</string>
     <string name="album_download_notification_progress">%1$d z %2$d</string>
     <!-- Background metadata-edit notification. -->
     <string name="metadata_edit_channel_name">Zmeny detailov fotiek</string>
@@ -833,7 +848,7 @@
     <string name="import_explainer">Importujte export Google Takeout alebo Ente, alebo akýkoľvek .zip či priečinok s fotkami, napríklad súbor stiahnutý z Dropboxu. Vaše fotky sa nahrajú priamo na Proton Drive s pôvodným dátumom a miestom a do galérie sa neukladajú.</string>
     <string name="import_choose_zip">Vybrať .zip</string>
     <string name="import_choose_folder">Vybrať priečinok</string>
-    <string name="import_scanning">Čítanie exportu…</string>
+    <string name="import_scanning">Načítava sa export…</string>
     <string name="import_progress_count">%1$d / %2$d</string>
     <string name="import_done_title">Import dokončený</string>
     <string name="import_done_summary">%1$d importované, %2$d preskočené, %3$d zlyhalo</string>
@@ -847,6 +862,13 @@
     <string name="import_failed_hint_resume">Vyberte zip alebo priečinok znova. Import naváže tam, kde skončil.</string>
     <string name="import_failed_hint_archive">Skúste túto časť exportu stiahnuť znova.</string>
     <string name="import_review_partial">%1$s Nižšie je uvedená len časť exportu. Importujte tieto položky a potom vyberte zip alebo priečinok znova, aby sa pridal zvyšok.</string>
+    <string name="import_review_cut_short">Tento zip je neúplný: chýba mu koniec, takže v ňom nie sú všetky fotky. Stiahnite ho znova, aby ste získali zvyšok.</string>
+    <plurals name="import_review_unreadable">
+        <item quantity="one">%1$d fotku alebo video v exporte sa nepodarilo prečítať, preto je vynechané.</item>
+        <item quantity="few">%1$d fotky alebo videá v exporte sa nepodarilo prečítať, preto sú vynechané.</item>
+        <item quantity="many">%1$d fotky alebo videá v exporte sa nepodarilo prečítať, preto sú vynechané.</item>
+        <item quantity="other">%1$d fotiek alebo videí v exporte sa nepodarilo prečítať, preto sú vynechané.</item>
+    </plurals>
     <string name="import_scan_bytes">Čítanie exportu: %1$s z %2$s</string>
     <string name="import_scan_notification">Čítanie exportu: %1$d %%</string>
     <string name="import_resuming">Pokračovanie tam, kde to skončilo</string>
@@ -866,7 +888,7 @@
     <string name="import_review_removed">Odstránené</string>
     <string name="import_review_meta_section">Podrobnosti</string>
     <string name="import_review_detail_date">Dátum</string>
-    <string name="import_review_detail_location">Miesto</string>
+    <string name="import_review_detail_location">Poloha</string>
     <string name="import_review_detail_description">Popis</string>
     <string name="import_review_detail_filename">Názov súboru</string>
     <string name="import_review_detail_source">Zdroj</string>
@@ -931,6 +953,45 @@
     <string name="albums_delete_would_lose_title">Niektoré fotky sú len tu</string>
     <string name="albums_delete_would_lose_body">Ľudia, s ktorými ste album zdieľali, pridali fotky, ktoré nemáte v knižnici. Odstránením albumu sa odstránia aj tieto fotky.</string>
     <string name="albums_delete_would_lose_action">Napriek tomu odstrániť</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="few">%d albumy</item>
+        <item quantity="many">%d albumu</item>
+        <item quantity="other">%d albumov</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Zmazať %d album?</item>
+        <item quantity="few">Zmazať %d albumy?</item>
+        <item quantity="many">Zmazať %d albumu?</item>
+        <item quantity="other">Zmazať %d albumov?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Albumy budú zmazané a nedajú sa obnoviť. Fotky na vašej časovej osi zostanú.</string>
+    <string name="albums_bulk_delete_message_one">Album bude zmazaný a nedá sa obnoviť. Fotky na vašej časovej osi zostanú.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album zmazaný</item>
+        <item quantity="few">%d albumy zmazané</item>
+        <item quantity="many">%d albumu zmazaného</item>
+        <item quantity="other">%d albumov zmazaných</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">Zmazaných %1$d z %2$d albumov</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Skryť %d album?</item>
+        <item quantity="few">Skryť %d albumy?</item>
+        <item quantity="many">Skryť %d albumu?</item>
+        <item quantity="other">Skryť %d albumov?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Albumy a ich fotky zmiznú z každého ďalšieho zobrazenia a otvoríte ich len zo Skrytých. Na Proton Drive sa nič nemení.</string>
+    <string name="albums_bulk_hide_message_one">Album a jeho fotky zmiznú z každého ďalšieho zobrazenia a otvoríte ho len zo Skrytých. Na Proton Drive sa nič nemení.</string>
+    <string name="albums_bulk_hide_label">Skryť</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album skrytý</item>
+        <item quantity="few">%d albumy skryté</item>
+        <item quantity="many">%d albumu skrytého</item>
+        <item quantity="other">%d albumov skrytých</item>
+    </plurals>
+    <string name="albums_bulk_partial">Hotovo %1$d z %2$d albumov</string>
+    <string name="albums_bulk_stranded_title">Niektoré fotky sú len v týchto albumoch</string>
+    <string name="albums_bulk_stranded_body">Ľudia, s ktorými ste albumy zdieľali, pridali fotky, ktoré nemáte v knižnici. Odstránením albumov sa odstránia aj tieto fotky.</string>
     <string name="albums_renamed_to">Premenované na „%1$s“</string>
 
     <!-- Share -->
@@ -1095,7 +1156,7 @@
     <string name="widget_interval_1day">1 deň</string>
     <string name="widget_add_button">Pridať widget</string>
     <plurals name="widget_photos_selected">
-        <item quantity="one">Vybraných fotiek: %d</item>
+        <item quantity="one">Vybraná %d fotka</item>
         <item quantity="few">Vybraných fotiek: %d</item>
         <item quantity="many">Vybraných fotiek: %d</item>
         <item quantity="other">Vybraných fotiek: %d</item>
@@ -1215,12 +1276,11 @@
     <string name="viewer_view_panorama">Zobraziť panorámu</string>
     <string name="viewer_exit_panorama">Ukončiť</string>
     <string name="motion_photo_play_failed">Túto pohyblivú fotku sa nepodarilo prehrať.</string>
-    <string name="viewer_video_play_failed">Toto video sa nedá prehrať</string>
+    <string name="viewer_video_unplayable">Tento formát videa sa tu nedá prehrať. Stiahnite si ho a prehrajte v inom prehrávači.</string>
 
     <!-- Video editor -->
-    <string name="video_editor_trim">Orezať</string>
+    <string name="video_editor_trim">Strih</string>
     <string name="video_editor_rotate">Otočiť</string>
-    <string name="video_editor_save_copy">Uložiť ako kópiu</string>
     <string name="video_editor_crop">Orezať</string>
     <string name="video_editor_audio">Hudba</string>
     <string name="video_editor_add_music">Pridať hudbu</string>
@@ -1240,6 +1300,10 @@
     <string name="calendar_title">Kalendár</string>
     <string name="calendar_search_placeholder">Hľadať podľa mesiaca, roka alebo popisu</string>
     <string name="calendar_search_cd">Prehľadať kalendár</string>
+    <string name="calendar_layout_month">Po mesiacoch</string>
+    <string name="calendar_layout_scroll">Všetky mesiace pod sebou</string>
+    <string name="calendar_prev_month">Predchádzajúci mesiac</string>
+    <string name="calendar_next_month">Nasledujúci mesiac</string>
     <string name="day_detail_description_hint">Pridať poznámku k tomuto dňu</string>
     <string name="day_detail_edit_description_title">Upraviť popis</string>
     <string name="day_detail_save">Uložiť</string>
@@ -1365,7 +1429,7 @@
     <plurals name="free_up_confirm">
         <item quantity="one">Zmazať kópiu %1$d fotky v zariadení a uvoľniť %2$s? Na Drive ostane.</item>
         <item quantity="few">Zmazať kópie %1$d fotiek v zariadení a uvoľniť %2$s? Na Drive ostanú.</item>
-        <item quantity="many">Zmazať kópie %1$d fotky v zariadení a uvoľniť %2$s? Na Drive ostanú.</item>
+        <item quantity="many">Zmazať kópiu %1$d fotky v zariadení a uvoľniť %2$s? Na Drive ostane.</item>
         <item quantity="other">Zmazať kópie %1$d fotiek v zariadení a uvoľniť %2$s? Na Drive ostanú.</item>
     </plurals>
     <string name="settings_free_up_error">Nepodarilo sa uvoľniť miesto: %1$s</string>
@@ -1395,7 +1459,7 @@
     <string name="rename_sheet_option_local_subtitle">Aktualizuje súbor priamo vo vašom zariadení.</string>
     <string name="rename_sheet_option_copy_title">Uložiť ako kópiu</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Nahrá sa ako nová fotka. Originál zostane na Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Vytvorí nový súbor v Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Vytvorí nový súbor v priečinku fotoaparátu.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Vytvorí druhú kópiu v Skrytých fotkách.</string>
     <string name="save_to_library_confirm_title">Uložiť do mojej knižnice</string>
     <string name="save_to_library_confirm_body_fmt">Kopírovanie %1$d položiek do vašej knižnice. Objavia sa vo vašich Fotkách hneď po dokončení kopírovania.</string>
@@ -1468,7 +1532,7 @@
     <string name="people_follow_albums_desc">Zobrazuje ľudí so zobrazením a veľkosťou obálok karty Albumy</string>
     <string name="drive_backup_section">Záloha na Proton Drive</string>
     <string name="drive_backup_switch_title">Zálohovať na Proton Drive</string>
-    <string name="drive_backup_switch_desc">Ukladá tváre, vyhľadávanie, štítky, skryté položky a nastavenia na Drive a preberá to, čo uložil tvoj počítač alebo iné telefóny, takže rozpoznávanie tvárí alebo vyhľadávanie vykonané na inom zariadení sa zobrazí aj tu. Beží samo.</string>
+    <string name="drive_backup_switch_desc">Ukladá tváre, vyhľadávanie, štítky, skryté položky a nastavenia na Drive a preberá to, čo uložil váš počítač alebo iné telefóny, takže rozpoznávanie tvárí alebo vyhľadávanie vykonané na inom zariadení sa zobrazí aj tu. Beží samo.</string>
     <string name="drive_backup_sync_now">Synchronizovať teraz</string>
     <string name="drive_backup_turn_on_title">Zapnúť zálohu na Proton Drive?</string>
     <string name="drive_backup_turn_on_msg">Na inom telefóne to potrebuje Photos for Proton 2.6.0 alebo novší a na počítači Photos for Proton desktop 1.3.0 alebo novší. Staršia verzia nechá tak, čo ukladá tento telefón, a svoje údaje ponechá, ako sú.</string>
@@ -1556,18 +1620,18 @@
     <string name="details_add_location">Pridať polohu</string>
     <string name="details_time">Čas</string>
     <string name="details_remove_private">Odstrániť súkromné údaje</string>
-    <string name="details_private_intro">Toto je teraz v súbore. Vyber, čo odstrániť.</string>
+    <string name="details_private_intro">Toto je teraz v súbore. Vyberte, čo odstrániť.</string>
     <string name="details_private_undo">Nedá sa to vrátiť späť.</string>
     <string name="details_private_none">Tento súbor neobsahuje žiadne súkromné údaje.</string>
     <string name="details_private_dates">Dátumové značky</string>
     <string name="details_private_author">Autor</string>
-    <string name="details_place_hint">Posuň mapu pod špendlík</string>
+    <string name="details_place_hint">Posuňte mapu pod špendlík</string>
     <string name="cloud_compress_title">Komprimovať na Drive</string>
     <string name="cloud_compress_confirm_title">Komprimovať na Drive?</string>
     <string name="cloud_compress_confirm">Komprimovať</string>
     <string name="cloud_compress_started">Komprimuje sa na pozadí</string>
     <string name="cloud_compress_waiting_wifi">Čaká na Wi-Fi, lebo zálohovanie beží len cez Wi-Fi</string>
-    <string name="cloud_compress_confirm_stop">Zastaviť to môžeš kedykoľvek v upozornení alebo na stránke Aktivita.</string>
+    <string name="cloud_compress_confirm_stop">Zastaviť to môžete kedykoľvek v upozornení alebo na stránke Aktivita.</string>
     <string name="cloud_compress_progress">%1$d z %2$d</string>
     <string name="cloud_compress_done">Komprimované %1$d, ušetrené %2$s.</string>
     <string name="cloud_compress_done_left">Bez zmeny: %1$d.</string>
@@ -1575,7 +1639,7 @@
     <plurals name="cloud_compress_confirm_body">
         <item quantity="one">%1$d fotka alebo video na Drive sa stiahne, skomprimuje podľa nastavení komprimácie pri nahrávaní a znova nahrá. Originál ide do koša Drive, keď je menšia kópia v jeho albumoch. Čo by nebolo aspoň o 10 %% menšie, zostane bez zmeny.</item>
         <item quantity="few">%1$d fotky a videá na Drive sa stiahnu, skomprimujú podľa nastavení komprimácie pri nahrávaní a znova nahrajú. Každý originál ide do koša Drive, keď je jeho menšia kópia v albumoch. Čo by nebolo aspoň o 10 %% menšie, zostane bez zmeny.</item>
-        <item quantity="many">%1$d fotky a videá na Drive sa stiahne, skomprimuje podľa nastavení komprimácie pri nahrávaní a znova nahrá. Každý originál ide do koša Drive, keď je jeho menšia kópia v albumoch. Čo by nebolo aspoň o 10 %% menšie, zostane bez zmeny.</item>
+        <item quantity="many">%1$d fotky alebo videa na Drive sa stiahne, skomprimuje podľa nastavení komprimácie pri nahrávaní a znova nahrá. Každý originál ide do koša Drive, keď je jeho menšia kópia v albumoch. Čo by nebolo aspoň o 10 %% menšie, zostane bez zmeny.</item>
         <item quantity="other">%1$d fotiek a videí na Drive sa stiahne, skomprimuje podľa nastavení komprimácie pri nahrávaní a znova nahrá. Každý originál ide do koša Drive, keď je jeho menšia kópia v albumoch. Čo by nebolo aspoň o 10 %% menšie, zostane bez zmeny.</item>
     </plurals>
     <plurals name="cloud_compress_confirm_left_out">
@@ -1728,49 +1792,49 @@
     <string name="whats_new_title">Novinky</string>
     <string name="whats_new_done">Rozumiem</string>
     <string name="whats_new_hide_title">Skryť fotky a albumy</string>
-    <string name="whats_new_hide_intro">Skry čokoľvek, čo nechceš na časovej osi, a kedykoľvek to zobraz zo Skrytých fotiek. Čo sa stane, závisí od označenia fotky:</string>
+    <string name="whats_new_hide_intro">Skryte čokoľvek, čo nechcete na časovej osi, a kedykoľvek to zobrazte zo Skrytých fotiek. Čo sa stane, závisí od označenia fotky:</string>
     <string name="whats_new_hide_device">Len v tomto telefóne: presunie sa do Skrytých fotiek, uzamknutých vnútri aplikácie, a zmizne z galérie zariadenia, takže ju už žiadna iná aplikácia nevidí.</string>
-    <string name="whats_new_hide_backed">Zelený oblak, v telefóne a zálohované: presunie sa do Skrytých fotiek a zmizne z galérie zariadenia, takže ju ostatné aplikácie prestanú zobrazovať. Kópia na Proton Drive zostane presne taká, aká je, a po vrátení sa fotka na tú istú kópiu znova naviazže.</string>
-    <string name="whats_new_hide_cloud">Biely oblak, len v cloude: v telefóne nie je čo presúvatť, takže sa skryje tu, za zámkom Skrytých fotiek. Kópia na Proton Drive zostane presne taká, aká je.</string>
-    <string name="whats_new_hide_albums">Skryť môžeš aj celý album v cloude a všetko sa dá vrátiť späť.</string>
+    <string name="whats_new_hide_backed">Zelený oblak, v telefóne a zálohované: presunie sa do Skrytých fotiek a zmizne z galérie zariadenia, takže ju ostatné aplikácie prestanú zobrazovať. Kópia na Proton Drive zostane presne taká, aká je, a po vrátení sa fotka na tú istú kópiu znova naviaže.</string>
+    <string name="whats_new_hide_cloud">Biely oblak, len v cloude: v telefóne nie je čo presúvať, takže sa skryje tu, za zámkom Skrytých fotiek. Kópia na Proton Drive zostane presne taká, aká je.</string>
+    <string name="whats_new_hide_albums">Skryť môžete aj celý album v cloude a všetko sa dá vrátiť späť.</string>
     <string name="whats_new_shared_add_title">Pridať do zdieľaného albumu</string>
-    <string name="whats_new_shared_add_body">Keď s tebou niekto zdieľa album a povolí ti úpravy, môžeš doň pridať vlastné fotky a zase ich odobrať.</string>
-    <string name="whats_new_viewer_place_title">Nezabudne, kde si</string>
-    <string name="whats_new_viewer_place_body">Zmazanie fotky prejde na ďalšiu namiesto toho, aby zavrelo zobrazenie fotky. Návrat do mriežky ťa vráti k naposledy zobrazenej fotke, nie k tej pôvodnej.</string>
+    <string name="whats_new_shared_add_body">Keď s vami niekto zdieľa album a povolí vám úpravy, môžete doň pridať vlastné fotky a zase ich odobrať.</string>
+    <string name="whats_new_viewer_place_title">Nezabudne, kde ste</string>
+    <string name="whats_new_viewer_place_body">Zmazanie fotky prejde na ďalšiu namiesto toho, aby zavrelo zobrazenie fotky. Návrat do mriežky vás vráti k naposledy zobrazenej fotke, nie k tej pôvodnej.</string>
     <string name="whats_new_album_guard_title">Kontrola pred zmazaním albumu</string>
     <string name="whats_new_album_guard_body">Ak je album jediné miesto, kde sú niektoré jeho fotky uložené, zmazanie sa najprv opýta.</string>
     <string name="whats_new_dup_title">Nájsť duplicitné fotky</string>
-    <string name="whats_new_dup_body">Nájde presné kópie a vizuálne podobné zábery, potom jednu bezpečne ponecháš a zvyšok odstrániš.</string>
+    <string name="whats_new_dup_body">Nájde presné kópie a vizuálne podobné zábery, potom jednu bezpečne ponecháte a zvyšok odstránite.</string>
     <string name="whats_new_offline_title">Dostupné offline</string>
-    <string name="whats_new_offline_body">Pripni fotky z cloudu, aby ich plná kvalita zostala v zariadení a otvárali sa bez pripojenia.</string>
+    <string name="whats_new_offline_body">Pripnite fotky z cloudu, aby ich plná kvalita zostala v zariadení a otvárali sa bez pripojenia.</string>
     <string name="whats_new_activity_title">Zobrazenie aktivity</string>
     <string name="whats_new_activity_body">Nahrávania, sťahovania a offline uloženia na jednom mieste, spolu s históriou toho, čo sa stalo.</string>
     <string name="whats_new_motion_title">Pohyblivé fotky</string>
     <string name="whats_new_motion_body">Pohyblivé fotky sa opäť prehrávajú, vrátane tých od Googlu a v HDR.</string>
     <string name="whats_new_freeup_title">Uvoľní miesto sám</string>
-    <string name="whats_new_freeup_body">Zapni automatické uvoľňovanie miesta, aby sa kópia fotky v zariadení odstránila, hneď ako je zálohovaná dlhšie, než si zvolíš. Stiahnuté súbory zostávajú a kópia na Drive sa vždy zachová.</string>
+    <string name="whats_new_freeup_body">Zapnite automatické uvoľňovanie miesta, aby sa kópia fotky v zariadení odstránila, hneď ako je zálohovaná dlhšie, než si zvolíte. Stiahnuté súbory zostávajú a kópia na Drive sa vždy zachová.</string>
     <string name="whats_new_compress_title">Ľahšie nahrávanie</string>
-    <string name="whats_new_compress_body">Voliteľne zmenši fotky a videá pred nahraním, v kvalite, ktorú si zvolíš, aby zaberali menej miesta v cloude.</string>
+    <string name="whats_new_compress_body">Voliteľne zmenšite fotky a videá pred nahraním, v kvalite, ktorú si zvolíte, aby zaberali menej miesta v cloude.</string>
     <string name="whats_new_seamless_title">Mriežka od kraja po kraj</string>
-    <string name="whats_new_seamless_body">Prepni na hustejšiu časovú os bez medzier, stále prehľadne rozdelenú po dňoch aj pri najväčšom priblížení.</string>
+    <string name="whats_new_seamless_body">Prepnite na hustejšiu časovú os bez medzier, stále prehľadne rozdelenú po dňoch aj pri najväčšom priblížení.</string>
     <string name="whats_new_scrubber_title">Video po jednotlivých snímkach</string>
-    <string name="whats_new_scrubber_body">Prechádzaj video s náhľadom filmového pásu a posúvaj sa po jednom snímku.</string>
+    <string name="whats_new_scrubber_body">Prechádzajte video s náhľadom filmového pásu a posúvajte sa po jednom snímku.</string>
     <string name="whats_new_album_title">Šikovnejšie albumy</string>
-    <string name="whats_new_album_body">Uvidíš, v ktorých albumoch už vybraná fotka je, a výber môžeš obmedziť len na fotky, ktoré zatiaľ nie sú v žiadnom albume.</string>
+    <string name="whats_new_album_body">Uvidíte, v ktorých albumoch už vybraná fotka je, a výber môžete obmedziť len na fotky, ktoré zatiaľ nie sú v žiadnom albume.</string>
     <string name="whats_new_albums_title">Zoradenie a preskupenie albumov</string>
     <string name="whats_new_albums_intro">Karta Albumy má teraz ponuku zoradenia so štyrmi možnosťami:</string>
     <string name="whats_new_albums_drag">Pre vlastné poradie podržte album, zvoľte Zmeniť poradie albumov a presuňte obaly tam, kam chcete. Poradie zostane, kým ho nezmeníte.</string>
     <string name="whats_new_crop_title">Orezanie v pevnom pomere</string>
     <string name="whats_new_crop_body">V editore zvoľte 1:1, 4:3, 16:9 alebo tvar samotnej fotky a rámček si ho zachová aj pri zmenšovaní.</string>
     <string name="whats_new_version">Verzia %1$s</string>
-    <string name="whats_new_more_241">Navyše môžeš posunúť dátum viacerých fotiek naraz, skryť celý priečinok v zariadení a aktualizácie sa inštalujú bez opakovaného pýtania. Fotky odstránené na inom zariadení teraz zmiznú aj tu, a to aj pri veľkej knižnici, premenovanie už po sebe nenecháva kópiu a zálohovanie, skrývanie, duplicity a zdieľané albumy sú stabilnejšie.</string>
+    <string name="whats_new_more_241">Navyše môžete posunúť dátum viacerých fotiek naraz, skryť celý priečinok v zariadení a aktualizácie sa inštalujú bez opakovaného pýtania. Fotky odstránené na inom zariadení teraz zmiznú aj tu, a to aj pri veľkej knižnici, premenovanie už po sebe nenecháva kópiu a zálohovanie, skrývanie, duplicity a zdieľané albumy sú stabilnejšie.</string>
     <string name="whats_new_more_240">K tomu skopírované odkazy zostávajú skryté v náhľade schránky, veľkosti súborov sa všade zhodujú, automatické uvoľňovanie miesta si pred odobraním kópie z telefónu overí Drive a veľké albumy aj rozsiahle výbery držia pokope lepšie.</string>
     <string name="thanks_2_5_0_title">Ďakujem.</string>
     <string name="thanks_2_5_0_greeting">Ahojte, som Ákos, mám 21 rokov a som z Maďarska.</string>
-    <string name="thanks_2_5_0_body">Ďakujem všetkým, ktorí si aplikáciu vyskúšali a zostali pri nej, a ďakujem za všetky pozitívne ohlasy aj za dôveru. Dúfam, že táto aktualizácia všetko ešte zlepší a že ťa používanie aplikácie bude baviť.\n\nVäčšie funkcie ako rozpoznávanie tvárí a sémantické vyhľadávanie môžu ešte mať nejaké problémy. Ak na nejakú narazíš, daj mi vedieť a čo najskôr to opravím patchom. Dúfam, že všetko ostatné ti funguje úplne bezchybne.\n\nEšte raz ďakujem za dôveru a za to, že aplikáciu používaš. Bol to dobrý pocit konečne vytvoriť niečo, čo sa ukázalo ako naozaj užitočné.</string>
+    <string name="thanks_2_5_0_body">Ďakujem všetkým, ktorí si aplikáciu vyskúšali a zostali pri nej, a ďakujem za všetky pozitívne ohlasy aj za dôveru. Dúfam, že táto aktualizácia všetko ešte zlepší a že vás používanie aplikácie bude baviť.\n\nVäčšie funkcie ako rozpoznávanie tvárí a sémantické vyhľadávanie môžu ešte mať nejaké problémy. Ak na nejakú narazíte, dajte mi vedieť a čo najskôr to opravím patchom. Dúfam, že všetko ostatné vám funguje úplne bezchybne.\n\nEšte raz ďakujem za dôveru a za to, že aplikáciu používate. Bol to dobrý pocit konečne vytvoriť niečo, čo sa ukázalo ako naozaj užitočné.</string>
     <string name="thanks_2_5_0_discord">Discord</string>
     <string name="thanks_2_5_0_website">Webová stránka</string>
-    <string name="thanks_2_5_0_coffee">Kúp mi kávu</string>
+    <string name="thanks_2_5_0_coffee">Kúpte mi kávu</string>
     <string name="thanks_2_5_0_dismiss">Zavrieť</string>
     <string name="duplicates_filter_identical">Rovnaké</string>
     <string name="duplicates_filter_similar">Podobné</string>
@@ -1838,6 +1902,12 @@
         <item quantity="many">Pridané do albumu. Ešte %1$d fotky sa pridá po dokončení nahrávania</item>
         <item quantity="other">Pridané do albumu. Ešte %1$d fotiek sa pridá po dokončení nahrávania</item>
     </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">Už v albume: %1$d</item>
+        <item quantity="few">Už v albume: %1$d</item>
+        <item quantity="many">Už v albume: %1$d</item>
+        <item quantity="other">Už v albume: %1$d</item>
+    </plurals>
     <string name="share_role_can_view_desc">Môže prezerať album a jeho fotky.</string>
     <string name="share_role_can_edit_desc">Môže pridávať a odstraňovať fotky.</string>
     <string name="sel_label_back_up">Zálohovať</string>
@@ -1867,7 +1937,7 @@
     <string name="settings_section_file_name">Názov súboru</string>
     <string name="settings_section_quality_size">Kvalita a veľkosť</string>
     <string name="settings_metadata_desc">Premenovanie záloh a odstránenie EXIF (GPS, fotoaparát, časová pečiatka)</string>
-    <string name="about_support_title">Kúp mi kávu</string>
+    <string name="about_support_title">Kúpte mi kávu</string>
     <string name="about_support_subtitle">Podporte aplikáciu a jej vývoj</string>
     <string name="sync_folder_backup_label">Zálohovať</string>
     <string name="sync_folder_album_label">Album</string>
@@ -1949,7 +2019,7 @@
     <string name="settings_ai_enable">Zapnúť strojové učenie</string>
     <string name="settings_ai_ocr">Kopírovať text</string>
     <string name="settings_ai_ocr_desc">Rozpozná a skopíruje text, ktorý vidíte na fotografii</string>
-    <string name="settings_ai_ocr_downloading">Sťahovanie…</string>
+    <string name="settings_ai_ocr_downloading">Sťahuje sa…</string>
     <string name="settings_ai_ocr_download_title">Stiahnuť model textu?</string>
     <string name="settings_ai_ocr_download_message">Funkcia Kopírovať text potrebuje stiahnuť model s veľkosťou %1$s. Funguje na akomkoľvek pripojení, ale odporúča sa Wi-Fi.</string>
     <string name="settings_ai_ocr_download_confirm">Stiahnuť</string>
@@ -1964,7 +2034,7 @@
     <string name="settings_semantic_index_here">Vyhľadávanie podľa obsahu v tomto telefóne</string>
     <string name="settings_semantic_index_here_desc">Prehľadá fotografie v tomto telefóne, aby ste ich mohli hľadať podľa toho, čo zobrazujú</string>
     <string name="settings_face_names_need_scan">Vaše druhé zariadenie používa iný model tvárí, preto sa preniesli iba mená. Zapnite tu rozpoznávanie tvárí, aby sa k nim priradili.</string>
-    <string name="settings_ai_face_downloading">Sťahovanie…</string>
+    <string name="settings_ai_face_downloading">Sťahuje sa…</string>
     <string name="settings_ai_face_download_failed">Model tvárí sa nepodarilo stiahnuť.</string>
     <string name="settings_ai_face_download_retry">Opätovným zapnutím prepínača to skúste znova.</string>
     <string name="settings_ai_face_download_title">Stiahnuť model tvárí?</string>
@@ -1981,7 +2051,7 @@
     <string name="settings_ai_face_remove_confirm_message">Tým sa z tohto zariadenia odstráni model tvárí a všetky rozpoznané tváre a mená. Kópia zálohovaná na Proton Drive zostane zachovaná.</string>
     <string name="settings_ai_semantic">Hľadať podľa toho, čo je na fotke</string>
     <string name="settings_ai_semantic_desc">Nájdite fotografie opísaním toho, čo je na nich</string>
-    <string name="settings_ai_semantic_downloading">Sťahovanie…</string>
+    <string name="settings_ai_semantic_downloading">Sťahuje sa…</string>
     <string name="settings_ai_semantic_download_failed">Vyhľadávacie modely sa nepodarilo stiahnuť.</string>
     <string name="settings_ai_semantic_download_retry">Opätovným zapnutím prepínača to skúste znova.</string>
     <string name="settings_ai_semantic_download_title">Stiahnuť vyhľadávacie modely?</string>
@@ -2065,14 +2135,14 @@
     <string name="settings_ai_clear">Vymazať údaje tvárí</string>
     <string name="settings_ai_clear_confirm_title">Vymazať údaje tvárí?</string>
     <string name="settings_ai_clear_confirm_msg">Týmto sa odstránia všetky nájdené osoby a všetky údaje tvárí. Vaše fotografie zostanú nedotknuté. Tváre sa znova rozpoznajú pri ďalšom indexovaní.</string>
-    <string name="settings_ai_clear_where_msg">Tvoje údaje o tvárach sú zálohované aj na Proton Drive.\n\nLen na tomto telefóne: vymažú sa tu a hneď sa vrátia z Drive.\n\nVšade: vymažú sa tu, na Proton Drive aj na tvojich ďalších zariadeniach a rozpoznávanie tvárí sa na každom vypne. Tvojich fotiek sa to nedotkne.</string>
+    <string name="settings_ai_clear_where_msg">Vaše údaje o tvárach sú zálohované aj na Proton Drive.\n\nLen na tomto telefóne: vymažú sa tu a hneď sa vrátia z Drive.\n\nVšade: vymažú sa tu, na Proton Drive aj na vašich ďalších zariadeniach a rozpoznávanie tvárí sa na každom vypne. Vašich fotiek sa to nedotkne.</string>
     <string name="settings_ai_clear_here">Len na tomto telefóne</string>
     <string name="settings_ai_clear_everywhere">Všade</string>
     <string name="gallery_add_to_person">Pridať k osobe</string>
     <string name="people_search_hint">Hľadať osoby</string>
-    <string name="person_set_cover">Nastaviť ako obálku</string>
-    <string name="person_set_cover_confirm_title">Set as cover?</string>
-    <string name="person_set_cover_confirm_body">Use this photo as the cover for this person.</string>
+    <string name="person_set_cover">Nastaviť ako obal</string>
+    <string name="person_set_cover_confirm_title">Nastaviť ako obal?</string>
+    <string name="person_set_cover_confirm_body">Použiť túto fotku ako obal tejto osoby.</string>
     <string name="person_cover_no_face">Na tejto fotke nebola rozpoznaná žiadna tvár.</string>
     <string name="person_msg_moved">Presunuté k inej osobe</string>
     <string name="person_msg_removed">Odstránené z osoby</string>
@@ -2120,7 +2190,7 @@
     <string name="person_not_a_person">Nie je osoba</string>
     <string name="person_not_a_person_body">Vybrané tváre budú odstránené z Osôb a preskočené pri každom budúcom prehľadávaní. Použite to pre sochy, plagáty a omyly. Samotné fotky sa nevymažú.</string>
     <string name="person_not_a_person_confirm">Nie je osoba</string>
-    <string name="person_not_a_person_title">Nie je osoba?</string>
+    <string name="person_not_a_person_title">Nie je to osoba?</string>
     <string name="person_picker_create">Vytvoriť \"%1$s\"</string>
     <string name="person_picker_empty">Zatiaľ žiadne pomenované osoby. Napíšte vyššie meno a vytvorte novú.</string>
     <string name="person_picker_add_count">Pridať (%1$d)</string>
@@ -2140,7 +2210,7 @@
     <string name="more_options">Ďalšie možnosti</string>
     <string name="person_suggestions_title">Návrhy</string>
     <string name="settings_ai_rescan">Znova prehľadať fotky</string>
-    <string name="settings_ai_rescan_confirm_msg">Každá fotka sa znova prehĺdá na tváre s vyšším detailom, čo nájde menšie a vzdialenejšie tváre. Vaše mená a opravy zostanú zachované a znova sa priradia po opätovnom rozpoznání tvárí.</string>
+    <string name="settings_ai_rescan_confirm_msg">Každá fotka sa znova prehľadá na tváre s vyšším detailom, čo nájde menšie a vzdialenejšie tváre. Vaše mená a opravy zostanú zachované a znova sa priradia po opätovnom rozpoznaní tvárí.</string>
     <string name="settings_ai_rescan_confirm_title">Znova prehľadať všetky fotky?</string>
     <string name="settings_ml_drive_restore">Obnoviť z Drive</string>
     <string name="settings_face_file_link">Načítať tváre uložené staršou verziou</string>
@@ -2151,7 +2221,7 @@
     <string name="settings_ai_import_reattach">Tento index použil iný model. Jeho %1$d mien sa vráti k vašim fotkám počas ich prehľadávania.</string>
     <string name="settings_ai_import_wrong_account">Tento index tvárí patrí k inému účtu a nie je možné ho tu otvoriť.</string>
     <string name="settings_ai_transfer_failed">Prenos indexu tvárí zlyhal.</string>
-    <string name="settings_ai_transfer_working">Pracujem…</string>
+    <string name="settings_ai_transfer_working">Pracuje sa…</string>
     <string name="settings_ml_drive_step_preparing">Príprava…</string>
     <string name="settings_ml_drive_step_encrypting_faces">Šifrovanie údajov tvárí…</string>
     <string name="settings_ml_drive_step_encrypting_search">Šifrovanie údajov vyhľadávania…</string>
@@ -2168,7 +2238,7 @@
     <string name="settings_ml_drive_holds_both">Údaje tvárí a vyhľadávania</string>
     <string name="settings_ml_drive_holds_faces">Údaje tvárí</string>
     <string name="settings_ml_drive_holds_search">Údaje vyhľadávania</string>
-    <string name="settings_ml_drive_saved_at">Uložené %1$s</string>
+    <string name="settings_ml_drive_saved_at">Uložené: %1$s</string>
     <string name="settings_ml_drive_restore_confirm">Obnoviť</string>
     <string name="settings_ml_drive_saved">Uložené na Drive</string>
     <string name="settings_ml_drive_restored">Obnovené z Drive</string>
@@ -2199,7 +2269,7 @@
     <plurals name="settings_ml_drive_count_people">
         <item quantity="one">%1$d osoba</item>
         <item quantity="few">%1$d osoby</item>
-        <item quantity="many">%1$d osôb</item>
+        <item quantity="many">%1$d osoby</item>
         <item quantity="other">%1$d osôb</item>
     </plurals>
     <plurals name="settings_ml_drive_count_search">
@@ -2221,23 +2291,23 @@
     <string name="news_empty">Zatiaľ nič nové.</string>
     <string name="news_read_more">Čítať viac</string>
     <string name="news_feedback_heading">Otázky alebo chyba?</string>
-    <string name="news_feedback_body">Opýtaj sa alebo nahlás chybu.</string>
+    <string name="news_feedback_body">Opýtajte sa alebo nahláste chybu.</string>
     <string name="news_feedback_note">Otvorí komunitný Discord Photos for Proton, kde môžete klásť otázky a hlásiť chyby.</string>
     <string name="news_feedback_button">Odoslať spätnú väzbu</string>
     <string name="news_feedback_join">Ešte nie ste na Discorde? Najprv sa pripojte</string>
-    <string name="news_feedback_email">Alebo napíš na %1$s</string>
+    <string name="news_feedback_email">Alebo napíšte na %1$s</string>
     <string name="whats_new_metadata_title">Upraviť údaje fotky</string>
-    <string name="whats_new_metadata_body">Nastav fotke dátum a miesto a pridaj popis, aby záber nasnímaný s nesprávne nastavenými hodinami alebo bez polohy skončil tam, kam patrí.</string>
+    <string name="whats_new_metadata_body">Nastavte fotke dátum a miesto a pridajte popis, aby záber nasnímaný s nesprávne nastavenými hodinami alebo bez polohy skončil tam, kam patrí.</string>
     <string name="whats_new_text_title">Kopírovať text z fotky</string>
-    <string name="whats_new_text_body">Vyber text vo fotke a skopíruj ho, aby si poznámku, ceduľu alebo účtenku nemusel znova prepisovať.</string>
+    <string name="whats_new_text_body">Vyberte text vo fotke a skopírujte ho, aby ste poznámku, ceduľu alebo účtenku nemuseli znova prepisovať.</string>
     <string name="whats_new_hdr_title">Ultra HDR v plnej kvalite</string>
     <string name="whats_new_hdr_body">Fotky nasnímané v Ultra HDR sa zobrazia v plnom jase a farbách na obrazovke, ktorá to podporuje.</string>
     <string name="whats_new_selection_title">Všetky akcie na jednom mieste</string>
-    <string name="whats_new_selection_body">Výber fotiek otvorí jeden panel so všetkým, čo s nimi môžeš urobiť, rovnako na časovej osi, v albumoch aj v priečinkoch.</string>
-    <string name="whats_new_freeup_review_title">Pozri sa, čo uvoľnenie miesta odstráni</string>
-    <string name="whats_new_freeup_review_body">Než uvoľníš miesto v zariadení, obrazovka vypíše fotky, ktoré odstráni, a koľko miesta sa tým uvoľní, takže nič nezmizne bez toho, aby si to najprv videl.</string>
+    <string name="whats_new_selection_body">Výber fotiek otvorí jeden panel so všetkým, čo s nimi môžete urobiť, rovnako na časovej osi, v albumoch aj v priečinkoch.</string>
+    <string name="whats_new_freeup_review_title">Pozrite sa, čo uvoľnenie miesta odstráni</string>
+    <string name="whats_new_freeup_review_body">Než uvoľníte miesto v zariadení, obrazovka vypíše fotky, ktoré odstráni, a koľko miesta sa tým uvoľní, takže nič nezmizne bez toho, aby ste to najprv videli.</string>
     <string name="whats_new_news_title">Aktuality a spätná väzba</string>
-    <string name="whats_new_news_body">Obrazovka Aktuality prináša novinky o aplikácii a tlačidlo ťa zavedie rovno tam, kde môžeš poslať spätnú väzbu alebo nahlásiť chybu.</string>
+    <string name="whats_new_news_body">Obrazovka Aktuality prináša novinky o aplikácii a tlačidlo vás zavedie rovno tam, kde môžete poslať spätnú väzbu alebo nahlásiť chybu.</string>
     <string name="duplicates_details">Podrobnosti</string>
     <string name="duplicates_leave_title">Zrušiť výber?</string>
     <string name="duplicates_leave_message">Máte vybraných %1$d položiek. Ak teraz odídete, výber sa vymaže.</string>
@@ -2304,8 +2374,10 @@
     <string name="collage_swap">Vymeniť</string>
     <string name="collage_tab_border">Okraj</string>
     <string name="collage_tab_layout">Rozloženie</string>
-    <string name="collage_tab_ratio">Pomer</string>
+    <string name="collage_tab_ratio">Pomer strán</string>
     <string name="collage_trim_for_grid">Odstráňte %1$d na prepnutie na mriežku</string>
+    <string name="collage_corners">Zaoblenie</string>
+    <string name="collage_size">Veľkosť</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Vytvoriť GIF</string>
     <string name="gif_maker_title">Tvorba GIFu</string>
@@ -2403,19 +2475,19 @@
     <string name="video_editor_mute">Stlmiť</string>
     <!-- What's new in 2.5.0 -->
     <string name="whats_new_editor_title">Oveľa väčší editor fotiek</string>
-    <string name="whats_new_editor_body">Kresli a pridaj text, vyrovnaj a oprav perspektívu, tvaruj tónové krivky a HSL pre jednotlivé farby a pridaj živosť, zaostrenie a zrnitosť. Podrž fotku a porovnaj ju s originálom.</string>
+    <string name="whats_new_editor_body">Kreslite a pridajte text, vyrovnajte a opravte perspektívu, tvarujte tónové krivky a HSL pre jednotlivé farby a pridajte živosť, zaostrenie a zrnitosť. Podržte fotku a porovnajte ju s originálom.</string>
     <string name="whats_new_collage_title">Vytvoriť koláž</string>
-    <string name="whats_new_collage_body">Spoj niekoľko fotiek do mriežky alebo voľného rozloženia, stiahnutím prstov uprav výrez každej z nich a ulož to ako novú fotku.</string>
+    <string name="whats_new_collage_body">Spojte niekoľko fotiek do mriežky alebo voľného rozloženia, stiahnutím prstov upravte výrez každej z nich a uložte to ako novú fotku.</string>
     <string name="whats_new_export_title">Uložiť upravenú kópiu po svojom</string>
-    <string name="whats_new_export_body">Ulož kópiu ako JPEG, PNG alebo WebP a zvoľ jej kvalitu a veľkosť, aby snímka obrazovky zostala bez straty kvality alebo aby kópia na zdieľanie vyšla menšia.</string>
+    <string name="whats_new_export_body">Uložte kópiu ako JPEG, PNG alebo WebP a zvoľte jej kvalitu a veľkosť, aby snímka obrazovky zostala bez straty kvality alebo aby kópia na zdieľanie vyšla menšia.</string>
     <string name="whats_new_video_title">Viac nástrojov na video</string>
-    <string name="whats_new_video_body">Stlm klip jedným ťuknutím bez straty kvality a snímku, kde máš video pozastavené, ulož ako fotku do galérie.</string>
+    <string name="whats_new_video_body">Stlmte klip jedným ťuknutím bez straty kvality a snímku, kde máte video pozastavené, uložte ako fotku do galérie.</string>
     <string name="whats_new_smooth_title">Plynulejšie, s pohybom</string>
-    <string name="whats_new_smooth_body">Obrazovky, ponuky a tlačidlá sa pohybujú, namiesto toho aby naskakovali, výzvy sa vysúvajú ako zásuvky a potiahnutie späť ukáže obrazovku, na ktorú mieriš.</string>
+    <string name="whats_new_smooth_body">Obrazovky, ponuky a tlačidlá sa pohybujú, namiesto toho aby naskakovali, výzvy sa vysúvajú ako zásuvky a potiahnutie späť ukáže obrazovku, na ktorú mierite.</string>
     <string name="whats_new_dupreview_title">Rozlíšiť duplicitné kópie</string>
-    <string name="whats_new_dupreview_body">Vyhľadávanie duplikátov otvorí skupinu v plnej veľkosti a ukáže veľkosť, rozlíšenie, dátum a miesto každej kópie, takže si necháš tú správnu.</string>
+    <string name="whats_new_dupreview_body">Vyhľadávanie duplikátov otvorí skupinu v plnej veľkosti a ukáže veľkosť, rozlíšenie, dátum a miesto každej kópie, takže si necháte tú správnu.</string>
     <string name="whats_new_filedate_title">Opraviť dátumy z názvu súboru</string>
-    <string name="whats_new_filedate_body">Fotky, ktoré majú dátum v názve, ale nie v údajoch, môžeš hromadne opraviť, aby sa zaradili na správne miesto na časovej osi.</string>
+    <string name="whats_new_filedate_body">Fotky, ktoré majú dátum v názve, ale nie v údajoch, môžete hromadne opraviť, aby sa zaradili na správne miesto na časovej osi.</string>
     <string name="whats_new_faces_title">Nájdite ľudí podľa tváre</string>
     <string name="whats_new_faces_body">Fotky sa zoskupujú podľa tvárí na nich, všetko vo vašom zariadení. Pomenujte niekoho, aby ste vyhľadali a zhromaždili všetky jeho fotky, a kedykoľvek to vypnite a vymažte.</string>
     <string name="whats_new_map_title">Prepracovaná mapa</string>
@@ -2496,13 +2568,13 @@
     <string name="whats_new_250_search_body">Nájdite fotky len tým, že ich opíšete.</string>
     <string name="whats_new_250_map_title">Mapa a miesta</string>
     <string name="whats_new_250_map_body">Pozrite si fotky na mape a prezerajte ich podľa miesta.</string>
-    <string name="whats_new_250_import_title">Import</string>
+    <string name="whats_new_250_import_title">Importovať</string>
     <string name="whats_new_250_import_body">Preneste svoju knižnicu z Google Photos alebo Ente do Proton Drive.</string>
     <string name="whats_new_250_editor_title">Editor fotiek</string>
     <string name="whats_new_250_editor_body">Viac nástrojov, k tomu tvorba koláží a možnosť skryť tváre.</string>
     <string name="whats_new_250_video_title">Editor videa</string>
     <string name="whats_new_250_video_body">Orezávajte a spájajte klipy, pridajte hudbu alebo vytvorte GIF.</string>
-    <string name="whats_new_250_details_title">Údaje fotky</string>
+    <string name="whats_new_250_details_title">Podrobnosti fotky</string>
     <string name="whats_new_250_details_body">Upravte dátum, miesto a popis fotky.</string>
     <string name="whats_new_250_text_title">Text na fotkách</string>
     <string name="whats_new_250_text_body">Prečítajte a skopírujte text v ľubovoľnej fotke.</string>
@@ -2528,7 +2600,7 @@
     <string name="person_detail_unnamed">Bez mena</string>
     <string name="person_add_name">Pridať meno</string>
     <string name="person_unsorted">Netriedené</string>
-    <string name="person_unsorted_hint">Tváre, ktoré sa nepodarilo s istotou priradiť k osobe. Vyber fotky a presuň skutočnú osobu von, alebo zvyšok označ ako „nie je osoba“.</string>
+    <string name="person_unsorted_hint">Tváre, ktoré sa nepodarilo s istotou priradiť k osobe. Vyberte fotky a presuňte skutočnú osobu von, alebo zvyšok označte ako „nie je osoba“.</string>
     <string name="person_unsorted_caption">Zvyšné tváre, ktoré sa nepodarilo priradiť. Otvorte ich a roztrieďte.</string>
     <string name="person_rename_title">Premenovať</string>
     <string name="person_remove_name">Odstrániť meno</string>
@@ -2549,10 +2621,32 @@
     <string name="folder_rename">Premenovať priečinok</string>
     <string name="folder_renamed">Premenované na \"%1$s\"</string>
     <string name="settings_face_excluded">Vylúčené tváre</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+        <item quantity="few">Prezreté %1$s z %2$s fotiek. %3$s čakajú na ďalší pokus.</item>
+        <item quantity="many">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+        <item quantity="other">Prezreté %1$s z %2$s fotiek. %3$s čaká na ďalší pokus.</item>
+    </plurals>
+    <string name="unreadable_files_title">Súbory, ktoré sa nepodarilo prečítať</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s súbor</item>
+        <item quantity="few">%1$s súbory</item>
+        <item quantity="many">%1$s súboru</item>
+        <item quantity="other">%1$s súborov</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">V tomto videu nie je žiadny obraz na prečítanie</string>
+    <string name="unreadable_reason_too_large">Príliš veľké na prečítanie tu</string>
+    <string name="unreadable_reason_undecodable">Nepodarilo sa dekódovať</string>
+    <string name="unreadable_reason_waits_connection">Čaká na pripojenie</string>
+    <string name="unreadable_reason_unreadable">Nepodarilo sa prečítať</string>
+    <string name="unreadable_state_waiting">Čaká na ďalší pokus</string>
+    <string name="unreadable_state_skipped">Preskočené</string>
+    <string name="unreadable_skip">Preskočiť</string>
+    <string name="unreadable_try_again">Skúsiť znova</string>
     <string name="face_excluded_empty">Nič nie je skryté ani vylúčené. Skryté osoby a tváre označené ako „Nie je to táto osoba“ alebo „Nie je osoba“ sa zobrazia tu, aby ste ich mohli vrátiť späť.</string>
     <string name="face_excluded_not_person_section">Nie je to táto osoba: %1$s</string>
     <string name="face_excluded_undo">Späť</string>
-    <string name="albums_search_hint">Hľadať v albumoch</string>
+    <string name="albums_search_hint">Hľadať albumy</string>
     <string name="albums_search_no_results">Žiadne albumy nezodpovedajú hľadaniu.</string>
     <plurals name="settings_ai_groups_found">
         <item quantity="one">%1$d skupina</item>
@@ -2587,6 +2681,7 @@
     <string name="label_section_title">Štítky</string>
     <string name="label_add_hint">Pridať štítok</string>
     <string name="label_remove_cd">Odstrániť štítok %1$s</string>
+    <string name="search_name_remove_cd">Odstrániť názov súboru %1$s</string>
     <plurals name="label_full_hint">
         <item quantity="one">%1$d z %2$d štítku</item>
         <item quantity="few">%1$d z %2$d štítkov</item>
@@ -2641,7 +2736,7 @@
     <string name="label_leave_selection_title">Opustiť štítky?</string>
     <string name="label_leave_selection_message">Váš výber sa zruší.</string>
     <string name="search_label_keyword">štítky|štítok</string>
-    <string name="filter_labels_more">Ďalšie</string>
+    <string name="filter_labels_more">Viac</string>
     <string name="filter_labels_any">Ktorýkoľvek</string>
     <string name="filter_labels_all">Všetky</string>
     <string name="filter_labels_search">Hľadať štítky</string>
@@ -2739,7 +2834,7 @@
     <string name="whats_new_260_shortcuts_body">Karta Albumy začína radom dlaždíc: „Kolekcia“, „Skryté“, „Zdieľané“, „Mapa“, „Kalendár“, „Ľudia“, „Offline“. „Zdieľané“ sa otvorí ako samostatná stránka, s bodkou, keď čaká pozvánka. Dlaždice preusporiadate alebo skryjete v „Nastavenia > Vzhľad a jazyk > Knižnica > Albumy > Odkazy“.</string>
     <string name="whats_new_260_search_title">Vyhľadávanie nájde viac</string>
     <string name="whats_new_260_search_body">Hľadajte podľa miesta, mesiaca alebo roka, prípadne slovami ako minulý týždeň, včera alebo pred 3 dňami. Slová oddelené čiarkou stačí splniť ktorékoľvek. Albumy a stránky skratiek sa ponúkajú pri písaní a filtre dátumu a kategórií sa ukazujú ako odznaky, ktoré možno odobrať.</string>
-    <string name="whats_new_260_picker_title">Pridanie do albumu</string>
+    <string name="whats_new_260_picker_title">Pridať do albumu</string>
     <string name="whats_new_260_picker_body">Výber fotiek pre album otvorí výber, ktorý funguje ako galéria telefónu, s kartou „Hľadať“ ako treťou. List „Pridať do albumu“ zostane otvorený, takže jedna fotka môže ísť do viacerých albumov, a pridať možno aj fotky, ktoré sa ešte nahrávajú.</string>
     <string name="whats_new_260_selection_title">Výber fotiek</string>
     <string name="whats_new_260_selection_body">„Zdieľať“, „Pridať do albumu“ a „Odstrániť“ sú tlačidlá hneď pod vybranými fotkami, ostatné je v „Viac“ a „Vybrať všetko“ je vedľa počtu.</string>
@@ -2764,7 +2859,7 @@
     <string name="whats_new_260_duplicates_title">Kontrola duplikátov</string>
     <string name="whats_new_260_duplicates_body">Štipnutím, ťahaním alebo dvojitým ťuknutím zväčšíte kópiu až 6-krát, kým sa rozhodnete, čo odstrániť. „Odstrániť skupinu“ vyberie naraz všetky kópie skupiny.</string>
     <string name="whats_new_260_intro_title">Obsahuje skoršie testovacie verzie</string>
-    <string name="whats_new_260_intro_body">Táto verzia obsahuje aj všetko z testovacích verzií 1 až 7. Nasledujúce karty ukazujú len to, čo je odvtedy nové.</string>
+    <string name="whats_new_260_intro_body">Táto verzia obsahuje aj všetko z testovacích verzií 1 až 9. Nasledujúce karty ukazujú len to, čo je odvtedy nové.</string>
     <string name="whats_new_260_sdk_title">Prepínače Proton Drive SDK</string>
     <string name="whats_new_260_sdk_body">Nastavenia, Ďalšie nastavenia, Proton Drive SDK má samostatný prepínač pre obľúbené a kategórie, kôš, sťahovanie v plnej kvalite, nahrávanie, albumy, kanál zmien a albumy zdieľané s vami. Všetky sú vypnuté. Zapnite jeden a tá akcia pôjde cez vlastné Drive SDK od Protonu; ak zlyhá, aplikácia ju urobí ako obvykle.</string>
     <string name="whats_new_260_setas_title">Nastaviť ako, a fotky pre iné aplikácie</string>
@@ -2800,7 +2895,7 @@
     <string name="whats_new_260_multiedit_title">Úprava viacerých fotiek</string>
     <string name="whats_new_260_multiedit_body">Zmena dátumu alebo miesta viacerých fotiek teraz vyzerá ako podrobnosti fotky, s voľbami dátumu v jednom prepínači a kalendárom a mapou v samostatných paneloch.</string>
     <string name="whats_new_260_personmonths_title">Mesiace na stránke osoby</string>
-    <string name="whats_new_260_personmonths_body">Stránka osoby ukazuje nad každým radom fotiek hlavičku mesiaca a prehliadač otvorený od pomenovanej osoby ponúka „Nastaviť ako obálku“ a „Odstrániť z osoby“.</string>
+    <string name="whats_new_260_personmonths_body">Stránka osoby ukazuje nad každým radom fotiek hlavičku mesiaca a prehliadač otvorený od pomenovanej osoby ponúka „Nastaviť ako obal“ a „Odstrániť z osoby“.</string>
     <string name="whats_new_260_timelinestay_title">Časová os zostane na mieste</string>
     <string name="whats_new_260_timelinestay_body">Otvorenie fotky z Kolekcie alebo zo stránky osoby a prechod na ďalšie už neposunie časovú os pod nimi.</string>
     <string name="whats_new_260_setup_title">Prehľadnejšie prvé nastavenie</string>
@@ -2810,7 +2905,7 @@
     <string name="whats_new_260_freeupcheck_title">Uvoľnenie miesta s dvojitou kontrolou</string>
     <string name="whats_new_260_freeupcheck_body">Uvoľnenie miesta overuje kópie v zariadení voči Drive po malých skupinách tesne pred vymazaním, a ak systémové potvrdenie potrebuje viac ako 2 000 fotiek, opýta sa v niekoľkých dialógoch.</string>
     <string name="whats_new_260_removedstays_title">Odstránené fotky zostanú odstránené</string>
-    <string name="whats_new_260_removedstays_body">Fotka, ktorej kópiu na Disku presuniete do koša, tu, na inom zariadení alebo na webe, automatická záloha už znova nenahrá.</string>
+    <string name="whats_new_260_removedstays_body">Fotka, ktorej kópiu na Drive presuniete do koša, tu, na inom zariadení alebo na webe, automatická záloha už znova nenahrá.</string>
     <string name="whats_new_260_peoplepics_title">Obrázky a rozloženie ľudí</string>
     <string name="whats_new_260_peoplepics_body">Obrázky tvárí na stránke Ľudia a v „Kto je to?“ už pri veľkých knižniciach nezostávajú tmavé a stránka Ľudia sa môže riadiť zobrazením karty Albumy, alebo mať vlastnú mriežku či zoznam.</string>
     <string name="whats_new_260_desktopsync_title">Spolupráca s aplikáciou pre počítač</string>
@@ -2892,7 +2987,7 @@
     <string name="whats_new_260_albumpicker_body">„Pridať do albumu“ v prehliadači otvorí rovnaký výber ako pri výbere fotiek, takže fotka môže ísť do viacerých albumov naraz. Ťuknutie na album, ktorý fotky už obsahuje, ich z neho vyberie.</string>
     <string name="whats_new_260_pendingalbums_title">Albumy pre fotky ešte nezálohované</string>
     <string name="whats_new_260_pendingalbums_body">Fotka v telefóne, ktorá ešte nie je zálohovaná, ukazuje albumy, do ktorých po zálohovaní pribudne, a môžete ju z toho zoznamu odobrať. Pridá sa aj do nového albumu vytvoreného z prehliadača.</string>
-    <string name="whats_new_260_hideperson_title">Skrytie osoby</string>
+    <string name="whats_new_260_hideperson_title">Skryť osobu</string>
     <string name="whats_new_260_hideperson_body">Voľbou „Skryť“ v ponuke osoby ju odstránite z Ľudí, vyhľadávania aj návrhov tvárí, jej fotky však zostanú. Tlačidlo Späť ju vráti a skryté osoby čakajú v sekcii Skryté na konci stránky Ľudia.</string>
     <string name="whats_new_260_themes_title">Témy fotiek</string>
     <string name="whats_new_260_themes_body">Kolekcia triedi vaše fotky do 20 tém, ako sú pláže, jedlo, domáce zvieratá a snímky obrazovky, so stránkou, ktorá ich ukáže všetky. Témy sa zobrazujú, keď je zapnuté strojové učenie a vyhľadávanie fotiek.</string>
@@ -3013,7 +3108,7 @@
     <string name="whats_new_260_labelsearch_title">Hľadanie a filter podľa štítkov</string>
     <string name="whats_new_260_labelsearch_body">Napíšte do vyhľadávania štítky a uvidíte svoje štítky. Ťuknite na jeden alebo napíšte štítky:názov a ukážu sa len fotky s týmto štítkom. Filtre vo vyhľadávaní a na časovej osi majú sekciu Štítky, kde Ďalšie otvorí celý zoznam s vlastným vyhľadávaním. Keď vyberiete dva a viac štítkov, Ktorýkoľvek alebo Všetky určí, či fotka potrebuje jeden z nich, alebo všetky.</string>
     <string name="whats_new_260_quotedsearch_title">Hľadanie presného textu</string>
-    <string name="whats_new_260_quotedsearch_body">Dajte výraz do úvodzoviek, napríklad „staré mesto“, a vyhľadá sa len tento presný text so slovami pokope. Fotky nájdené len podľa toho, čo zobrazujú, sa vynechajú, a dátum alebo kategória v úvodzovkách zostane textom a nezmení sa na filter.</string>
+    <string name="whats_new_260_quotedsearch_body">Dajte výraz do úvodzoviek, napríklad „staré mesto“, a vyhľadá sa len tento presný text so slovami pokope. Fotky nájdené len podľa toho, čo zobrazujú, sa vynechajú, a dátum alebo kategória v úvodzovkách zostane textom a nezmení sa na filter. Napíšte name: pred slovo alebo výraz v úvodzovkách, napríklad name:IMG_2024, a hľadá sa len v názvoch súborov.</string>
     <string name="whats_new_260_editformat_title">Upravené kópie si držia formát</string>
     <string name="whats_new_260_editformat_body">Kópia uložená v editore fotiek zo zálohovanej fotky v telefóne sa zálohuje vo formáte, v akom bola uložená. Kópia v PNG zostane na Drive v PNG a nezmení sa na JPEG.</string>
     <string name="whats_new_260_samename_title">Rovnaký názov, vlastná záloha</string>
@@ -3078,6 +3173,98 @@
     <string name="whats_new_260_hideonce_body">Fotka skrytá na inom zariadení sa tu do Skrytých fotiek presunie len raz, takže po zrušení skrytia sa vráti jedna kópia, nie niekoľko.</string>
     <string name="whats_new_260_newalbumpicker_title">Nové albumy hneď v Pridať do albumu</string>
     <string name="whats_new_260_newalbumpicker_body">Album, ktorý ste práve vytvorili, sa v „Pridať do albumu“ zobrazí hneď, bez obnovenia.</string>
+    <string name="whats_new_260_deepzoom_title">Hlboké priblíženie</string>
+    <string name="whats_new_260_deepzoom_body">Priblížte fotku hlboko a uvidíte plné detaily originálu, najmenej 8x. Funguje to s JPEG, PNG, WebP, HEIC a AVIF a aj v kontrole duplikátov.</string>
+    <string name="whats_new_260_replaceorig_title">Uložiť kópiu, alebo nahradiť originál</string>
+    <string name="whats_new_260_replaceorig_body">Po úprave fotky alebo videa zvolíte Uložiť ako kópiu, alebo Nahradiť originál, aj pri fotkách na Drive. Upravená kópia si ponechá albumy, obľúbené, štítky, skrytie, dátum a miesto originálu.</string>
+    <string name="whats_new_260_phototext_title">Hľadanie textu na fotkách</string>
+    <string name="whats_new_260_phototext_body">Dajte slovo v Hľadať do úvodzoviek a nájdete fotky, na ktorých je tento text napísaný. Treba mať zapnuté Kopírovať text a indexovanie pre vyhľadávanie a text zostáva v tomto telefóne.</string>
+    <string name="whats_new_260_albumselect_title">Výber viacerých albumov</string>
+    <string name="whats_new_260_albumselect_body">Vyberte niekoľko albumov naraz a skryte, stiahnite alebo zmažte ich spolu. Zmazanie albumov ponechá ich fotky.</string>
+    <string name="whats_new_260_drivedetails_title">Viac podrobností o fotkách z Drive</string>
+    <string name="whats_new_260_drivedetails_body">Podrobnosti fotky z Drive ukazujú kontrolu podpisu, kto ju vytvoril, a typ média. Rozšírené podrobnosti sa rozbalia s veľkosťami a kontrolnými súčtami a dajú sa uložiť do súboru, celé alebo bez citlivých údajov.</string>
+    <string name="whats_new_260_rawformats_title">Viac typov súborov</string>
+    <string name="whats_new_260_rawformats_body">Zálohujte a prezerajte fotky RAW z fotoaparátov, JPEG XL, HIF, BMP a ďalšie typy videí. Video, ktoré telefón nevie prehrať, to oznámi.</string>
+    <string name="whats_new_260_videoframes_title">Videá bez náhľadu vo vyhľadávaní</string>
+    <string name="whats_new_260_videoframes_body">Videá z Drive bez náhľadu sa zapoja do hľadania tvárí a obsahu: skenovanie cez Wi-Fi prečíta z videa jeden snímok, až do 500 MB. Zoznam ukáže súbory, ktoré sa nepodarilo prečítať, s tlačidlami Preskočiť a Skúsiť znova.</string>
+    <string name="whats_new_260_videopreview_title">Obrázky pre videá bez náhľadu</string>
+    <string name="whats_new_260_videopreview_body">Videá z Drive bez náhľadu ukazujú obrázok na časovej osi, v prehliadači a v krúžkoch tvárí.</string>
+    <string name="whats_new_260_namesearch_title">Hľadanie v názvoch súborov</string>
+    <string name="whats_new_260_namesearch_body">Napíšte do Hľadať name: a hľadá sa len v názvoch súborov. Výraz sa zmení na štítok, ktorý môžete odobrať.</string>
+    <string name="whats_new_260_camerareview_title">Nové snímky z fotoaparátu</string>
+    <string name="whats_new_260_camerareview_body">Fotoaparát, ktorý požiada galériu o zobrazenie nového snímku, ho môže otvoriť v aplikácii, aj bez účtu.</string>
+    <string name="whats_new_260_editsave2_title">Úpravy v plnej veľkosti</string>
+    <string name="whats_new_260_editsave2_body">Upravené fotky sa ukladajú v plnej veľkosti a ponechajú si dátum originálu a každá upravená kópia sa nahrá len raz.</string>
+    <string name="whats_new_260_collage_title">Väčšie koláže</string>
+    <string name="whats_new_260_collage_body">Koláže pojmú až deväť fotiek, so zaoblenými rohmi, tvarom 3:4 a voľbou veľkosti uloženia, a môžete ich začať aj z fotiek vybraných v Hľadať.</string>
+    <string name="whats_new_260_collagedetail_title">Ostré koláže a panorámy</string>
+    <string name="whats_new_260_collagedetail_body">Uložené koláže a panorámy zostanú ostré aj pri priblížení.</string>
+    <string name="whats_new_260_calendar2_title">Kalendár po mesiacoch</string>
+    <string name="whats_new_260_calendar2_body">Kalendár ukazuje jeden mesiac naraz, alebo všetky mesiace v jednom posúvateľnom zozname, až k vašim najstarším fotkám.</string>
+    <string name="whats_new_260_publiclink_title">Ovládanie verejných odkazov</string>
+    <string name="whats_new_260_publiclink_body">Vypnite verejný odkaz, nastavte mu dátum vypršania až 90 dní dopredu a pozrite sa, kto ho môže otvoriť. Starší odkaz, ktorý sa nedá zmeniť, sa po vašom potvrdení nahradí.</string>
+    <string name="whats_new_260_mapplaces_title">Viac fotiek na mape</string>
+    <string name="whats_new_260_mapplaces_body">Videá si pri zálohovaní ponechajú miesto a fotky z Drive bez miesta v podrobnostiach ho cez Wi-Fi získajú zo súboru.</string>
+    <string name="whats_new_260_placeremoval_title">Miesto odstránené všade</string>
+    <string name="whats_new_260_placeremoval_body">Odstránenie miesta fotky zmaže všetky jeho kópie v súbore.</string>
+    <string name="whats_new_260_mappins2_title">Špendlíky na mape s počtom</string>
+    <string name="whats_new_260_mappins2_body">Mapa zoskupí blízke fotky do špendlíkov s počtom, ktoré sa pri priblížení rozdelia, a ťuknutie otvorí presne fotky daného špendlíka. Dve obce s rovnakým názvom v jednej krajine zostanú v Miestach oddelené.</string>
+    <string name="whats_new_260_backupchoices_title">Vaše voľby po novom prihlásení</string>
+    <string name="whats_new_260_backupchoices_body">Vaše zálohované priečinky, priečinky albumov a voľby zobrazenia sa vrátia, keď sa znova prihlásite, uložené pre každý účet zvlášť.</string>
+    <string name="whats_new_260_noduplicates_title">Žiadne zdvojené fotky</string>
+    <string name="whats_new_260_noduplicates_body">Fotky sa po aktualizácii aplikácie už nezobrazujú dvakrát.</string>
+    <string name="whats_new_260_hiddenstay_title">Skryté fotky zostanú skryté</string>
+    <string name="whats_new_260_hiddenstay_body">Skryté fotky zostanú skryté, keď ich prezeráte, upravujete alebo kopírujete. Skrytá fotka z Drive neponúka zdieľanie, albumy ani verejné odkazy a jej kópia je tiež skrytá.</string>
+    <string name="whats_new_260_hiddenalbum_title">Zmazané skryté albumy</string>
+    <string name="whats_new_260_hiddenalbum_body">Fotky v zmazanom skrytom albume zostanú skryté.</string>
+    <string name="whats_new_260_hiddencloud_title">Zálohované skryté fotky</string>
+    <string name="whats_new_260_hiddencloud_body">Skrytá fotka sa ukazuje ako zálohovaná len vtedy, keď jej kópia na Drive stále existuje, a správa pri odhlásení ju počíta rovnako.</string>
+    <string name="whats_new_260_zipdamaged_title">Poškodené súbory zip</string>
+    <string name="whats_new_260_zipdamaged_body">Import zipu prenesie každú čitateľnú fotku, aj keď je súbor v ňom poškodený alebo chýba jeho koniec. Prehľad povie, koľko ich bolo vynechaných, alebo že je zip skrátený.</string>
+    <string name="whats_new_260_importsidecar_title">Podrobnosti z priečinkov albumov</string>
+    <string name="whats_new_260_importsidecar_body">Importy z Google Takeout a Ente berú dátum, miesto a popis každej fotky zo súboru s podrobnosťami v jej vlastnom priečinku albumu.</string>
+    <string name="whats_new_260_importcheck_title">Fotky v koši pri importe</string>
+    <string name="whats_new_260_importcheck_body">Import už nepočíta fotku, ktorú ste od skoršieho importu dali do koša, ako už uloženú na Drive.</string>
+    <string name="whats_new_260_skipnonmedia_title">Iné súbory preskočené</string>
+    <string name="whats_new_260_skipnonmedia_body">Súbory, ktoré nie sú fotkou ani videom, sa preskočia a dozviete sa, koľko ich bolo.</string>
+    <string name="whats_new_260_drivecheck_title">Žiadne druhé nahratie</string>
+    <string name="whats_new_260_drivecheck_body">Ručné zálohovanie fotky ju prepojí s rovnakou fotkou, ktorá už je na Drive, namiesto toho, aby ju nahralo znova.</string>
+    <string name="whats_new_260_heicupload_title">Nahrávanie HEIC</string>
+    <string name="whats_new_260_heicupload_body">Fotky HEIC sa pri zapnutej kompresii nahrajú vo svojom formáte. Keď je zapnuté aj odstránenie polohy, nahrajú sa ako JPEG bez polohy.</string>
+    <string name="whats_new_260_motionclip_title">Pohyblivé fotky</string>
+    <string name="whats_new_260_motionclip_body">Rozpozná sa viac pohyblivých fotiek a tie si ponechajú video aj po kompresii a odstránení polohy.</string>
+    <string name="whats_new_260_alreadyin_title">Fotky, ktoré už v albume sú</string>
+    <string name="whats_new_260_alreadyin_body">Pridanie fotiek, ktoré už v albume sú, ich už nehlási ako neúspešné a povie, koľko ich tam už bolo.</string>
+    <string name="whats_new_260_albumadd_title">Pridanie do albumu sa dokončí</string>
+    <string name="whats_new_260_albumadd_body">Pridanie fotiek do albumu sa dokončí, aj keď obrazovku opustíte.</string>
+    <string name="whats_new_260_detailsalbums_title">Albumy v podrobnostiach</string>
+    <string name="whats_new_260_detailsalbums_body">Vyberte fotku z albumu alebo ju do nejakého pridajte priamo z albumov v jej podrobnostiach.</string>
+    <string name="whats_new_260_sharedlist_title">Aktuálny zoznam Zdieľané</string>
+    <string name="whats_new_260_sharedlist_body">Albumy, ktoré s vami už nikto nezdieľa, zmiznú zo zoznamu Zdieľané, aj ten posledný.</string>
+    <string name="whats_new_260_searchspeed_title">Rýchlejšie hľadanie</string>
+    <string name="whats_new_260_searchspeed_body">Hľadanie je rýchlejšie vo veľkých knižniciach, aj hľadanie podľa obsahu.</string>
+    <string name="whats_new_260_gridreturn_title">Späť tam, kde ste skončili</string>
+    <string name="whats_new_260_gridreturn_body">Návrat z fotky ponechá výsledky hľadania, fotky osoby a mriežku za spomienkou alebo riadkom hľadania tam, kde ste ich opustili.</string>
+    <string name="whats_new_260_facenames_title">Mená zostanú pri tvárach</string>
+    <string name="whats_new_260_facenames_body">Pomenované tváre zostanú pri svojej osobe, keď sa ľudia znova zoskupia.</string>
+    <string name="whats_new_260_facecircle_title">Tváre v strede</string>
+    <string name="whats_new_260_facecircle_body">Tváre zostanú v strede svojich krúžkov, aj blízko okraja fotky.</string>
+    <string name="whats_new_260_scanpause_title">Pozastavené skenovania</string>
+    <string name="whats_new_260_scanpause_body">Pozastavené skenovanie tvárí alebo pre vyhľadávanie si ponechá svoj počet a tlačidlo Pokračovať.</string>
+    <string name="whats_new_260_scrollscan_title">Plynulejšie posúvanie</string>
+    <string name="whats_new_260_scrollscan_body">Posúvanie je plynulejšie, kým sa indexujú tváre a vyhľadávanie: indexovanie počká, kým sa zoznam zastaví.</string>
+    <string name="whats_new_260_steadysheet_title">Pokojné panely</string>
+    <string name="whats_new_260_steadysheet_body">Panely zostanú v pokoji, keď sa systémové lišty zobrazia alebo skryjú, a posúvanie v nich s nimi už nehýbe.</string>
+    <string name="whats_new_260_peoplepicker_title">Výber osôb a panely hľadania</string>
+    <string name="whats_new_260_peoplepicker_body">Výber osôb nechá pri písaní prvý riadok na očiach a panely hľadania osôb a miest zostanú na mieste, keď sa otvorí klávesnica.</string>
+    <string name="whats_new_260_fullsize_title">Príliš veľké fotky</string>
+    <string name="whats_new_260_fullsize_body">Prehliadač povie, keď fotku nemožno zobraziť v plnej veľkosti, namiesto rozbitého obrázka.</string>
+    <string name="whats_new_260_rawedit_title">Fotky RAW v editore</string>
+    <string name="whats_new_260_rawedit_body">Editor jasne povie, že fotky RAW z fotoaparátov sa nedajú upraviť.</string>
+    <string name="whats_new_260_dateorder_title">Dátumy v poradí vášho jazyka</string>
+    <string name="whats_new_260_dateorder_body">Popisy mesiacov a dní sa riadia poradím dátumu vo vašom jazyku.</string>
+    <string name="whats_new_260_translations_title">Preklady</string>
+    <string name="whats_new_260_translations_body">Každý jazyk vás všade oslovuje rovnako, s opravami prekladov.</string>
     <string name="viewer_save_to_drive">Uložiť na môj Drive</string>
     <string name="viewer_saved_to_drive">Uložené na Drive</string>
     <string name="viewer_already_in_drive">Už je na Drive</string>
@@ -3141,7 +3328,7 @@
     <string name="local_encryption_desc">Knižnica, skryté fotky, náhľady a nastavenia v tomto telefóne</string>
     <string name="local_encryption_state_on">Zapnuté</string>
     <string name="local_encryption_state_encrypting">Šifruje sa…</string>
-    <string name="local_encryption_state_locked">Zamknuté</string>
+    <string name="local_encryption_state_locked">Uzamknuté</string>
     <string name="local_encryption_sheet_title">Šifrovanie navyše v tomto telefóne</string>
     <string name="local_encryption_sheet_lead">Android už ukladá dáta aplikácie do súkromného úložiska, ku ktorému iné aplikácie nemajú prístup. Navyše aplikácia šifruje:</string>
     <string name="local_encryption_sheet_note">Je to niečo navyše, nie oprava: ani oficiálna aplikácia Proton Drive v telefóne nešifruje svoje náhľady, nastavenia a offline súbory. Ďalšia vrstva má význam len v zriedkavých prípadoch, napríklad keď niekto skopíruje súbory aplikácie z telefónu. Takúto kópiu nemožno otvoriť bez tohto telefónu alebo vášho hesla.</string>
@@ -3176,4 +3363,32 @@
     <string name="settings_change_not_saved">Zmenu nastavení sa nepodarilo uložiť. Skúste to o chvíľu znova.</string>
     <string name="sign_out_not_started">Odhlásenie sa nepodarilo spustiť. Skúste to o chvíľu znova.</string>
     <string name="sign_out_failed">Odhlásenie sa nepodarilo, účet zostáva prihlásený. Skúste to znova.</string>
+    <string name="details_signature_verified">Digitálny podpis overený. Tento súbor bol bezpečne nahraný používateľom: %1$s.</string>
+    <string name="details_signature_anonymous">anonymný používateľ</string>
+    <string name="details_signature_unverified">Digitálny podpis sa nepodarilo overiť: %1$s.</string>
+    <string name="details_signature_part_key">kľúč</string>
+    <string name="details_signature_part_name">názov</string>
+    <string name="details_signature_part_content">obsah</string>
+    <string name="details_created_by">Vytvorené používateľom</string>
+    <string name="details_media_type">Typ média</string>
+    <string name="details_advanced">Rozšírené podrobnosti</string>
+    <string name="details_size_bytes">Veľkosť v bajtoch</string>
+    <string name="details_original_size_bytes">Pôvodná veľkosť v bajtoch</string>
+    <string name="details_easy_switch">Importované cez Easy Switch</string>
+    <string name="details_yes">Áno</string>
+    <string name="details_no">Nie</string>
+    <string name="details_download">Stiahnuť podrobnosti</string>
+    <string name="details_full_data">Úplné údaje</string>
+    <string name="details_no_sensitive">Bez citlivých údajov</string>
+    <string name="details_save_failed">Podrobnosti sa nepodarilo uložiť</string>
+    <string name="details_saved">Stiahnutý 1 súbor.</string>
+    <string name="details_media_type_unknown">Neznámy</string>
+    <string name="hidden_copy_not_kept_hidden">Novú kópiu sa nepodarilo ponechať skrytú; originál zostáva</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d súbor vynechaný: nie je to fotka ani video</item>
+        <item quantity="few">%1$d súbory vynechané: nie sú to fotky ani videá</item>
+        <item quantity="many">%1$d súboru vynechaného: nie sú to fotky ani videá</item>
+        <item quantity="other">%1$d súborov vynechaných: nie sú to fotky ani videá</item>
+    </plurals>
+    <string name="import_nothing_found">Nenašli sa tam žiadne fotky ani videá, takže sa nič nenahralo.</string>
 </resources>

@@ -98,6 +98,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
     @AppScope private val appScope: CoroutineScope,
     private val shortCopies: ShortCloudCopyStore = ShortCloudCopyStoreImpl(context),
     private val claimedSizes: DriveCopyClaimedSize? = null,
+    private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
 ) {
     private val gates = ConcurrentHashMap<String, SharedRunGate<Int>>()
 
@@ -121,6 +122,10 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
     /** One pass for [userId]. Returns how many device and cloud items it weighed. */
     private suspend fun reconcile(userId: UserId): Int {
+        // A pass runs on every app start whatever the backup settings, and nothing below reads an
+        // UPLOADING row, so a claim a dead process left (an interrupted editor upload) is freed here
+        // first; the shared gate keeps a live claim made since the start from being taken for one.
+        staleClaims.recoverOnce()
         // Read folder filter from settings.
         // null (key absent) = first run, backup nothing; non-null set = backup only listed folders.
         // BACKUP_EVERYTHING short-circuits the folder filter entirely: every MediaStore
@@ -199,8 +204,8 @@ class ReconcileSyncStateUseCase @Inject constructor(
         checkEditorCopies(userId, allLocalItems, scan.complete, askedAtMs)
 
         val recorded = pairAndRecord(
-            userId, allLocalItems, localItems, initialListingComplete, stripOnUpload, compressOnUpload,
-            compressVideosOnUpload, scan.complete, scanStartMs,
+            userId, allLocalItems, localItems + editorRetryItems(userId, allLocalItems, localItems),
+            initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs,
         )
         clearQueue(userId, recorded.allLocalUris, recorded.inScopeUris, scan.complete, scanStartMs)
 
@@ -757,6 +762,25 @@ class ReconcileSyncStateUseCase @Inject constructor(
             total, plainWrites, guardedDemotions, freshAutoFolderUris, pairedSyncedUris,
             cloudAbsent.values.toList(), goneCandidates, shortPaired, falseNameLinks,
         )
+    }
+
+    /**
+     * The device files outside the backup scope whose saved edit still waits to reach Drive (a LOCAL_ONLY row
+     * queued by the editor). They are paired like the files in scope, so an edit whose upload landed just
+     * before the process died is found on Drive and never uploaded a second time.
+     */
+    private suspend fun editorRetryItems(
+        userId: UserId,
+        allLocalItems: List<LocalMediaItem>,
+        inScope: List<LocalMediaItem>,
+    ): List<LocalMediaItem> {
+        val waiting = HashSet<String>()
+        forEachRowAt(userId, SyncStatus.LOCAL_ONLY) {
+            if (it.queued && it.queueSource == eu.akoos.photos.domain.entity.QueueSource.EDITOR) waiting += it.localUri
+        }
+        if (waiting.isEmpty()) return emptyList()
+        val inScopeUris = inScope.mapTo(HashSet()) { it.uri }
+        return allLocalItems.filter { it.uri in waiting && it.uri !in inScopeUris }
     }
 
     /** Hands each of [userId]'s rows at [status] to [action], in table order, one page held at a time. */

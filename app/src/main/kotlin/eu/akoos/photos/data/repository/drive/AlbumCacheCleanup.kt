@@ -25,6 +25,7 @@ package eu.akoos.photos.data.repository.drive
 import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.CloudAlbumDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.hidden.GoneHiddenAlbums
 import eu.akoos.photos.util.forEachSqlChunk
 import me.proton.core.domain.entity.UserId
 import javax.inject.Inject
@@ -40,6 +41,7 @@ class AlbumCacheCleanup @Inject constructor(
     private val photoListingDao: PhotoListingDao,
     private val cloudAlbumDao: CloudAlbumDao,
     private val albumPhotoMembershipDao: AlbumPhotoMembershipDao,
+    private val goneHiddenAlbums: GoneHiddenAlbums,
 ) {
 
     /**
@@ -52,13 +54,19 @@ class AlbumCacheCleanup @Inject constructor(
      * the timeline whether or not the album exists, so the same delete there would take the user's
      * own photos away along with the album.
      *
+     * A hidden album leaves the hidden list first. For an owned album its last known photos become
+     * hidden one by one, since they stay in the library without the album that hid them. A shared
+     * album's photos go with it, so it has none to keep hidden.
+     *
      * Statement order is the failure plan. The edges are the only record of which rows were the
      * album's, so they are read first and dropped last: a statement that throws part-way leaves a
      * recoverable state where the rows can still be identified, rather than stranding them with
      * nothing left pointing at them.
      */
     suspend fun dropCachedAlbum(userId: UserId, albumLinkId: String) {
-        if (cloudAlbumDao.isSharedWithMe(albumLinkId)) {
+        val sharedWithMe = cloudAlbumDao.isSharedWithMe(albumLinkId)
+        goneHiddenAlbums.albumGone(albumLinkId, keepMembersHidden = !sharedWithMe)
+        if (sharedWithMe) {
             // An album's membership is unbounded, so the id list is sliced to stay inside SQLite's
             // per-statement host-variable cap.
             albumPhotoMembershipDao.getPhotoLinkIds(albumLinkId)
@@ -66,5 +74,22 @@ class AlbumCacheCleanup @Inject constructor(
         }
         albumPhotoMembershipDao.deleteAllForAlbum(albumLinkId)
         cloudAlbumDao.deleteByLinkId(albumLinkId)
+    }
+
+    /**
+     * Drops the hidden albums an older version stranded: still in the hidden list and still holding
+     * edges, with no cached row, and not in [listedOwned], the albums a completed owned listing just
+     * returned. Their rows were pruned while the hidden id and the edges stayed behind, which kept
+     * the photos hidden with no album left to show or unhide them.
+     */
+    suspend fun dropStrandedHiddenAlbums(userId: UserId, listedOwned: Set<String>): Int {
+        var dropped = 0
+        for (albumLinkId in goneHiddenAlbums.hiddenAlbumIds() - listedOwned) {
+            if (cloudAlbumDao.getByLinkId(albumLinkId) != null) continue
+            if (albumPhotoMembershipDao.getPhotoLinkIds(albumLinkId).isEmpty()) continue
+            dropCachedAlbum(userId, albumLinkId)
+            dropped++
+        }
+        return dropped
     }
 }

@@ -144,7 +144,7 @@ class ImportScanCache(private val dir: File) {
         const val DIR_NAME = "import_scan"
 
         private const val MAGIC = 0x504D5343
-        private const val VERSION = 1
+        private const val VERSION = 2
         private const val MAX_TEXT_BYTES = 4 * 1024 * 1024
     }
 }

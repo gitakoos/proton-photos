@@ -66,23 +66,26 @@ interface CloudAlbumDao {
     suspend fun upsertAll(entities: List<CloudAlbumEntity>)
 
     /**
-     * Drop cached rows whose linkId is not in [keepLinkIds] — used after a successful
-     * full refresh so locally-deleted-on-server albums disappear from the grid.
+     * The owned rows last written before [cutoffMs]. Read after a completed owned listing has
+     * rewritten every album it returned, so what remains older is an album the server no longer has.
+     * Returned rather than deleted, so each goes through the album cleanup, which keeps a hidden
+     * album's photos hidden before its edges go.
      *
      * Scoped to owned albums. The refresh that calls this lists only the user's own volume, so a
-     * shared-with-me row is never in [keepLinkIds] and an unscoped delete would evict every one of
+     * shared-with-me row is never rewritten by it and an unscoped read would evict every one of
      * them on each refresh. They are pruned by their own refresh, and immediately by
      * [deleteByLinkId] when the user leaves one.
      */
-    @Query("DELETE FROM cloud_albums WHERE linkId NOT IN (:keepLinkIds) AND sharedByEmail IS NULL")
-    suspend fun deleteWhereNotIn(keepLinkIds: List<String>)
+    @Query("SELECT linkId FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NULL")
+    suspend fun getOwnedLinkIdsFetchedBefore(cutoffMs: Long): List<String>
 
     /**
-     * The mirror of [deleteWhereNotIn] for the shared-with-me refresh: drops shared rows the
-     * sharer has since revoked or deleted, and never touches an owned album.
+     * The mirror of [getOwnedLinkIdsFetchedBefore] for the shared-with-me refresh: the shared rows last
+     * written before [cutoffMs], which a completed listing no longer returned because the sharer
+     * revoked or deleted them. Each goes through the album cleanup with its photo rows. Never an owned album.
      */
-    @Query("DELETE FROM cloud_albums WHERE linkId NOT IN (:keepLinkIds) AND sharedByEmail IS NOT NULL")
-    suspend fun deleteSharedWhereNotIn(keepLinkIds: List<String>)
+    @Query("SELECT linkId FROM cloud_albums WHERE lastFetchedMs < :cutoffMs AND sharedByEmail IS NOT NULL")
+    suspend fun getSharedLinkIdsFetchedBefore(cutoffMs: Long): List<String>
 
     /** Targeted removal so a left shared-with-me album disappears from the grid immediately,
      *  without waiting for the full refresh that would also drop it. */

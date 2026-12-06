@@ -61,6 +61,7 @@ import eu.akoos.photos.data.db.dao.DayMetaDao
 import eu.akoos.photos.data.db.dao.FaceDao
 import eu.akoos.photos.data.db.dao.FaceScanDao
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.db.dao.ImportAlbumMemberDao
 import eu.akoos.photos.data.db.dao.ImportHistoryDao
 import eu.akoos.photos.data.db.dao.ImportStagedDao
@@ -275,6 +276,10 @@ abstract class DatabaseModule {
         @Provides
         @Singleton
         fun provideImageEmbeddingDao(db: AppDatabase): ImageEmbeddingDao = db.imageEmbeddingDao()
+
+        @Provides
+        @Singleton
+        fun providePhotoTextDao(db: AppDatabase): PhotoTextDao = db.photoTextDao()
 
         @Provides
         @Singleton

@@ -29,6 +29,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
+import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -62,15 +63,15 @@ class CollageBitmapSource @Inject constructor(
 ) {
     private val thumbnailDir: File get() = File(context.cacheDir, "thumbnails")
 
-    /** A downscaled bitmap for the editor preview, or null when nothing is available yet (a cloud
-     *  photo whose thumbnail is not cached). Cheap: no decrypt, no network. */
+    /** A downscaled bitmap for the editor preview, within the pixels of a [maxPx] square, or null when nothing is
+     *  available yet (a cloud photo whose thumbnail is not cached). Cheap: no decrypt, no network. */
     suspend fun preview(item: GalleryItem, maxPx: Int): Bitmap? = withContext(Dispatchers.IO) {
         when (item) {
-            is GalleryItem.LocalOnly -> decodeUri(Uri.parse(item.local.uri), maxPx)
-            is GalleryItem.Synced -> decodeUri(Uri.parse(item.local.uri), maxPx)
+            is GalleryItem.LocalOnly -> decodeUri(Uri.parse(item.local.uri), maxPx, byArea = true)
+            is GalleryItem.Synced -> decodeUri(Uri.parse(item.local.uri), maxPx, byArea = true)
             is GalleryItem.CloudOnly -> {
                 val cached = File(thumbnailDir, "thumb_${safeFileId(item.cloud.linkId)}.jpg")
-                if (cached.exists()) decodeFile(cached, maxPx, applyExif = false) else null
+                if (cached.exists()) decodeFile(cached, maxPx, applyExif = false, byArea = true) else null
             }
         }
     }
@@ -99,23 +100,42 @@ class CollageBitmapSource @Inject constructor(
         }
     }
 
-    private fun decodeUri(uri: Uri, maxPx: Int): Bitmap? = guarded {
+    /** Where [item]'s original can be read: its file on the device, or the downloaded copy of a cloud photo. */
+    suspend fun originalUri(item: GalleryItem, userId: UserId?): Uri? = withContext(Dispatchers.IO) {
+        when (item) {
+            is GalleryItem.LocalOnly -> item.local.uri.toUri()
+            is GalleryItem.Synced -> item.local.uri.toUri()
+            is GalleryItem.CloudOnly -> {
+                if (userId == null) return@withContext null
+                try {
+                    cloudRepo.downloadFullResPhoto(userId, item.cloud).fileUri
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w(TAG, "full-res download failed for ${item.cloud.linkId}: ${e.message}")
+                    null
+                }
+            }
+        }
+    }
+
+    private fun decodeUri(uri: Uri, maxPx: Int, byArea: Boolean = false): Bitmap? = guarded {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri))?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@guarded null
-        val opts = decodeOptions(bounds.outWidth, bounds.outHeight, maxPx)
+        val opts = decodeOptions(bounds.outWidth, bounds.outHeight, maxPx, byArea)
         val bmp = context.contentResolver.openInputStream(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri))?.use { BitmapFactory.decodeStream(it, null, opts) }
         // Originals carry an EXIF orientation BitmapFactory ignores, so rotate to upright here.
         bmp?.let { applyOrientation(it, ExifHelper.readOrientation(context, uri.toString())) }
     }
 
     /** Decodes a file of the thumbnail or full-size cache, which are kept encrypted. */
-    private fun decodeFile(file: File, maxPx: Int, applyExif: Boolean): Bitmap? = guarded {
+    private fun decodeFile(file: File, maxPx: Int, applyExif: Boolean, byArea: Boolean = false): Bitmap? = guarded {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         eu.akoos.photos.data.localcrypto.LocalFiles.decodeBitmap(context, file, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@guarded null
         val bmp = eu.akoos.photos.data.localcrypto.LocalFiles.decodeBitmap(
-            context, file, decodeOptions(bounds.outWidth, bounds.outHeight, maxPx),
+            context, file, decodeOptions(bounds.outWidth, bounds.outHeight, maxPx, byArea),
         )
         // A cached thumbnail is already upright; only an original file needs its EXIF applied.
         if (applyExif && bmp != null) applyOrientation(bmp, ExifHelper.readOrientation(file)) else bmp
@@ -147,8 +167,8 @@ class CollageBitmapSource @Inject constructor(
         }
     }
 
-    private fun decodeOptions(width: Int, height: Int, maxPx: Int) = BitmapFactory.Options().apply {
-        inSampleSize = sampleSize(width, height, maxPx)
+    private fun decodeOptions(width: Int, height: Int, maxPx: Int, byArea: Boolean) = BitmapFactory.Options().apply {
+        inSampleSize = if (byArea) previewSampleSize(width, height, maxPx) else sampleSize(width, height, maxPx)
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
 
@@ -175,4 +195,15 @@ class CollageBitmapSource @Inject constructor(
     private companion object {
         const val TAG = "CollageBitmapSource"
     }
+}
+
+/**
+ * The power-of-two subsample that keeps a [width] x [height] preview within the pixels of a [maxPx] square, never
+ * more than a square photo had before, so a wide one keeps the height its cell needs.
+ */
+internal fun previewSampleSize(width: Int, height: Int, maxPx: Int): Int {
+    var sample = 1
+    val budget = maxPx.toLong() * maxPx
+    while ((width / sample).toLong() * (height / sample) > budget) sample *= 2
+    return sample
 }

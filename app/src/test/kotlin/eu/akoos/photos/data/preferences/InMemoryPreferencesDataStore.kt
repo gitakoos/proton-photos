@@ -31,6 +31,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,6 +43,9 @@ internal class InMemoryPreferencesDataStore(initial: Preferences = emptyPreferen
     override val data: Flow<Preferences> = state
 
     val current: Preferences get() = state.value
+
+    /** How many collectors read [data] now. */
+    val subscriptionCount: StateFlow<Int> get() = state.subscriptionCount
 
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
         writes.withLock { transform(state.value).also { state.value = it } }

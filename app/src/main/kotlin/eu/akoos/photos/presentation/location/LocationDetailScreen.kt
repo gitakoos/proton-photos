@@ -867,9 +867,9 @@ fun LocationPhotosContent(
             },
             onCloudAlbumSelected = { album ->
                 showAddToAlbumSheet = false
-                viewModel.addSelectedToAlbum(album.linkId) { joined, queued ->
+                viewModel.addSelectedToAlbum(album.linkId) { joined, queued, already ->
                     scope.launch {
-                        snackbarHostState.showSnackbar(addToAlbumResultText(context.resources, joined, queued, album.name))
+                        snackbarHostState.showSnackbar(addToAlbumResultText(context.resources, joined, queued, album.name, already))
                     }
                 }
             },
@@ -884,9 +884,9 @@ fun LocationPhotosContent(
             onDismiss = { showCreateAlbumInline = false },
             onCreate = { name ->
                 showCreateAlbumInline = false
-                viewModel.createAlbumThenAddSelected(name) { joined, queued, error ->
+                viewModel.createAlbumThenAddSelected(name) { joined, queued, already, error ->
                     scope.launch {
-                        snackbarHostState.showSnackbar(error ?: addToAlbumResultText(context.resources, joined, queued, name))
+                        snackbarHostState.showSnackbar(error ?: addToAlbumResultText(context.resources, joined, queued, name, already))
                     }
                 }
             },

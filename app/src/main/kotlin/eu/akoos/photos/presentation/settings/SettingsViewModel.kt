@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
@@ -80,6 +81,7 @@ import eu.akoos.photos.data.face.FaceReattachSnapshot
 import eu.akoos.photos.data.face.FaceIndexingProgress
 import eu.akoos.photos.data.face.FaceIndexingScheduler
 import eu.akoos.photos.data.face.FaceIndexingState
+import eu.akoos.photos.data.face.FACE_INDEX_FOREGROUND_THRESHOLD
 import eu.akoos.photos.data.face.FaceModelManager
 import eu.akoos.photos.data.face.FaceModelPreparation
 import eu.akoos.photos.data.mlsync.MlDriveFileKind
@@ -89,6 +91,8 @@ import eu.akoos.photos.data.ocr.OcrModelComponent
 import eu.akoos.photos.data.ocr.OcrModelManager
 import eu.akoos.photos.data.ocr.OcrModelOutcome
 import eu.akoos.photos.data.semantic.SemanticIndexingProgress
+import eu.akoos.photos.data.semantic.SemanticIndexingState
+import eu.akoos.photos.data.semantic.SEMANTIC_INDEX_FOREGROUND_THRESHOLD
 import eu.akoos.photos.data.semantic.SemanticIndexingScheduler
 import eu.akoos.photos.data.semantic.SemanticModelAssets
 import eu.akoos.photos.data.semantic.SemanticModelManager
@@ -101,7 +105,6 @@ import eu.akoos.photos.util.ModelDownloadPhase
 import eu.akoos.photos.util.ModelDownloadState
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
 import eu.akoos.photos.data.hidden.HiddenVaultLeftovers
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.offline.OfflineStorageManager
 import eu.akoos.photos.data.preferences.AccountScopedPreferences
 import eu.akoos.photos.data.preferences.CompressionPreferences
@@ -160,7 +163,34 @@ data class FaceIndexingUi(
     val grouping: Boolean = false,
     /** The walk stopped because its remaining photos are only in Drive and wait for Wi-Fi. */
     val waitingForWifi: Boolean = false,
+    /** How many photos the idle walk left waiting out a retry. */
+    val waitingRetry: Int = 0,
 )
+
+/**
+ * Whether the face card says the scan stopped short with photos waiting for another try: an idle walk, or
+ * one running over a remainder too small for its own progress line, with any photo waiting out a retry. The
+ * card then keeps the bar, the counts and Pause, so a scan that stopped short never reads as finished.
+ */
+internal fun faceScanWaitsForRetry(ui: FaceIndexingUi): Boolean =
+    ui.waitingRetry > 0 && ui.total > 0 && when (ui.state) {
+        FaceIndexingState.Idle -> true
+        FaceIndexingState.Running ->
+            !ui.grouping && (ui.total - ui.indexed).coerceAtLeast(0) < FACE_INDEX_FOREGROUND_THRESHOLD
+        else -> false
+    }
+
+/**
+ * Whether the search card says the index stopped short with photos waiting for another try: an idle walk, or
+ * one running over a remainder too small for its own progress bar, with any photo waiting out a retry.
+ */
+internal fun semanticScanWaitsForRetry(progress: SemanticIndexingProgress, waitingRetry: Int): Boolean =
+    waitingRetry > 0 && progress.total > 0 && when (progress.state) {
+        SemanticIndexingState.Idle -> true
+        SemanticIndexingState.Running ->
+            (progress.total - progress.indexed).coerceAtLeast(0) < SEMANTIC_INDEX_FOREGROUND_THRESHOLD
+        else -> false
+    }
 
 /**
  * Whether face scanning reads as paused, with the Resume action on the face card and "Paused" on the
@@ -216,6 +246,7 @@ class SettingsViewModel @Inject constructor(
     private val faceDataDelete: FaceDataDelete,
     private val firstScanGate: eu.akoos.photos.data.sharedbackup.FirstScanDriveGate,
     @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -244,6 +275,12 @@ class SettingsViewModel @Inject constructor(
      *  [faceIndexingProgress]. */
     val semanticIndexingProgress: StateFlow<SemanticIndexingProgress> = semanticIndexingScheduler.progress
 
+    /** How many photos the search walk has waiting out a retry, read from the same place as the list of files
+     *  that could not be read, again whenever the walk's progress moves. */
+    val semanticWaitingRetry: StateFlow<Int> = waitingRetryCount(
+        semanticIndexingScheduler.progress.map { listOf(it.state, it.indexed, it.total, it.waitingRetry) },
+    ) { userId -> semanticIndexingScheduler.waitingRetryKeys(userId).size }
+
     /** How many photos are embedded for the active account, or the guest's local partition. Lets the
      *  status card tell a searchable library from an empty index even before a walk reports progress, so a
      *  settled index that stopped a few un-downloadable photos short still reads as ready, not "not
@@ -258,13 +295,31 @@ class SettingsViewModel @Inject constructor(
      *  frozen. */
     val mlActiveRail: StateFlow<MlRail?> = mlWalkGate.activeRail
 
+    /** [count] for the signed-in account, or the guest, run again each time the walk's [progress] moves; 0 when it fails. */
+    private fun waitingRetryCount(progress: Flow<*>, count: suspend (me.proton.core.domain.entity.UserId?) -> Int): StateFlow<Int> =
+        accountManager.getPrimaryUserId()
+            .distinctUntilChanged()
+            .flatMapLatest { userId ->
+                progress.distinctUntilChanged().mapLatest { runCatching { count(userId) }.getOrDefault(0) }
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
     /** The face card's view, folding the scheduler's progress together with the live device health so
      *  the card can name a health pause the walk itself never reports (it keeps emitting
      *  [FaceIndexingState.Running] while parked for health) and grey out a control that pressing would
      *  not help. A persistent block (low battery, warm, power saver) disables the action; a transient
      *  interaction pause or a clear device leaves it enabled. */
     val faceIndexingUi: StateFlow<FaceIndexingUi> =
-        combine(faceIndexingScheduler.progress, deviceHealth.snapshot, deviceHealth.mlChargingOnly) { p, snap, chargingOnly ->
+        combine(
+            faceIndexingScheduler.progress,
+            deviceHealth.snapshot,
+            deviceHealth.mlChargingOnly,
+            waitingRetryCount(
+                faceIndexingScheduler.progress.map { listOf(it.state, it.indexed, it.total, it.waitingRetry) },
+            ) { userId -> faceIndexingScheduler.waitingRetryKeys(userId).size },
+        ) { p, snap, chargingOnly, waitingRetry ->
             val blockReason = heavyMlBlockReason(snap, chargingOnly = chargingOnly)
             FaceIndexingUi(
                 state = p.state,
@@ -274,6 +329,7 @@ class SettingsViewModel @Inject constructor(
                 actionEnabled = !blockReason.isPersistent,
                 grouping = p.grouping,
                 waitingForWifi = p.waitingForWifi,
+                waitingRetry = waitingRetry,
             )
         }.stateIn(
             viewModelScope,
@@ -513,12 +569,11 @@ class SettingsViewModel @Inject constructor(
     private fun observeVaultedCount() {
         viewModelScope.launch {
             hiddenVaultJournal.reconcile()
-            context.settingsDataStore.data
-                .map { prefs ->
+            combine(context.settingsDataStore.data, vaultDriveCopies.observeConfirmedUris()) { prefs, confirmed ->
                     // A file changed since its hide is not recoverable from Drive as it is now.
                     (prefs[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()) to
                         eu.akoos.photos.data.hidden.HiddenVaultDecisions.driveBackedUris(
-                            HiddenVaultRecords.pairedUris(prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet()),
+                            confirmed,
                             edited = prefs[SettingsKeys.HIDDEN_URI_EDITED] ?: emptySet(),
                         )
                 }
@@ -560,12 +615,18 @@ class SettingsViewModel @Inject constructor(
      *
      * Read on demand rather than observed: it walks the vault directory, so a screen that kept it live
      * would re-walk it on every preference change to answer a question nobody has asked yet. The
-     * diagnostics chooser opening is exactly when the answer is wanted.
+     * diagnostics chooser opening is exactly when the answer is wanted. The map's cloud place counts
+     * ([SettingsUiState.mapDiagnostics]) are read at the same moment.
      */
     fun refreshVaultDiagnostics() {
         viewModelScope.launch {
             val snapshot = hiddenVaultJournal.vaultSnapshot()
             _uiState.update { it.copy(vaultDiagnostics = snapshot) }
+        }
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            val counts = runCatching { photoListingDao.cloudPlaceCounts(userId.id) }.getOrNull() ?: return@launch
+            _uiState.update { it.copy(mapDiagnostics = counts.report()) }
         }
     }
 

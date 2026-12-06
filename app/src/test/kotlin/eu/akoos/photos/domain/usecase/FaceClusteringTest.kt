@@ -496,6 +496,62 @@ class FaceClusteringTest {
     }
 
     @Test
+    fun a_face_carried_under_a_named_person_stays_with_it_when_the_rebuild_puts_it_in_an_unnamed_cluster() {
+        val (result, names) = keepNamedOwners(
+            oldNamePerFace = listOf("Ákos", "Ákos", "Ákos", null),
+            assignment = intArrayOf(0, 0, 1, 1),
+            clusterName = mapOf(0 to "Ákos"),
+        )
+        assertArrayEquals(intArrayOf(0, 0, 0, 1), result)
+        assertEquals(mapOf(0 to "Ákos"), names)
+    }
+
+    @Test
+    fun a_face_carried_under_a_named_person_stays_with_it_when_the_rebuild_leaves_it_out_of_every_cluster() {
+        val (result, names) = keepNamedOwners(
+            oldNamePerFace = listOf("Ákos", "Ákos", null),
+            assignment = intArrayOf(0, -1, -1),
+            clusterName = mapOf(0 to "Ákos"),
+        )
+        assertArrayEquals(intArrayOf(0, 0, -1), result)
+        assertEquals(mapOf(0 to "Ákos"), names)
+    }
+
+    @Test
+    fun a_named_person_left_with_no_cluster_gets_one_fresh_cluster_for_all_its_faces() {
+        val (result, names) = keepNamedOwners(
+            oldNamePerFace = listOf("Dóra", "Béla", null, "Béla", "Dóra"),
+            assignment = intArrayOf(1, -1, 1, 0, -1),
+            clusterName = emptyMap(),
+        )
+        assertArrayEquals(intArrayOf(2, 3, 1, 3, 2), result)
+        assertEquals(mapOf(2 to "Dóra", 3 to "Béla"), names)
+    }
+
+    @Test
+    fun a_face_blocked_for_its_person_leaves_it_in_the_rebuild() {
+        val (result, names) = keepNamedOwners(
+            oldNamePerFace = listOf("Ákos", "Ákos", "Ákos"),
+            assignment = intArrayOf(0, 1, -1),
+            clusterName = mapOf(0 to "Ákos"),
+            blockedNames = listOf(emptySet(), setOf("Ákos"), setOf("Ákos")),
+        )
+        assertArrayEquals(intArrayOf(0, 1, -1), result)
+        assertEquals(mapOf(0 to "Ákos"), names)
+    }
+
+    @Test
+    fun a_face_the_rebuild_moves_to_another_named_person_stays_there() {
+        val (result, names) = keepNamedOwners(
+            oldNamePerFace = listOf("Ákos", "Ákos"),
+            assignment = intArrayOf(0, 1),
+            clusterName = mapOf(0 to "Ákos", 1 to "Béla"),
+        )
+        assertArrayEquals(intArrayOf(0, 1), result)
+        assertEquals(mapOf(0 to "Ákos", 1 to "Béla"), names)
+    }
+
+    @Test
     fun the_same_input_always_yields_the_same_assignment() {
         val input = listOf(
             unit(1f, 0f, 0f),

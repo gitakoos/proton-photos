@@ -984,4 +984,37 @@ class HiddenVaultDecisionsTest {
 
         assertEquals(setOf("L1"), links)
     }
+
+    // ── which vaulted photos still have a Drive copy ─────────────────────────────────────────────
+
+    @Test
+    fun `a vaulted photo whose Drive copy is listed counts as having one`() {
+        val confirmed = HiddenVaultDecisions.confirmedDriveCopies(mapOf("v/a" to "L1"), listedLinkIds = setOf("L1"))
+
+        assertEquals(setOf("v/a"), confirmed)
+    }
+
+    @Test
+    fun `a vaulted photo whose Drive copy left the listing does not count`() {
+        // Trashed or deleted in Drive since the hide: the pairing is still recorded, the copy is not there.
+        val confirmed = HiddenVaultDecisions.confirmedDriveCopies(
+            mapOf("v/a" to "L1", "v/b" to "L2"), listedLinkIds = setOf("L2"),
+        )
+
+        assertEquals(setOf("v/b"), confirmed)
+    }
+
+    @Test
+    fun `a pairing with no vault uri is never counted`() {
+        val confirmed = HiddenVaultDecisions.confirmedDriveCopies(mapOf("" to "L1"), listedLinkIds = setOf("L1"))
+
+        assertEquals(emptySet<String>(), confirmed)
+    }
+
+    @Test
+    fun `an empty listing confirms no Drive copy`() {
+        val confirmed = HiddenVaultDecisions.confirmedDriveCopies(mapOf("v/a" to "L1"), listedLinkIds = emptySet())
+
+        assertEquals(emptySet<String>(), confirmed)
+    }
 }

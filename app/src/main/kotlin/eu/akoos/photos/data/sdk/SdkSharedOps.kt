@@ -29,6 +29,7 @@ import me.proton.drive.sdk.ProtonSdkError
 import me.proton.drive.sdk.entity.AlbumNode
 import me.proton.drive.sdk.entity.LegacyNodeUid
 import me.proton.drive.sdk.entity.MemberRole
+import me.proton.drive.sdk.entity.Node
 import me.proton.drive.sdk.entity.NodeResultPair
 import me.proton.drive.sdk.entity.NodeUid
 import java.util.concurrent.ConcurrentHashMap
@@ -63,7 +64,7 @@ class SdkSharedOps @Inject constructor(
         clientProvider.withPhotosClient(userId) { client ->
             val uids = client.enumerateSharedWithMeNodeUids().toList().distinct()
             if (uids.isEmpty()) return@withPhotosClient emptyList()
-            client.enumerateNodes(uids).toList().filterIsInstance<AlbumNode>().map { it.toSharedAlbum() }
+            sharedAlbumsOf(uids, client.enumerateNodes(uids).toList())
         } ?: throw SdkSharedException("the SDK cannot run on this device")
 
     /**
@@ -188,6 +189,16 @@ internal fun sharedByMeLinkIdsOf(uids: List<NodeUid>, volumeId: String): List<St
     val legacy = uid as? LegacyNodeUid ?: throw SdkSharedException("a shared item came back without a link id")
     if (legacy.volumeId != volumeId) throw SdkSharedException("a shared item came back on another volume")
     legacy.linkId
+}
+
+/**
+ * The albums among the shared-with-me [nodes] fetched for [uids]. An id that came back without a node
+ * fails the whole list: dropped quietly, it would read as an album no longer shared and be pruned.
+ */
+internal fun sharedAlbumsOf(uids: List<NodeUid>, nodes: List<Node>): List<SdkSharedAlbum> {
+    val returned = nodes.mapTo(HashSet()) { it.uid.value }
+    if (uids.any { it.value !in returned }) throw SdkSharedException("a shared item came back without its node")
+    return nodes.filterIsInstance<AlbumNode>().map { it.toSharedAlbum() }
 }
 
 internal fun AlbumNode.toSharedAlbum(): SdkSharedAlbum {

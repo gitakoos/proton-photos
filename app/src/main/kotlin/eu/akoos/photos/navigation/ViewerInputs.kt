@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.common.ViewerReturnTarget
 
 /**
  * What one viewer was opened with. Every entry point hands these over through nav-scope state that all
@@ -47,7 +48,18 @@ internal data class ViewerInputs(
     /** The person whose page opened the viewer, so the photo can be made their cover or taken off them
      *  from the viewer itself; null from anywhere else. */
     val person: ViewerPerson? = null,
+    /** True when opened from a row of photos beside a page's grid rather than from the grid itself: a
+     *  memory above the timeline, or the search page's Recent and On this day rows. Closing it leaves
+     *  every grid where the user was. */
+    val fromRow: Boolean = false,
 ) {
+    /**
+     * The photo the page underneath should land on as this viewer closes on [settledKey] (null when the
+     * user never paged), opened from the back-stack entry [openerEntryId]. None for a viewer [fromRow].
+     */
+    fun returnTarget(settledKey: String?, openerEntryId: String?): ViewerReturnTarget? =
+        if (fromRow) null else settledKey?.let { ViewerReturnTarget(it, openerEntryId) }
+
     /**
      * The inputs of a viewer that is closing: the flags its exit resets in nav scope drop here too, so a
      * secure viewer clears FLAG_SECURE in the same frame the vault screen underneath sets it again, not

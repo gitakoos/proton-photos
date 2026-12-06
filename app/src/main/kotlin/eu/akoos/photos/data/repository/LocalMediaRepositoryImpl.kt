@@ -29,6 +29,7 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
+import java.io.File
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -75,6 +76,7 @@ import eu.akoos.photos.util.FolderCoverMap
 import eu.akoos.photos.util.MediaScanCoverage
 import eu.akoos.photos.util.SharedQuerySource
 import eu.akoos.photos.util.forEachSqlChunk
+import eu.akoos.photos.util.MediaTypes
 import eu.akoos.photos.util.mimeFromPath
 import eu.akoos.photos.worker.SyncWorker
 import javax.inject.Inject
@@ -261,6 +263,47 @@ internal fun bucketSelection(sdkInt: Int): String {
     return if (sdkInt >= Build.VERSION_CODES.Q) "$bucket AND ${MediaStore.MediaColumns.IS_PENDING} = 0" else bucket
 }
 
+/**
+ * The still extensions Android has no image type for, so the media index files them as plain files: a CR3
+ * it has no type for, a DCR it takes for a Director file.
+ */
+internal fun unclassifiedStillExtensions(knownToAndroid: (String) -> Boolean): List<String> =
+    MediaTypes.IMAGE_EXTENSIONS.filterNot(knownToAndroid).sorted()
+
+/** Whether the media index files an extension Android types as [androidType] with the photos. */
+internal fun filedAsPhoto(androidType: String?): Boolean = androidType?.startsWith("image/", ignoreCase = true) == true
+
+/** Answers whether a folder sits under a `.nomedia` marker, asking the file system once per folder. */
+internal class NoMediaFolders(private val hasMarker: (File) -> Boolean = { File(it, ".nomedia").exists() }) {
+    private val hidden = HashMap<String, Boolean>()
+
+    fun hides(dir: File?): Boolean {
+        if (dir == null) return false
+        hidden[dir.path]?.let { return it }
+        val answer = hasMarker(dir) || hides(dir.parentFile)
+        hidden[dir.path] = answer
+        return answer
+    }
+}
+
+/** Whether the files collection lists other apps' plain files: from Android 11, with all-files access. */
+internal fun listsOtherAppsPlainFiles(sdkInt: Int, isExternalStorageManager: Boolean): Boolean =
+    sdkInt >= Build.VERSION_CODES.R && isExternalStorageManager
+
+/** Plain-file rows named with one of [extensions] outside dot folders, one `?` per name; null for none. */
+internal fun plainStillSelection(extensions: List<String>, onlyFinished: Boolean = false): String? {
+    if (extensions.isEmpty()) return null
+    val names = extensions.joinToString(" OR ") { "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?" }
+    val pending = if (onlyFinished) "= 0" else "<= 1"
+    val path = MediaStore.MediaColumns.RELATIVE_PATH
+    return "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} " +
+        "AND ($names) AND ${MediaStore.MediaColumns.IS_PENDING} $pending " +
+        "AND $path NOT LIKE '.%' AND $path NOT LIKE '%/.%'"
+}
+
+/** The arguments of [plainStillSelection]: a name ending in each extension. LIKE ignores ASCII case. */
+internal fun plainStillArgs(extensions: List<String>): Array<String> = Array(extensions.size) { "%.${extensions[it]}" }
+
 /** Both collections have a duration column from Android 10; before that, only the video one. */
 private fun hasDurationColumn(sdkInt: Int, isVideo: Boolean): Boolean =
     isVideo || sdkInt >= Build.VERSION_CODES.Q
@@ -292,22 +335,7 @@ internal fun Cursor.readMediaRow(
     val sizeBytes    = longOrZero(columns.size)
 
     val displayName  = stringOrNull(columns.displayName) ?: ""
-    val rawMimeType  = stringOrNull(columns.mimeType) ?: ""
-    val mimeType     = if (rawMimeType.isNotEmpty()) rawMimeType else {
-        when (displayName.substringAfterLast('.').lowercase()) {
-            "mp4", "m4v", "3gp", "ts"  -> "video/mp4"
-            "mov"                        -> "video/quicktime"
-            "avi"                        -> "video/x-msvideo"
-            "mkv"                        -> "video/x-matroska"
-            "webm"                       -> "video/webm"
-            "jpg", "jpeg"               -> "image/jpeg"
-            "png"                        -> "image/png"
-            "gif"                        -> "image/gif"
-            "webp"                       -> "image/webp"
-            "heic", "heif"               -> "image/heic"
-            else                         -> ""
-        }
-    }
+    val mimeType     = MediaTypes.forDeviceRow(displayName, stringOrNull(columns.mimeType) ?: "")
 
     // A cache entry counts only while the file is unchanged: same DATE_MODIFIED AND same
     // size. Any drift means the file was replaced (edited, re-saved) so its old tags are
@@ -583,9 +611,10 @@ class LocalMediaRepositoryImpl @Inject constructor(
                     // A provider that does not honour the limit still answers in order; stop after [limit] rows.
                     var read = 0
                     while (read < limit && cursor.moveToNext()) {
-                        result += cursor.toLocalMediaItem(
+                        val item = cursor.toLocalMediaItem(
                             baseUri = root, dateOverrides = dateOverrides, columns = columns, rootPrefix = rootPrefix,
                         )
+                        if (takesRow(item)) result += item
                         read++
                     }
                 }
@@ -755,14 +784,21 @@ class LocalMediaRepositoryImpl @Inject constructor(
                     MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 parsedUri.toString().contains("/images/") ->
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                parsedUri.toString().contains("/file/") -> filesRoot
                 else -> null
             }
             val projection = itemProjection(
                 Build.VERSION.SDK_INT,
                 isVideo = collectionUri == MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
             )
+            // The capture-date overrides the full scan applies, so a file read on its own (the upload of one
+            // queued photo) is dated as the timeline dates it.
+            val dateOverrides = CaptureDateOverride.parse(
+                runCatching { context.settingsDataStore.data.first() }.getOrNull()
+                    ?.get(SettingsKeys.DOWNLOAD_DATE_OVERRIDES),
+            )
             context.contentResolver.query(parsedUri, projection, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.toLocalMediaItem(baseUri = collectionUri) else null
+                if (cursor.moveToFirst()) cursor.toLocalMediaItem(baseUri = collectionUri, dateOverrides = dateOverrides) else null
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -800,13 +836,15 @@ class LocalMediaRepositoryImpl @Inject constructor(
                 try {
                     context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
                         while (cursor.moveToNext()) {
-                            result += cursor.toLocalMediaItem(baseUri = uri, dateOverrides = dateOverrides)
+                            val item = cursor.toLocalMediaItem(baseUri = uri, dateOverrides = dateOverrides)
+                            if (takesRow(item)) result += item
                         }
                     }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                 }
             }
+            result += queryPlainStills(dateOverrides, bucketName)
             result.sortedByDescending { it.dateTaken }
         }
 
@@ -879,10 +917,11 @@ class LocalMediaRepositoryImpl @Inject constructor(
                         val columns = MediaRowColumns(cursor)
                         val rootPrefix = "$uri/"
                         while (cursor.moveToNext()) {
-                            result += cursor.toLocalMediaItem(
+                            val item = cursor.toLocalMediaItem(
                                 baseUri = uri, dateOverrides = dateOverrides,
                                 columns = columns, rootPrefix = rootPrefix,
                             )
+                            if (takesRow(item)) result += item
                         }
                         scannedRoots += uri.toString()
                     }
@@ -891,6 +930,8 @@ class LocalMediaRepositoryImpl @Inject constructor(
                     Log.w(TAG, "device media query failed for $uri: ${e.message}")
                 }
             }
+            // Kept out of [roots]: the completeness rule and the prune read only the two media collections.
+            result += queryPlainStills(dateOverrides)
             val tagCache = tagCacheLoad.await()
             if (tagCache.isNotEmpty()) {
                 for (i in result.indices) {
@@ -924,7 +965,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
             val sorted = result.sortedByDescending { it.dateTaken }
             eu.akoos.photos.util.PerfDiagnostics.mark("devicescan:end", sorted.size)
             // Fill/refresh the photo-category tag cache for new or changed files in the background
-            // (cheap pre-filter; only large images get an XMP read), keyed on the real DATE_MODIFIED
+            // (each photo's head and tail are read), keyed on the real DATE_MODIFIED
             // this query reads, so the next scan surfaces accurate type badges instead of caching a
             // dateModified of 0 that never matches the gallery's freshness check.
             localTagScanScheduler.schedule(sorted, tagCache)
@@ -999,6 +1040,89 @@ class LocalMediaRepositoryImpl @Inject constructor(
                 runCatching { staleTagUris.forEachSqlChunk { localTagDao.deleteByUris(it) } }
             }
         }
+    }
+
+    private val filesRoot: Uri = MediaStore.Files.getContentUri("external")
+
+    /** The still extensions Android files as plain files on this device; fixed for the life of the process. */
+    private val plainStillExtensions: List<String> by lazy {
+        val known = android.webkit.MimeTypeMap.getSingleton()
+        unclassifiedStillExtensions { filedAsPhoto(known.getMimeTypeFromExtension(it)) }
+    }
+
+    /** The photos listed only as plain files, in [bucket] when given; empty where they cannot be listed. */
+    private fun queryPlainStills(
+        dateOverrides: Map<String, CaptureDateOverride.Entry>,
+        bucket: String? = null,
+    ): List<LocalMediaItem> {
+        val sdk = Build.VERSION.SDK_INT
+        val storageManager = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && android.os.Environment.isExternalStorageManager()
+        if (!listsOtherAppsPlainFiles(sdk, storageManager)) return emptyList()
+        val extensions = plainStillExtensions
+        val stills = plainStillSelection(extensions, onlyFinished = bucket != null) ?: return emptyList()
+        val selection = if (bucket != null) "$stills AND ${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} = ?" else stills
+        val args = plainStillArgs(extensions) + listOfNotNull(bucket)
+        val out = mutableListOf<LocalMediaItem>()
+        val noMedia = NoMediaFolders()
+        @Suppress("DEPRECATION")
+        val projection = scanProjection(sdk, isVideo = false) + MediaStore.MediaColumns.DATA
+        try {
+            context.contentResolver.query(filesRoot, projection, selection, args, SCAN_SORT_ORDER)
+                ?.use { cursor ->
+                    val columns = MediaRowColumns(cursor)
+                    @Suppress("DEPRECATION")
+                    val pathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    val rootPrefix = "$filesRoot/"
+                    while (cursor.moveToNext()) {
+                        val path = if (pathColumn >= 0) cursor.getString(pathColumn) else null
+                        if (path != null && noMedia.hides(File(path).parentFile)) continue
+                        val item = cursor.toLocalMediaItem(
+                            baseUri = filesRoot, dateOverrides = dateOverrides,
+                            columns = columns, rootPrefix = rootPrefix,
+                        )
+                        if (takesRow(item)) out += item
+                    }
+                }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "plain-file photo query failed: ${e.message}")
+        }
+        return out
+    }
+
+    /**
+     * Whether the app takes the device file [item]: a photo or video type of the table, and for a name other
+     * files share (`.ts`, `.raw`), one whose first bytes fit. The media index lists more types than that
+     * (a PSD, an SVG, an icon), which neither app can show, so they are not in the library.
+     */
+    private fun takesRow(item: LocalMediaItem): Boolean {
+        if (!MediaTypes.isTableType(item.displayName, item.mimeType)) return false
+        if (!MediaTypes.needsContentCheck(item.displayName)) return true
+        val stamp = HeadStamp(item.dateModified, item.sizeBytes)
+        headChecks[item.uri]?.let { (seen, fits) -> if (seen == stamp) return fits }
+        return contentFits(item).also { headChecks[item.uri] = stamp to it }
+    }
+
+    private data class HeadStamp(val dateModified: Long, val sizeBytes: Long)
+
+    /** The content check of each sniffed file, kept while the file is unchanged, so a scan reads each one once. */
+    private val headChecks = java.util.concurrent.ConcurrentHashMap<String, Pair<HeadStamp, Boolean>>()
+
+    /** Whether the first bytes of [item] make it the photo or video its name says; false when it cannot be read. */
+    private fun contentFits(item: LocalMediaItem): Boolean = try {
+        context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { input ->
+            val head = ByteArray(MediaTypes.SIGNATURE_BYTES)
+            var read = 0
+            while (read < head.size) {
+                val n = input.read(head, read, head.size - read)
+                if (n < 0) break
+                read += n
+            }
+            MediaTypes.contentFits(item.displayName, head.copyOf(read))
+        } ?: false
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        false
     }
 
     /** The subset of [candidates] a lookup by id no longer finds; see [confirmedGone]. */

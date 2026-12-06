@@ -71,4 +71,19 @@ class CalendarCardTest {
     fun no_latest_leaves_every_day_enabled() {
         assertTrue(isDayEnabled(LocalDate.of(2099, 1, 1), null))
     }
+
+    @Test
+    fun a_day_before_the_earliest_is_disabled() {
+        val earliest = LocalDate.of(2026, 12, 5)
+        assertFalse(isDayEnabled(LocalDate.of(2026, 12, 4), null, earliest))
+        assertTrue(isDayEnabled(LocalDate.of(2026, 12, 5), null, earliest))
+    }
+
+    @Test
+    fun a_day_between_earliest_and_latest_is_enabled_and_the_bounds_close_both_ends() {
+        val earliest = LocalDate.of(2026, 12, 5)
+        val latest = LocalDate.of(2027, 3, 4)
+        assertTrue(isDayEnabled(LocalDate.of(2027, 1, 15), latest, earliest))
+        assertFalse(isDayEnabled(LocalDate.of(2027, 3, 5), latest, earliest))
+    }
 }

@@ -131,4 +131,10 @@ class LabelQueryTest {
         assertTrue(DateSuggestions.term(q, months, SearchFilter.foldedMonthAbbreviations(Locale.ENGLISH)) != null)
         assertEquals(LabelTyping("", "my june"), LabelQuery.parse(q, keywords))
     }
+
+    @Test
+    fun `the keyword in a name term stays file name text`() {
+        assertNull(LabelQuery.parse("name:labels", keywords))
+        assertEquals(LabelTyping("name:IMG", "x"), LabelQuery.parse("name:IMG labels:x", keywords))
+    }
 }
