@@ -146,6 +146,13 @@ private const val ENCRYPT_PARALLELISM = 3
 /** Throttle window for [PhotoUploadService.uploadFile]'s onProgress callback (per phase). */
 private const val PROGRESS_THROTTLE_MS = 250L
 
+/**
+ * Least time between two resume-manifest writes during the encrypt loop. Each write re-encodes every
+ * block so far, so writing it per block grows quadratically on a long video. A crash in the window
+ * only costs re-encrypting the blocks finished since the last write.
+ */
+private const val MANIFEST_PERSIST_INTERVAL_MS = 2_000L
+
 /** How long a cancelled upload waits for its draft delete before queuing it for the next pass. */
 private const val ORPHAN_DELETE_ON_CANCEL_TIMEOUT_MS = 10_000L
 
@@ -667,6 +674,7 @@ class PhotoUploadService @Inject constructor(
                 blockArr.filterNotNull().sumOf { it.plaintextSize }
             )
             val lastEncryptEmitMs = AtomicLong(0L)
+            val lastManifestPersistMs = AtomicLong(0L)
             // Open the source PFD once, shared across the parallel encrypt tasks. Skipped when
             // every block is already encrypted (only a later step failed last attempt).
             val remainingIndices = (0 until numBlocks).filter { blockArr[it] == null }
@@ -766,8 +774,15 @@ class PhotoUploadService @Inject constructor(
                                             plaintextSize = chunk.size.toLong(),
                                         )
                                         // Non-fatal if this fails — the bytes are on disk; worst case
-                                        // the next resume re-encrypts a few blocks.
-                                        runCatching { persistManifestSnapshot() }
+                                        // the next resume re-encrypts a few blocks. Throttled; the
+                                        // finally below writes the last snapshot.
+                                        val persistNowMs = System.currentTimeMillis()
+                                        val prevPersist = lastManifestPersistMs.get()
+                                        if (persistNowMs - prevPersist >= MANIFEST_PERSIST_INTERVAL_MS &&
+                                            lastManifestPersistMs.compareAndSet(prevPersist, persistNowMs)
+                                        ) {
+                                            runCatching { persistManifestSnapshot() }
+                                        }
                                         if (onProgress != null) {
                                             val done = doneEncryptedBytes.addAndGet(chunk.size.toLong())
                                             val denom = if (totalBytes > 0L) totalBytes else done
@@ -786,6 +801,9 @@ class PhotoUploadService @Inject constructor(
                     }
                 } finally {
                     runCatching { sourcePfd.close() }
+                    // Every block encrypted this run, success or failure, so a retry after a failed
+                    // CDN upload or commit resumes without re-encrypting any of them.
+                    runCatching { persistManifestSnapshot() }
                 }
             }
             // Final 100% Encrypting tick so the bar lands cleanly at the phase boundary.
