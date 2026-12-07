@@ -67,21 +67,21 @@ class FaceClusteringTest {
     @Test
     fun nameable_cluster_rule_matches_the_people_grid_and_the_review_badge() {
         // A named person is never a "to name" suggestion.
-        assertFalse("a named person is not nameable", isNameableCluster("Ada", isOther = false, faceCount = 9))
+        assertFalse("a named person is not nameable", isNameableCluster("Ada", isOther = false, photoCount = 9))
         // The Unsorted leftover bucket is never offered for naming, at any size.
-        assertFalse("the Unsorted bucket is not nameable", isNameableCluster(null, isOther = true, faceCount = 40))
+        assertFalse("the Unsorted bucket is not nameable", isNameableCluster(null, isOther = true, photoCount = 40))
         // A one-off detection stays below the photo-count floor, so it is held back from People.
-        assertFalse("a single-photo cluster is below the floor", isNameableCluster(null, isOther = false, faceCount = 1))
+        assertFalse("a single-photo cluster is below the floor", isNameableCluster(null, isOther = false, photoCount = 1))
         assertTrue(
             "a blank name reads as unnamed, so it stays nameable",
-            isNameableCluster("  ", isOther = false, faceCount = 5),
+            isNameableCluster("  ", isOther = false, photoCount = 5),
         )
         // A recurring unnamed face at or above the floor is surfaced to be named.
         assertTrue(
             "an unnamed cluster at the floor is nameable",
-            isNameableCluster(null, isOther = false, faceCount = MIN_FACES_TO_SHOW_PERSON),
+            isNameableCluster(null, isOther = false, photoCount = MIN_FACES_TO_SHOW_PERSON),
         )
-        assertTrue("a larger unnamed cluster is nameable", isNameableCluster(null, isOther = false, faceCount = 12))
+        assertTrue("a larger unnamed cluster is nameable", isNameableCluster(null, isOther = false, photoCount = 12))
     }
 
     @Test

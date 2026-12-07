@@ -86,6 +86,7 @@ import eu.akoos.photos.data.db.dao.LocalTagDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoLocationDao
 import eu.akoos.photos.data.db.dao.SyncStateLite
+import eu.akoos.photos.data.db.entity.PersonEntity
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.hidden.HiddenVaultDiagnostics
@@ -101,6 +102,7 @@ import eu.akoos.photos.presentation.common.GalleryDownloads
 import eu.akoos.photos.presentation.common.awaitUnlessStopped
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
 import eu.akoos.photos.domain.usecase.InvalidateStrippedLocationsUseCase
+import eu.akoos.photos.domain.usecase.livePhotoCount
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.LabelNormalizer
 import eu.akoos.photos.util.OfflineGeocoder
@@ -1068,11 +1070,24 @@ class PhotoViewerViewModel @Inject constructor(
                     faceBox = eu.akoos.photos.presentation.gallery.FaceBox(f.left, f.top, f.right, f.bottom),
                     faceId = f.id,
                     isOther = isOther,
-                    photoCount = person?.faceCount ?: 0,
+                    photoCount = when {
+                        person == null -> 0
+                        person.displayName.isNullOrBlank() -> groupPhotosInLibrary(account, person)
+                        else -> person.faceCount
+                    },
                 ),
             )
         }
         return result.sortedByDescending { it.name != null }
+    }
+
+    /** The number an unnamed group's page and People tile show; the stored count while the library has not loaded. */
+    private suspend fun groupPhotosInLibrary(account: String, person: PersonEntity): Int {
+        val library = liveItems.value
+        if (library.isEmpty()) return person.faceCount
+        val keys = runCatching { faceDao.distinctPhotoKeysForPerson(account, person.id) }.getOrNull()
+            ?: return person.faceCount
+        return withContext(Dispatchers.Default) { livePhotoCount(keys, library.mapTo(HashSet(library.size)) { it.stableId }) }
     }
 
     /**

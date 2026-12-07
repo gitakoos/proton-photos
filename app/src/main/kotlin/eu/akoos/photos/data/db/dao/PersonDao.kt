@@ -110,7 +110,7 @@ interface PersonDao {
     @Query("UPDATE person SET displayName = :name WHERE id = :id")
     suspend fun updateName(id: Long, name: String?)
 
-    /** Refreshes a person's cover face and cached face count after a (re)cluster. */
+    /** Refreshes a person's cover face and cached photo count (distinct photos, never faces). */
     @Query("UPDATE person SET coverFaceId = :coverFaceId, faceCount = :faceCount WHERE id = :id")
     suspend fun updateCoverAndCount(id: Long, coverFaceId: String?, faceCount: Int)
 

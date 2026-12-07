@@ -185,26 +185,25 @@ class ObservePeopleUseCase @Inject constructor(
             }
         }
         if (covers.isEmpty()) return PeopleBuild(emptyList(), fallbacks, storedReadNs, fallbackNs)
-        // A named person's tile counts what its page shows: the photos of its faces and the ones added by
+        // A tile counts what its page shows: the photos of its faces and, for a named person, the ones added by
         // hand that are in the library now, by the same item match the page uses, so a photo in the trash,
         // hidden or vaulted is not counted. While the feed is still loading the stored count stands.
-        val liveCounts: Map<Long, Int> = if (feedEmpty || covers.none { !it.person.displayName.isNullOrBlank() }) {
+        val counted = covers.mapNotNull { cover -> countedLive(cover.person) }
+        val liveCounts: Map<Long, Int> = if (feedEmpty || counted.isEmpty()) {
             emptyMap()
         } else {
             val feedIds: Set<String> = idsMemo.get()?.takeIf { it.first === items }?.second
                 ?: withContext(Dispatchers.Default) { items.mapTo(HashSet(items.size)) { it.stableId } }
                     .also { idsMemo.set(items to it) }
-            // Two reads for every named person at once rather than two per person, which on a library with
+            // Two reads for every counted person at once rather than two per person, which on a library with
             // hundreds of named people would add seconds to every build.
-            val named = covers.mapNotNull { cover ->
-                cover.person.displayName?.takeIf { it.isNotBlank() }?.let { cover.person.id to it }
-            }
+            val anyNamed = counted.any { it.second != null }
             val reads = runCatching {
-                faceDao.distinctPhotoKeysForPeople(account, named.map { it.first }) to
-                    (manualRows ?: personManualPhotoDao.allForUser(account))
+                faceDao.distinctPhotoKeysForPeople(account, counted.map { it.first }) to
+                    (if (anyNamed) manualRows ?: personManualPhotoDao.allForUser(account) else emptyList())
             }.getOrNull()
             if (reads == null) emptyMap() else withContext(Dispatchers.Default) {
-                livePhotoCounts(named, reads.first.map { it.personId to it.photoKey }, reads.second.map { it.personName to it.photoKey }, feedIds)
+                livePhotoCounts(counted, reads.first.map { it.personId to it.photoKey }, reads.second.map { it.personName to it.photoKey }, feedIds)
             }
         }
         // One light pass for the chosen covers' dimensions (early-continue on every other item), only when a
@@ -400,11 +399,21 @@ internal suspend fun chooseLiveCoverFace(
 internal fun livePhotoCount(keys: Collection<String>, feedIds: Set<String>): Int =
     keys.filterTo(HashSet()) { it in feedIds }.size
 
-/** [livePhotoCount] for every person of [named] (id to name) from two account-wide reads: the photos their
+/** Null for an unnamed group under [MIN_FACES_TO_SHOW_PERSON] stored photos: nothing shows it, so it is not counted. */
+internal fun countedLive(person: PersonEntity): Pair<Long, String?>? {
+    val name = person.displayName?.takeIf { it.isNotBlank() }
+    return when {
+        name != null -> person.id to name
+        person.isOther || person.faceCount >= MIN_FACES_TO_SHOW_PERSON -> person.id to null
+        else -> null
+    }
+}
+
+/** [livePhotoCount] for every person of [people] (id to name, null when unnamed) from two account-wide reads: the photos their
  *  faces sit on ([faceKeys], person id to photo key) and the photos added to a name by hand ([manualKeys],
  *  name to photo key, matched on the exact name as the per-person read does). */
 internal fun livePhotoCounts(
-    named: List<Pair<Long, String>>,
+    people: List<Pair<Long, String?>>,
     faceKeys: List<Pair<Long, String>>,
     manualKeys: List<Pair<String, String>>,
     feedIds: Set<String>,
@@ -413,7 +422,7 @@ internal fun livePhotoCounts(
     for ((id, key) in faceKeys) byPerson.getOrPut(id) { ArrayList() }.add(key)
     val byName = HashMap<String, MutableList<String>>()
     for ((name, key) in manualKeys) byName.getOrPut(name) { ArrayList() }.add(key)
-    return named.associate { (id, name) ->
-        id to livePhotoCount(byPerson[id].orEmpty() + byName[name].orEmpty(), feedIds)
+    return people.associate { (id, name) ->
+        id to livePhotoCount(byPerson[id].orEmpty() + name?.let { byName[it] }.orEmpty(), feedIds)
     }
 }

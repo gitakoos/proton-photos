@@ -138,7 +138,7 @@ class ObservePeopleScaleDbTest {
             }
             assertTrue(line, line.contains("fallbacks=${people / 2} "))
             for (s in summaries) {
-                val wanted = wantedCounts[s.personId] ?: s.personId.toInt()
+                val wanted = wantedCounts[s.personId] ?: unnamedCount(s.personId.toInt())
                 assertEquals("count of person ${s.personId}", wanted, s.faceCount)
             }
             assertTrue("a build took ${tookMs}ms", tookMs < 5_000L)
@@ -150,6 +150,15 @@ class ObservePeopleScaleDbTest {
         val same = first == second
         println("people scale list equality ${(System.nanoTime() - equalsStart) / 1_000_000L}ms")
         assertTrue(same)
+    }
+
+    /** Person 1 keeps its stored one (under the floor); up to 4800 hold 19 photos, the rest 18, an even one's first off the feed. */
+    private fun unnamedCount(p: Int): Int = when {
+        p == 1 -> 1
+        p <= 4_800 && p % 2 == 0 -> 18
+        p <= 4_800 -> 19
+        p % 2 == 0 -> 17
+        else -> 18
     }
 
     @Test

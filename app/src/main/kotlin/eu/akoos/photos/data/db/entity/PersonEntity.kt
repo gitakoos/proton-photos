@@ -30,7 +30,7 @@ import androidx.room.PrimaryKey
  * A cluster of faces the app believes belong to one person. [id] auto-generates so a fresh cluster
  * needs no id chosen up front, and each face points back to it through its own personId.
  * [displayName] is null until someone names the person, [coverFaceId] is the `face.id` shown on the
- * person's tile, and [faceCount] caches how many faces are assigned so the people list need not
+ * person's tile, and [faceCount] caches how many photos its faces and hand-added photos are on so the people list need not
  * aggregate on every read. [updatedAt] is an epoch-ms stamp a recluster can bump. [isOther] marks the
  * single "Unsorted" bucket that collects the faces the clusterer could not confidently place (junk
  * detections and uncertain crops); it is never a real named person, so it is pinned to the top of the

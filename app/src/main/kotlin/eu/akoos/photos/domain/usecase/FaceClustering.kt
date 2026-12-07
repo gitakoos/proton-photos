@@ -114,8 +114,8 @@ const val MIN_FACES_TO_SHOW_PERSON = 2
  *  Unsorted leftover bucket, and it clears [MIN_FACES_TO_SHOW_PERSON]. The People grid and the review
  *  badge gate on this identical rule so the two never disagree on how many groups wait to be named; the
  *  review list adds the Unsorted bucket on top of these for curation. */
-fun isNameableCluster(displayName: String?, isOther: Boolean, faceCount: Int): Boolean =
-    displayName.isNullOrBlank() && !isOther && faceCount >= MIN_FACES_TO_SHOW_PERSON
+fun isNameableCluster(displayName: String?, isOther: Boolean, photoCount: Int): Boolean =
+    displayName.isNullOrBlank() && !isOther && photoCount >= MIN_FACES_TO_SHOW_PERSON
 
 /**
  * The little-endian floats [bytes] packs, unpacked in the exact layout the indexer wrote them: a
