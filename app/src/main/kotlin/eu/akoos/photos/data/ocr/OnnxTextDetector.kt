@@ -47,11 +47,12 @@ import java.nio.FloatBuffer
  * costs far more than a run, so it is held for as long as the surface that reads text is on screen.
  * The instance is not safe for concurrent runs and its owner serialises them.
  */
-internal class OnnxTextDetector(modelPath: String) : AutoCloseable {
+internal class OnnxTextDetector(modelPath: String, intraOpThreads: Int? = null) : AutoCloseable {
 
     private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
 
     private val sessionOptions = OrtSession.SessionOptions().apply {
+        intraOpThreads?.let { setIntraOpNumThreads(it) }
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
     }
 

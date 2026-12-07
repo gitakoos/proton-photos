@@ -39,6 +39,7 @@ import eu.akoos.photos.crypto.DecryptPriorityContext
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoTextDao
+import eu.akoos.photos.data.ml.BACKGROUND_ML_INTRA_OP_THREADS
 import eu.akoos.photos.data.ml.backgroundMlThreadFactory
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
@@ -532,7 +533,7 @@ class SemanticIndexingScheduler @Inject constructor(
             val ml = SemanticMl { ClipImageEncoder(modelFile) }
             // This pass's own reader on the background pool, never the viewer's, so Copy text never waits
             // behind it; its sessions open on the first photo with text and close with the pass.
-            val reader = if (readText && queue.any { it.read }) PassReader(OnnxTextRecognizer(context, mlDispatcher)) else null
+            val reader = if (readText && queue.any { it.read }) PassReader(OnnxTextRecognizer(context, mlDispatcher, BACKGROUND_ML_INTRA_OP_THREADS)) else null
             val cursor = AtomicInteger(0)
             val processed = AtomicInteger(0)
             val decryptBudget = AtomicInteger(MAX_COLD_DECRYPTS_PER_PASS)

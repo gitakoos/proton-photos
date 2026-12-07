@@ -58,11 +58,16 @@ import kotlin.math.ceil
  * One session per instance, released by [close]; the instance is not safe for concurrent runs and
  * its owner serialises them.
  */
-internal class OnnxTextReader(modelPath: String, dictionaryFile: File) : AutoCloseable {
+internal class OnnxTextReader(
+    modelPath: String,
+    dictionaryFile: File,
+    intraOpThreads: Int? = null,
+) : AutoCloseable {
 
     private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
 
     private val sessionOptions = OrtSession.SessionOptions().apply {
+        intraOpThreads?.let { setIntraOpNumThreads(it) }
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
     }
 
