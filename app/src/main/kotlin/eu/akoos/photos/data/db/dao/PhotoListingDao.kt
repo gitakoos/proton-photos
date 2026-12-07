@@ -359,6 +359,13 @@ interface PhotoListingDao {
     )
     suspend fun ownStreamByLowerNames(userId: String, lowerNames: List<String>): List<LinkIdName>
 
+    /** At most [limit] own-stream photos of this user captured in the second [captureSec], whatever their name. */
+    @Query(
+        "SELECT linkId FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0 " +
+            "AND captureTime = :captureSec LIMIT :limit",
+    )
+    suspend fun ownStreamLinkIdsCapturedAt(userId: String, captureSec: Long, limit: Int): List<String>
+
     /** One own-stream photo of this user named exactly [name] whose Drive content hash is [contentHash], or
      *  null. A single lookup that returns at most one link, never the listing itself. */
     @Query(

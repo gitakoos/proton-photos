@@ -389,7 +389,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
             //    way the old cloud copy is untouched, so nothing is lost and nothing is duplicated.
             onPhase?.invoke(CloudSavePhase.UPLOADING)
             val newLinkId = try {
-                cloudRepo.uploadFile(userId, item, sha1, uploadUri, xAttr)
+                cloudRepo.uploadFile(userId, item, sha1, uploadUri, xAttr.copy(replacesLinkId = oldLinkId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -475,7 +475,7 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
 
             // The new copy stands in for the old one, so its favourite, labels, faces and search index
             // move to it before the old copy goes.
-            carryOver(userId, oldLinkId, newLinkId, original = cloudPhoto)
+            carryOver(userId, oldLinkId, newLinkId, original = cloudPhoto, copyMimeType = item.mimeType)
 
             // 10. Trash the old cloud copy LAST, best-effort: the replacement is already live and paired,
             //     so a failed trash only leaves a recoverable duplicate.

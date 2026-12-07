@@ -103,7 +103,7 @@ class XAttrClaimedSizeReader @Inject constructor(
     }
 
     /** The photos root's key, or an owner-side album's, held in [albumKeys]; null for anything else. */
-    private suspend fun parentKeyBytes(userId: UserId, parentLinkId: String, volumeId: String): ByteArray? {
+    internal suspend fun parentKeyBytes(userId: UserId, parentLinkId: String, volumeId: String): ByteArray? {
         if (parentLinkId == shareService.photosRootLinkId()) return shareService.getRootLinkKeyBytes(userId)
         albumKeys.get(userId.id, parentLinkId)?.let { return it }
         val rootKey = shareService.getRootLinkKeyBytes(userId) ?: return null

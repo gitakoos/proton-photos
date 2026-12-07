@@ -984,6 +984,14 @@ object SettingsKeys {
      *  with no network and survives a cache clear. */
     val OFFLINE_PIN_IDS = stringSetPreferencesKey("offline_pin_ids")
 
+    /** Replacements made on another device whose offline pin this phone already moved, one `<ms>|<old link>|<new link>`
+     *  each, so a pin follows each replacement once. */
+    val REPLACE_FOLLOWED = stringSetPreferencesKey("replace_followed")
+
+    /** The replaces marks seen on Drive photos, one `<ms>|<replaced link>|<marked link>` each, so a replacement is
+     *  found by its mark whatever name it went up under. */
+    val REPLACE_MARKS = stringSetPreferencesKey("replace_marks")
+
     /**
      * Drive linkIds of photos uploaded by this client, encoded as `linkId|uploadedAtMs`.
      * Persisted so a process restart between upload and the photo stream catching up cannot

@@ -138,6 +138,8 @@ class CloudPhotoReplacement(
         var newLinkId: String? = null
         // Whether the original's labels and faces are on the copy, so it may no longer be removed to undo.
         var carried = resumeCarriedOver
+        // The uploaded copy's type, for the offline copy that follows a pin; unknown on a resume.
+        var copyMimeType: String? = null
         try {
             // A recorded copy is trusted only while Drive still holds it. One deleted or trashed meanwhile
             // means starting over: trashing the original against a copy that is gone would leave neither.
@@ -182,6 +184,7 @@ class CloudPhotoReplacement(
                 val copy = prepare.prepare(source) ?: return Result.Skipped
                 if (copy.file == original) return Result.Failed("the copy is the original file; original kept")
                 prepared = copy.file.takeIf { it != source }
+                copyMimeType = copy.item.mimeType
 
                 // Hash exactly the bytes being uploaded: Drive's ContentHash is derived from them.
                 val hash = sha1(copy.file)
@@ -203,7 +206,8 @@ class CloudPhotoReplacement(
                 val (uploaded, recorded) = try {
                     withContext(NonCancellable) {
                         val link = cloudRepo.uploadFileLinked(
-                            userId, copy.item, hash, copy.item.uri, copy.xAttr, extraTags = copy.extraTags,
+                            userId, copy.item, hash, copy.item.uri, copy.xAttr.copy(replacesLinkId = photo.linkId),
+                            extraTags = copy.extraTags,
                         )
                         // A copy whose link could not be recorded is one a later run would not know about,
                         // so it is taken back right away instead of left beside the original.
@@ -276,7 +280,7 @@ class CloudPhotoReplacement(
             }
             // Recorded together with the move, so a stop in between never forgets the copy now holds them.
             withContext(NonCancellable) {
-                carryOver(userId, photo.linkId, copyLink, original = photo)
+                carryOver(userId, photo.linkId, copyLink, original = photo, copyMimeType = copyMimeType)
                 carried = true
                 onCarriedOver?.invoke()
             }

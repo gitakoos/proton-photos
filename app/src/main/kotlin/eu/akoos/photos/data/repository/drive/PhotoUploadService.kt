@@ -132,6 +132,8 @@ data class UploadXAttrMetadata(
     val displayWidth: Int? = null,
     val displayHeight: Int? = null,
     val durationMillis: Long? = null,
+    /** The link id of the photo this upload takes the place of, written as the replaces mark; null for any other upload. */
+    val replacesLinkId: String? = null,
 )
 
 /**
@@ -1028,6 +1030,7 @@ class PhotoUploadService @Inject constructor(
                     cameraCaptureTimeIso = xAttrMetadata.cameraCaptureTimeIso,
                     cameraDevice         = xAttrMetadata.cameraDevice,
                     subjectCoordinates   = xAttrMetadata.subjectCoordinates,
+                    replacesLinkId       = xAttrMetadata.replacesLinkId,
                 )
             }
 
@@ -1335,6 +1338,7 @@ class PhotoUploadService @Inject constructor(
                 cameraDevice = xAttrMetadata.cameraDevice,
                 cameraOrientation = xAttrMetadata.cameraOrientation,
                 subjectCoordinates = xAttrMetadata.subjectCoordinates,
+                replacesLinkId = xAttrMetadata.replacesLinkId,
             ),
             thumbnails = thumbnails,
             sha1 = sha1,

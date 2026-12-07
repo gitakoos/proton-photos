@@ -26,6 +26,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.crypto.REPLACES_MARK_KEY
+import eu.akoos.photos.data.crypto.REPLACES_MARK_SECTION
 import eu.akoos.photos.data.db.entity.isUsableGpsFix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -473,7 +475,8 @@ internal fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) { i 
 /**
  * The metadata sections the app's own upload writes into a photo's extended attributes, for the SDK to
  * commit beside the Common section it builds itself: Media always (display width and height, duration in
- * seconds), Location only for a usable GPS fix, Camera only when something is known. Same keys and values.
+ * seconds), Location only for a usable GPS fix, Camera only when something is known, and the replaces mark
+ * only for a photo uploaded to take another's place. Same keys and values.
  */
 internal fun sdkAdditionalMetadata(
     width: Int,
@@ -485,6 +488,7 @@ internal fun sdkAdditionalMetadata(
     cameraDevice: String?,
     cameraOrientation: Int?,
     subjectCoordinates: IntArray?,
+    replacesLinkId: String? = null,
 ): Map<String, ByteArray> {
     val sections = LinkedHashMap<String, ByteArray>()
     val media = JSONObject().put("Width", width).put("Height", height)
@@ -503,6 +507,9 @@ internal fun sdkAdditionalMetadata(
             camera.put("SubjectCoordinates", JSONObject().put("Top", it[0]).put("Left", it[1]).put("Bottom", it[2]).put("Right", it[3]))
         }
         sections["Camera"] = camera.toString().toByteArray()
+    }
+    if (!replacesLinkId.isNullOrEmpty()) {
+        sections[REPLACES_MARK_SECTION] = JSONObject().put(REPLACES_MARK_KEY, replacesLinkId).toString().toByteArray()
     }
     return sections
 }
