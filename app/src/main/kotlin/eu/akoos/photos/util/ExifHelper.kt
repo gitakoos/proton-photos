@@ -337,6 +337,80 @@ object ExifHelper {
         return if (mimeExt != null) ".${mimeExt.lowercase()}" else ".jpg"
     }
 
+    /** The EXIF tags [stripToTempFile] removes for [config]. */
+    @Suppress("DEPRECATION") // TAG_ISO_SPEED_RATINGS kept to wipe the legacy tag too.
+    fun strippedTags(config: MetadataStripConfig): List<String> = buildList {
+        if (config.stripGps) addAll(
+            listOf(
+                ExifInterface.TAG_GPS_LATITUDE,
+                ExifInterface.TAG_GPS_LONGITUDE,
+                ExifInterface.TAG_GPS_ALTITUDE,
+                ExifInterface.TAG_GPS_LATITUDE_REF,
+                ExifInterface.TAG_GPS_LONGITUDE_REF,
+                ExifInterface.TAG_GPS_ALTITUDE_REF,
+                ExifInterface.TAG_GPS_TIMESTAMP,
+                ExifInterface.TAG_GPS_DATESTAMP,
+                ExifInterface.TAG_GPS_SPEED,
+                ExifInterface.TAG_GPS_SPEED_REF,
+                ExifInterface.TAG_GPS_TRACK,
+                ExifInterface.TAG_GPS_TRACK_REF,
+                ExifInterface.TAG_GPS_PROCESSING_METHOD,
+                ExifInterface.TAG_GPS_DOP,
+                ExifInterface.TAG_GPS_IMG_DIRECTION,
+                ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+                ExifInterface.TAG_GPS_DEST_BEARING,
+                ExifInterface.TAG_GPS_DEST_BEARING_REF,
+                ExifInterface.TAG_GPS_MAP_DATUM,
+                ExifInterface.TAG_GPS_AREA_INFORMATION,
+                ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
+                ExifInterface.TAG_GPS_VERSION_ID,
+                ExifInterface.TAG_GPS_DIFFERENTIAL,
+            ),
+        )
+        if (config.stripCameraInfo) addAll(
+            listOf(
+                ExifInterface.TAG_MAKE,
+                ExifInterface.TAG_MODEL,
+                ExifInterface.TAG_LENS_MAKE,
+                ExifInterface.TAG_LENS_MODEL,
+                ExifInterface.TAG_FOCAL_LENGTH,
+                ExifInterface.TAG_F_NUMBER,
+                ExifInterface.TAG_APERTURE_VALUE,
+                ExifInterface.TAG_EXPOSURE_TIME,
+                ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+                ExifInterface.TAG_ISO_SPEED_RATINGS,
+                ExifInterface.TAG_FLASH,
+                ExifInterface.TAG_WHITE_BALANCE,
+                ExifInterface.TAG_EXPOSURE_MODE,
+                ExifInterface.TAG_LENS_SPECIFICATION,
+                ExifInterface.TAG_LENS_SERIAL_NUMBER,
+                ExifInterface.TAG_BODY_SERIAL_NUMBER,
+                ExifInterface.TAG_CAMERA_OWNER_NAME,
+                ExifInterface.TAG_IMAGE_UNIQUE_ID,
+                ExifInterface.TAG_MAKER_NOTE,
+            ),
+        )
+        if (config.stripTimestamp) addAll(
+            listOf(
+                ExifInterface.TAG_DATETIME,
+                ExifInterface.TAG_DATETIME_ORIGINAL,
+                ExifInterface.TAG_DATETIME_DIGITIZED,
+            ),
+        )
+        if (config.stripSoftwareInfo) addAll(
+            listOf(
+                ExifInterface.TAG_SOFTWARE,
+                ExifInterface.TAG_USER_COMMENT,
+            ),
+        )
+        if (config.stripAuthorship) addAll(
+            listOf(
+                ExifInterface.TAG_ARTIST,
+                ExifInterface.TAG_COPYRIGHT,
+            ),
+        )
+    }
+
     /**
      * Copies the file from [uri] to a temp file, strips the configured metadata fields,
      * and returns the temp file path. Caller must delete the temp file after use.
@@ -346,7 +420,6 @@ object ExifHelper {
      * upload path is unchanged. The share path passes `cacheDir/fullres` — the one cache root the
      * share FileProvider exposes — so the stripped copy can be handed to another app directly.
      */
-    @Suppress("DEPRECATION") // TAG_ISO_SPEED_RATINGS kept to wipe the legacy tag too.
     fun stripToTempFile(
         context: Context,
         uri: String,
@@ -365,61 +438,13 @@ object ExifHelper {
         return try {
             FileOutputStream(tmpFile).use { out -> inputStream.use { it.copyTo(out) } }
             val exif = ExifInterface(tmpFile)
-            if (config.stripGps) {
-                exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_TIMESTAMP, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_DATESTAMP, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_SPEED, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_SPEED_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_TRACK, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_TRACK_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_DOP, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_IMG_DIRECTION, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_IMG_DIRECTION_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_DEST_BEARING, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_DEST_BEARING_REF, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_AREA_INFORMATION, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_VERSION_ID, null)
-                exif.setAttribute(ExifInterface.TAG_GPS_DIFFERENTIAL, null)
-            }
-            if (config.stripCameraInfo) {
-                exif.setAttribute(ExifInterface.TAG_MAKE, null)
-                exif.setAttribute(ExifInterface.TAG_MODEL, null)
-                exif.setAttribute(ExifInterface.TAG_LENS_MAKE, null)
-                exif.setAttribute(ExifInterface.TAG_LENS_MODEL, null)
-                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, null)
-                exif.setAttribute(ExifInterface.TAG_F_NUMBER, null)
-                exif.setAttribute(ExifInterface.TAG_APERTURE_VALUE, null)
-                exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, null)
-                exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, null)
-                exif.setAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS, null)
-                exif.setAttribute(ExifInterface.TAG_FLASH, null)
-                exif.setAttribute(ExifInterface.TAG_WHITE_BALANCE, null)
-                exif.setAttribute(ExifInterface.TAG_EXPOSURE_MODE, null)
-            }
-            if (config.stripTimestamp) {
-                exif.setAttribute(ExifInterface.TAG_DATETIME, null)
-                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, null)
-                exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, null)
-            }
-            if (config.stripSoftwareInfo) {
-                exif.setAttribute(ExifInterface.TAG_SOFTWARE, null)
-                exif.setAttribute(ExifInterface.TAG_USER_COMMENT, null)
-            }
-            if (config.stripAuthorship) {
-                exif.setAttribute(ExifInterface.TAG_ARTIST, null)
-                exif.setAttribute(ExifInterface.TAG_COPYRIGHT, null)
-            }
+            for (tag in strippedTags(config)) exif.setAttribute(tag, null)
             exif.saveAttributes()
             if (config.stripGps) PlaceScrubber.scrubFile(tmpFile, removePlace = true, keepMainExifPlace = false)
+            if (config.stripCameraInfo) PlaceScrubber.blankXmpFile(tmpFile, ImagePlaceParts::isCameraIdName)
+            if (config.stripGps || config.stripCameraInfo) PngCompressedXmp.rewriteFile(tmpFile) { prefix, local ->
+                (config.stripGps && ImagePlaceParts.isPlaceName(local)) || (config.stripCameraInfo && ImagePlaceParts.isCameraIdName(prefix, local))
+            }
             tmpFile
         } catch (_: Exception) {
             runCatching { tmpFile.delete() }
@@ -568,6 +593,7 @@ object ExifHelper {
         ExifInterface.TAG_CUSTOM_RENDERED,
         ExifInterface.TAG_MAKER_NOTE,
         ExifInterface.TAG_CAMERA_OWNER_NAME,
+        ExifInterface.TAG_IMAGE_UNIQUE_ID,
     )
 
     /** EXIF tags that record the editing software or its free-text provenance note. */

@@ -183,15 +183,15 @@ internal object ImagePlaceParts {
         return out
     }
 
-    /** Spans of the XMP properties in [from, to) that hold a place, in attribute or element form. */
-    fun xmpPlaceSpans(b: ByteArray, from: Int, to: Int): List<IntRange> {
+    /** Spans of the XMP properties in [from, to) whose prefix and local name [wanted] picks, in attribute or element form. */
+    fun xmpSpans(b: ByteArray, from: Int, to: Int, wanted: (String, String) -> Boolean): List<IntRange> {
         val text = String(b, from, to - from, Charsets.ISO_8859_1)
         val out = ArrayList<IntRange>()
         ATTRIBUTE.findAll(text).forEach { m ->
-            if (isPlaceName(m.groupValues[2])) out += (from + m.range.first)..(from + m.range.last)
+            if (wanted(m.groupValues[1], m.groupValues[2])) out += (from + m.range.first)..(from + m.range.last)
         }
         ELEMENT_START.findAll(text).forEach { m ->
-            if (!isPlaceName(m.groupValues[2])) return@forEach
+            if (!wanted(m.groupValues[1], m.groupValues[2])) return@forEach
             val tagEnd = text.indexOf('>', m.range.last)
             if (tagEnd < 0) return@forEach
             val end = if (text[tagEnd - 1] == '/') tagEnd else closingTagEnd(text, m.groupValues[0].substring(1), tagEnd) ?: return@forEach
@@ -200,7 +200,31 @@ internal object ImagePlaceParts {
         return out
     }
 
-    private fun isPlaceName(local: String): Boolean {
+    /** Whether the XMP property [prefix]:[local] names the camera, lens or owner the camera-info strip removes. */
+    fun isCameraIdName(prefix: String, local: String): Boolean = "${prefix.lowercase()}:${local.lowercase()}" in XMP_CAMERA_ID_NAMES
+
+    /** Whether [b] still names any XMP camera, lens or owner property anywhere in its bytes, in any letter case. */
+    fun holdsCameraIdXmp(b: ByteArray): Boolean = XMP_CAMERA_ID_NAMES.any { containsIgnoreCase(b, it.toByteArray(Charsets.US_ASCII)) }
+
+    private fun containsIgnoreCase(b: ByteArray, lowerNeedle: ByteArray): Boolean {
+        outer@ for (i in 0..b.size - lowerNeedle.size) {
+            for (j in lowerNeedle.indices) {
+                val c = b[i + j].toInt()
+                val lower = if (c in 'A'.code..'Z'.code) c + 32 else c
+                if (lower != lowerNeedle[j].toInt()) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
+    private val XMP_CAMERA_ID_NAMES = setOf(
+        "tiff:make", "tiff:model", "aux:serialnumber", "aux:lensserialnumber", "aux:ownername", "aux:lens", "aux:lensinfo",
+        "aux:lensid", "exifex:bodyserialnumber", "exifex:lensserialnumber", "exifex:cameraownername", "exifex:lensmake",
+        "exifex:lensmodel", "exifex:lensspecification", "exif:imageuniqueid", "exifex:imageuniqueid",
+    )
+
+    fun isPlaceName(local: String): Boolean {
         val name = local.lowercase()
         return name.startsWith("gps") || name in XMP_PLACE_NAMES
     }

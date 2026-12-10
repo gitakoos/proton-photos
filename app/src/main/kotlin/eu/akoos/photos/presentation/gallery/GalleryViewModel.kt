@@ -2650,11 +2650,12 @@ class GalleryViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(multiShareState = MultiShareState.Working(0, items.size)) }
             val userId = accountManager.getPrimaryUserId().first()
+            val stripConfig = eu.akoos.photos.data.preferences.currentShareStripConfig(context)
             val uris = ArrayList<Uri>(items.size)
             var done = 0
             for (item in items) {
                 runCatching {
-                    when (item) {
+                    val resolved = when (item) {
                         is GalleryItem.LocalOnly -> Uri.parse(item.local.uri)
                         is GalleryItem.Synced    -> Uri.parse(item.local.uri)
                         is GalleryItem.CloudOnly -> {
@@ -2668,6 +2669,8 @@ class GalleryViewModel @Inject constructor(
                             }
                         }
                     }
+                    val (mime, name) = eu.akoos.photos.util.ShareIntentBuilder.shareMimeAndName(item)
+                    eu.akoos.photos.util.stripForShareOrOriginal(context, resolved, mime, name, stripConfig)
                 }.onSuccess { uris.add(it) }
                     .onFailure { android.util.Log.w("GalleryVM", "share resolve failed: ${it.message}") }
                 done++

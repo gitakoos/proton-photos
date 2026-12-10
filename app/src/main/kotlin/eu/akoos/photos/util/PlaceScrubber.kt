@@ -62,14 +62,40 @@ object PlaceScrubber {
     fun scrub(bytes: ByteArray, removePlace: Boolean, keepMainExifPlace: Boolean): Boolean = when {
         ImagePlaceParts.isJpeg(bytes) -> scrubJpeg(bytes, removePlace, keepMainExifPlace)
         !removePlace -> false
-        startsWith(bytes, 0, PNG_SIGNATURE) -> scrubPng(bytes)
-        startsWith(bytes, 0, RIFF) && startsWith(bytes, 8, WEBP) -> scrubWebp(bytes)
+        startsWith(bytes, 0, PNG_SIGNATURE) -> scrubPng(bytes, PLACE)
+        startsWith(bytes, 0, RIFF) && startsWith(bytes, 8, WEBP) -> scrubWebp(bytes, PLACE)
         else -> false
     }
 
     /** Whether [bytes] are a picture format [scrub] reaches: JPEG, PNG or WebP. */
     fun covers(bytes: ByteArray): Boolean = ImagePlaceParts.isJpeg(bytes) || startsWith(bytes, 0, PNG_SIGNATURE) ||
         (startsWith(bytes, 0, RIFF) && startsWith(bytes, 8, WEBP))
+
+    /** Blanks the XMP properties [wanted] picks in every picture of a JPEG, or in a PNG or WebP, without moving a byte. */
+    fun blankXmpProperties(bytes: ByteArray, wanted: (String, String) -> Boolean): Boolean = when {
+        ImagePlaceParts.isJpeg(bytes) -> {
+            val layout = ImagePlaceParts.layout(bytes)
+            val pictures = if (layout == null) listOf(0 until bytes.size) else listOf(0 until layout.mainEnd) + layout.secondaries
+            pictures.fold(false) { changed, picture ->
+                ImagePlaceParts.segments(bytes, picture.first).orEmpty().filter { it.marker == 0xE1 }
+                    .fold(changed) { c, s -> blankXmp(bytes, s.payload, s.end, wanted) || c }
+            }
+        }
+        startsWith(bytes, 0, PNG_SIGNATURE) -> scrubPng(bytes, wanted)
+        startsWith(bytes, 0, RIFF) && startsWith(bytes, 8, WEBP) -> scrubWebp(bytes, wanted)
+        else -> false
+    }
+
+    /** [blankXmpProperties] on [file], written back only when something changed. */
+    fun blankXmpFile(file: File, wanted: (String, String) -> Boolean) {
+        if (file.length() > MAX_SCRUB_BYTES) return
+        val bytes = try {
+            file.readBytes()
+        } catch (_: OutOfMemoryError) {
+            return
+        }
+        if (blankXmpProperties(bytes, wanted)) file.writeBytes(bytes)
+    }
 
     /** [scrub] on [file], written back over it only when something changed; the size never changes. */
     fun scrubFile(file: File, removePlace: Boolean, keepMainExifPlace: Boolean) {
@@ -115,7 +141,7 @@ object PlaceScrubber {
                         changed = blankGpsBlock(b, s.payload + EXIF_ID.size, s.end) || changed
                     }
                     // XMP sits in its own segment, in an extension segment, or inside the EXIF as a TIFF packet.
-                    if (s.marker == 0xE1) changed = blankXmp(b, s.payload, s.end) || changed
+                    if (s.marker == 0xE1) changed = blankXmp(b, s.payload, s.end, PLACE) || changed
                     if (s.marker == 0xED) changed = blankIim(b, s.payload, s.end) || changed
                 }
             }
@@ -165,9 +191,11 @@ object PlaceScrubber {
         else -> null
     }
 
-    /** Overwrites each XMP place property in [from, to) with spaces, which XML reads as plain whitespace. */
-    private fun blankXmp(b: ByteArray, from: Int, to: Int): Boolean {
-        val spans = ImagePlaceParts.xmpPlaceSpans(b, from, to)
+    private val PLACE: (String, String) -> Boolean = { _, local -> ImagePlaceParts.isPlaceName(local) }
+
+    /** Overwrites each XMP property in [from, to) that [wanted] picks with spaces, which XML reads as plain whitespace. */
+    private fun blankXmp(b: ByteArray, from: Int, to: Int, wanted: (String, String) -> Boolean): Boolean {
+        val spans = ImagePlaceParts.xmpSpans(b, from, to, wanted)
         spans.forEach { b.fill(' '.code.toByte(), it.first, it.last + 1) }
         return spans.isNotEmpty()
     }
@@ -224,7 +252,7 @@ object PlaceScrubber {
     }
 
     /** Blanks an uncompressed XMP text chunk and refreshes its checksum; compressed ones stay as they are. */
-    private fun scrubPng(b: ByteArray): Boolean {
+    private fun scrubPng(b: ByteArray, wanted: (String, String) -> Boolean): Boolean {
         var changed = false
         var at = 8
         while (at + 12 <= b.size) {
@@ -235,7 +263,7 @@ object PlaceScrubber {
             val end = data + length.toInt()
             if (type == "iTXt") {
                 val text = uncompressedXmpText(b, data, end)
-                if (text >= 0 && blankXmp(b, text, end)) {
+                if (text >= 0 && blankXmp(b, text, end, wanted)) {
                     val crc = CRC32().apply { update(b, at + 4, 4 + length.toInt()) }.value
                     ImagePlaceParts.putU32(b, end, crc, false)
                     changed = true
@@ -257,14 +285,14 @@ object PlaceScrubber {
         return if (translated < 0) -1 else translated + 1
     }
 
-    private fun scrubWebp(b: ByteArray): Boolean {
+    private fun scrubWebp(b: ByteArray, wanted: (String, String) -> Boolean): Boolean {
         var changed = false
         var at = 12
         while (at + 8 <= b.size) {
             val size = u32(b, at + 4, true)
             if (size > b.size - at - 8) break
             val data = at + 8
-            if (String(b, at, 4, Charsets.US_ASCII) == "XMP ") changed = blankXmp(b, data, data + size.toInt()) || changed
+            if (String(b, at, 4, Charsets.US_ASCII) == "XMP ") changed = blankXmp(b, data, data + size.toInt(), wanted) || changed
             at = data + size.toInt() + (size % 2).toInt()
         }
         return changed

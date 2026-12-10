@@ -86,6 +86,7 @@ import eu.akoos.photos.presentation.common.favoriteTurnsOn
 import eu.akoos.photos.presentation.common.StripOutcome
 import eu.akoos.photos.presentation.common.message
 import eu.akoos.photos.presentation.common.stripOutcome
+import eu.akoos.photos.presentation.common.shareOutcome
 import android.provider.MediaStore
 import android.os.Build
 import kotlinx.coroutines.withContext
@@ -945,11 +946,16 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val parsed = items.mapNotNull { item ->
                 val local = localUriOf(item) ?: return@mapNotNull null
                 val (mime, name) = eu.akoos.photos.util.ShareIntentBuilder.shareMimeAndName(item)
-                stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig)
+                runCatching { stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig) }
+                    .onFailure { android.util.Log.w("DeviceFolderVM", "share resolve failed: ${it.message}") }
+                    .getOrNull()
             }
-            if (parsed.isEmpty()) return@launch
-            val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
-            _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            if (parsed.isNotEmpty()) {
+                val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
+                _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            }
+            shareOutcome(shared = parsed.size, failed = items.size - parsed.size).message()
+                ?.let { _favoriteFailure.tryEmit(it.resolve(context)) }
         }
     }
 
