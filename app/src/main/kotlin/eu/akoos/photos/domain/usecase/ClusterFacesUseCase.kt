@@ -41,6 +41,7 @@ import eu.akoos.photos.data.db.dao.NotPersonDao
 import eu.akoos.photos.data.db.dao.PersonCoverDao
 import eu.akoos.photos.data.db.dao.PersonConfirmedName
 import eu.akoos.photos.data.db.dao.PersonDao
+import eu.akoos.photos.data.db.dao.SharedPhotoFace
 import eu.akoos.photos.data.db.dao.UnclusteredFace
 import eu.akoos.photos.data.db.dao.PersonManualPhotoDao
 import eu.akoos.photos.data.db.entity.ClusterSummaryEntity
@@ -236,6 +237,7 @@ class ClusterFacesUseCase @Inject constructor(
                 manualName = manualNames,
                 threshold = FACE_CLUSTER_THRESHOLD,
                 blockedNames = blockedNames,
+                photoKeys = ids.map { photoKeyById[it] },
             )
             val (keptAssignment, keptNames) = keepNamedOwners(
                 oldNamePerFace = oldPersonIds.map { id -> id?.let { oldNameById[it] } },
@@ -514,6 +516,7 @@ class ClusterFacesUseCase @Inject constructor(
                         blur = row.blur?.toDouble(),
                         sideways = sidewaysFromEncoded(row.landmarks),
                     ),
+                    photoKey = photoKeyOfFaceId(row.id),
                 ),
             )
         }
@@ -530,8 +533,26 @@ class ClusterFacesUseCase @Inject constructor(
             .filter { !it.displayName.isNullOrBlank() }
             .associate { it.id to it.displayName!! }
 
+        // The people already on each new face's photo, so a face never joins a person holding another face of it.
+        val indexByPerson = HashMap<Long, Int>(people.personIds.size * 2)
+        for ((index, personId) in people.personIds.withIndex()) indexByPerson[personId] = index
+        val holdersByPhoto = HashMap<String, HashSet<Int>>()
+        for (held in faceDao.peopleOnPhotos(account, samples.mapNotNull { it.photoKey })) {
+            val index = indexByPerson[held.personId] ?: continue
+            holdersByPhoto.getOrPut(held.photoKey) { HashSet() }.add(index)
+        }
+
+        // A match to a person the face was marked as not being leaves it unplaced and holds nothing for its photo.
+        val indexesByName = HashMap<String, MutableList<Int>>()
+        for ((index, personId) in people.personIds.withIndex()) {
+            nameByPersonId[personId]?.let { indexesByName.getOrPut(it) { ArrayList() }.add(index) }
+        }
+        val blockedPerFace = idBySample.map { id ->
+            blockedNamesByFace[id]?.flatMapTo(HashSet()) { indexesByName[it].orEmpty() } ?: emptySet()
+        }
+
         coroutineContext.ensureActive()
-        val assignment = assignIncrementalParallel(samples, centroids)
+        val assignment = assignIncrementalParallel(samples, centroids, holdersByPhoto, blockedPerFace)
 
         // Group the matched faces by the centroid they joined, so each touched person's summary is folded
         // and rewritten once. A no-match (-1) face, or one vetoed by a "not this person" block, is left
@@ -937,6 +958,8 @@ class ClusterFacesUseCase @Inject constructor(
         // folded into a person one of its faces was marked as not being.
         val blockedByPerson = blockedNamesByPerson(account)
         val blocked = Array<HashSet<String>?>(n) { blockedByPerson[rows[it].personId]?.let { marked -> HashSet(marked) } }
+        // Grown as groups merge, so two groups holding faces of one photo never fold together.
+        val sharedPhotos = sharedPhotosPerRow(account, rows)
         val alive = BooleanArray(n) { true }
         val version = IntArray(n)
         val root = IntArray(n) { it }
@@ -965,9 +988,11 @@ class ClusterFacesUseCase @Inject constructor(
             val dropped = if (survivor == a) b else a
             val survivorName = names[survivor]
             if (survivorName != null && names[dropped] == null && blocked[dropped]?.contains(survivorName) == true) continue
+            if (sharesAny(sharedPhotos[survivor], sharedPhotos[dropped])) continue
             centroids[survivor] = weightedMean(centroids[survivor], counts[survivor], centroids[dropped], counts[dropped])
             counts[survivor] += counts[dropped]
             blocked[dropped]?.let { marked -> (blocked[survivor] ?: HashSet<String>().also { blocked[survivor] = it }).addAll(marked) }
+            sharedPhotos[survivor].addAll(sharedPhotos[dropped])
             alive[dropped] = false
             root[dropped] = survivor
             version[survivor]++
@@ -1025,6 +1050,7 @@ class ClusterFacesUseCase @Inject constructor(
                         ) {
                             continue
                         }
+                        if (faceDao.peopleSharePhoto(account, droppedId, survivorId)) continue
                         faceDao.mergePersonInto(account, droppedId, survivorId)
                         droppedIds.add(droppedId)
                         centroid = weightedMean(centroid, count, ownCentroids[d], ownCounts[d])
@@ -1100,6 +1126,19 @@ class ClusterFacesUseCase @Inject constructor(
         return out
     }
 
+    /** Per row, the photos (as small ints) its person shares with another person. */
+    private suspend fun sharedPhotosPerRow(account: String, rows: List<ClusterSummaryEntity>): Array<HashSet<Int>> {
+        val rowByPerson = HashMap<Long, Int>(rows.size * 2)
+        for ((index, row) in rows.withIndex()) rowByPerson[row.personId] = index
+        val photoIds = HashMap<String, Int>()
+        val out = Array(rows.size) { HashSet<Int>(0) }
+        for (pair in faceDao.sharedPhotoKeysByPerson(account)) {
+            val index = rowByPerson[pair.personId] ?: continue
+            out[index].add(photoIds.getOrPut(pair.photoKey) { photoIds.size })
+        }
+        return out
+    }
+
     /** A person's name, or null when it has none (a blank name counts as none). */
     private fun nameOf(person: PersonEntity?): String? = person?.displayName?.takeIf { it.isNotBlank() }
 
@@ -1142,6 +1181,60 @@ class ClusterFacesUseCase @Inject constructor(
             }
             moved
         }
+
+    /** Ungroups all but one face per photo of each unnamed group (see [facesLeavingSharedPhoto]); returns how many. */
+    suspend fun splitSharedPhotoGroups(userId: UserId?, writeAllowed: () -> Boolean = { true }): Int =
+        withContext(Dispatchers.Default) {
+            val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
+            val rows = faceDao.sharedPhotoFacesInUnnamedGroups(account)
+            if (rows.isEmpty()) return@withContext 0
+            val cached = clusterSummaryDao.getAllForUser(account)
+            val cachedById = cached.associateBy { it.personId }
+            val movers = ArrayList<String>()
+            val touched = LinkedHashSet<Long>()
+            for ((personId, faces) in rows.groupBy { it.personId }) {
+                coroutineContext.ensureActive()
+                val centroid = groupCentroid(account, personId, cachedById[personId]) ?: continue
+                for (onPhoto in faces.groupBy { it.photoKey }.values) {
+                    val leaving = facesLeavingSharedPhoto(onPhoto, centroid)
+                    if (leaving.isEmpty()) continue
+                    movers += leaving
+                    touched += personId
+                }
+            }
+            if (movers.isEmpty()) return@withContext 0
+            var moved = 0
+            appDatabase.withTransaction {
+                if (!writeAllowed()) return@withTransaction
+                faceDao.unassignFaces(movers)
+                val leaving = movers.toHashSet()
+                for (person in personDao.peopleByIds(touched.toList())) {
+                    val cover = person.coverFaceId
+                    if (cover != null && cover !in leaving) continue
+                    faceDao.topFaceForPerson(account, person.id)?.let { personDao.updateCover(person.id, it) }
+                }
+                personDao.recountPhotos(touched.toList())
+                moved = movers.size
+            }
+            if (moved == 0) return@withContext 0
+            if (cached.isNotEmpty()) rebuildSummaries(account, clusterSummaryDao.getAllForUser(account), writeAllowed)
+            SyncDiagnostics.log("faces: ungrouped $moved faces sharing a photo in ${touched.size} groups")
+            moved
+        }
+
+    /** A group's centroid: its cached one when readable, else summed from its kept faces a page at a time. */
+    private suspend fun groupCentroid(account: String, personId: Long, cached: ClusterSummaryEntity?): FloatArray? {
+        cached?.let { row -> unpackEmbedding(row.centroid).takeIf { it.size == FACE_EMBEDDING_DIM }?.let { return it } }
+        val sum = CentroidSum()
+        var afterId = ""
+        while (true) {
+            val page = faceDao.personVectorsAfter(account, personId, afterId, SUMMARY_PAGE_SIZE)
+            for (face in page) sum.add(face.embedding)
+            if (page.size < SUMMARY_PAGE_SIZE) break
+            afterId = page.last().id
+        }
+        return sum.centroid()
+    }
 
     /**
      * Sets every person's cached photo count from the faces they hold now: the distinct photos of an unnamed group,
@@ -1305,7 +1398,9 @@ class ClusterFacesUseCase @Inject constructor(
      * grading: rejected faces dropped, stale-width rows skipped, weak crops marked. Diagnostic only.
      */
     suspend fun samplesForSweep(userId: UserId): List<FaceSample> = withContext(Dispatchers.Default) {
-        loadRegroupInput(userId.id, emptyMap()).samples.map { FaceSample(it.embedding, it.score, it.confident) }
+        loadRegroupInput(userId.id, emptyMap()).samples.map {
+            FaceSample(it.embedding, it.score, it.confident, photoKey = it.photoKey)
+        }
     }
 
     /**
@@ -1377,7 +1472,9 @@ class ClusterFacesUseCase @Inject constructor(
             manualNames.add(confirmedName)
             // A confirmed face may seed a cluster even when its crop is weak, so a person the user has
             // named is never left to fall into the Unsorted bucket for want of a confident crop.
-            samples.add(FaceSample(face.embedding, face.score, face.confident, confirmed = confirmedName != null))
+            samples.add(
+                FaceSample(face.embedding, face.score, face.confident, confirmed = confirmedName != null, photoKey = face.photoKey),
+            )
         }
         return RegroupInput(ids, oldPersonIds, manualNames, blockedNames, samples, photoKeyById, placeable, unreadableOwners)
     }
@@ -1415,20 +1512,41 @@ private const val ASSIGN_WORKERS = 3
  * independent of every other face's, so the slices give exactly the assignment one call would, in the same
  * order. A batch against thousands of people is the cost of a big library's grouping (every face is compared
  * with every centroid), so this is where the run time is cut.
+ * A slice cannot see an earlier slice's faces, so a face put where an earlier face of its photo went is matched again.
  */
-internal suspend fun assignIncrementalParallel(samples: List<FaceSample>, centroids: List<FloatArray>): IntArray {
+internal suspend fun assignIncrementalParallel(
+    samples: List<FaceSample>,
+    centroids: List<FloatArray>,
+    holdersByPhoto: Map<String, Set<Int>> = emptyMap(),
+    blockedPerFace: List<Set<Int>> = emptyList(),
+): IntArray {
     if (samples.size < PARALLEL_MIN_FACES || centroids.size < PARALLEL_MIN_CENTROIDS) {
-        return assignIncremental(samples, centroids)
+        return assignIncremental(samples, centroids, holdersByPhoto = holdersByPhoto, blockedPerFace = blockedPerFace)
     }
-    val slices = samples.chunked((samples.size + ASSIGN_WORKERS - 1) / ASSIGN_WORKERS)
+    val slices = samples.indices.chunked((samples.size + ASSIGN_WORKERS - 1) / ASSIGN_WORKERS)
     val parts = coroutineScope {
-        slices.map { slice -> async(Dispatchers.Default) { assignIncremental(slice, centroids) } }.awaitAll()
+        slices.map { slice ->
+            async(Dispatchers.Default) {
+                assignIncremental(
+                    slice.map { samples[it] }, centroids,
+                    holdersByPhoto = holdersByPhoto,
+                    blockedPerFace = slice.map { blockedPerFace.getOrNull(it).orEmpty() },
+                )
+            }
+        }.awaitAll()
     }
     val out = IntArray(samples.size)
     var at = 0
     for (part in parts) {
         part.copyInto(out, at)
         at += part.size
+    }
+    val placedEarlier = HashMap<String, HashSet<Int>>()
+    for (f in out.indices) {
+        val key = samples[f].photoKey ?: continue
+        val taken = placedEarlier.getOrPut(key) { HashSet() }
+        if (out[f] in taken) out[f] = bestAllowedCentroid(samples[f], centroids, holdersByPhoto[key], taken)
+        if (out[f] >= 0 && blockedPerFace.getOrNull(f)?.contains(out[f]) != true) taken.add(out[f])
     }
     return out
 }
@@ -1457,6 +1575,28 @@ private class NewCluster(
     val coverFaceId: String,
     val photos: Int,
 )
+
+/** All but the name-confirmed faces, or else the one closest to [centroid] (first on a tie); unreadable ones stay. */
+internal fun facesLeavingSharedPhoto(onPhoto: List<SharedPhotoFace>, centroid: FloatArray): List<String> {
+    if (onPhoto.size < 2) return emptyList()
+    if (onPhoto.any { !it.manualName.isNullOrBlank() }) {
+        return onPhoto.filter { it.manualName.isNullOrBlank() }.map { it.id }
+    }
+    var keep: String? = null
+    var keepSimilarity = Float.NEGATIVE_INFINITY
+    val readable = ArrayList<String>(onPhoto.size)
+    for (face in onPhoto) {
+        val embedding = unpackEmbedding(face.embedding)
+        if (embedding.size != FACE_EMBEDDING_DIM) continue
+        readable += face.id
+        val similarity = cosineSimilarity(embedding, centroid)
+        if (similarity > keepSimilarity) {
+            keepSimilarity = similarity
+            keep = face.id
+        }
+    }
+    return readable.filter { it != keep }
+}
 
 /** The photo a face id belongs to: ids are the photo key, a `#`, and the face's index in that photo. */
 internal fun photoKeyOfFaceId(faceId: String): String = faceId.substringBeforeLast('#')

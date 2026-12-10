@@ -1080,6 +1080,9 @@ object SettingsKeys {
     /** The accounts whose people have had their photo counts recounted once from their faces; see FaceIndexingScheduler. */
     val FACE_COUNTS_RECOUNTED = stringSetPreferencesKey("face_counts_recounted")
 
+    /** The accounts whose unnamed groups holding several faces of one photo were taken apart once; see FaceIndexingScheduler. */
+    val FACE_SHARED_PHOTO_GROUPS_SPLIT = stringSetPreferencesKey("face_shared_photo_groups_split")
+
     /** The accounts whose people differing only in the case of their name were folded into one, once. */
     val SAME_NAMED_PEOPLE_MERGED = stringSetPreferencesKey("same_named_people_merged")
 

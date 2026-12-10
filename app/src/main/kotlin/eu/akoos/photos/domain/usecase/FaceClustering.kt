@@ -190,12 +190,14 @@ internal class ExemplarCluster(first: FloatArray, firstScore: Float) {
  * person. A weak face joins under a stricter bar. Only a confident or a confirmed face may open a new
  * cluster: an unconfirmed weak crop that matches nothing is left unassigned rather than seeding one, so
  * false-positive detections (landscapes, backs of heads, non-faces) cannot pile into a junk cluster.
+ * [photoKey] is the photo the face sits on, when known: grouping never puts two faces of one photo in one cluster.
  */
 class FaceSample(
     val embedding: FloatArray,
     val score: Float,
     val confident: Boolean = true,
     val confirmed: Boolean = false,
+    val photoKey: String? = null,
 )
 
 /**
@@ -222,30 +224,54 @@ fun incrementalCentroid(current: FloatArray, count: Int, add: FloatArray): Float
  * them. Returns, per new face in input order, the index into [centroids] it joined, or -1 when it
  * matched none (the caller opens a fresh cluster for it, or routes it to Unsorted). Pure and
  * deterministic; the centroids are the L2-normalised mean directions, so a cosine is a plain dot product.
+ * A centroid holding the face's photo ([holdersByPhoto] or placed here) is skipped; a [blockedPerFace] match holds nothing.
  */
 fun assignIncremental(
     newFaces: List<FaceSample>,
     centroids: List<FloatArray>,
     threshold: Float = FACE_CLUSTER_THRESHOLD,
     strictDelta: Float = FACE_CLUSTER_STRICT_DELTA,
+    holdersByPhoto: Map<String, Set<Int>> = emptyMap(),
+    blockedPerFace: List<Set<Int>> = emptyList(),
 ): IntArray {
     val result = IntArray(newFaces.size) { -1 }
     if (centroids.isEmpty()) return result
+    val placedHere = HashMap<String, HashSet<Int>>()
     for (f in newFaces.indices) {
         val sample = newFaces[f]
-        var bestIndex = -1
-        var bestSimilarity = Float.NEGATIVE_INFINITY
-        for (c in centroids.indices) {
-            val similarity = cosineSimilarity(sample.embedding, centroids[c])
-            if (similarity > bestSimilarity) {
-                bestSimilarity = similarity
-                bestIndex = c
-            }
-        }
-        val need = if (sample.confident) threshold else threshold + strictDelta
-        if (bestIndex >= 0 && bestSimilarity >= need) result[f] = bestIndex
+        val key = sample.photoKey
+        val best = bestAllowedCentroid(
+            sample, centroids, key?.let { holdersByPhoto[it] }, key?.let { placedHere[it] }, threshold, strictDelta,
+        )
+        result[f] = best
+        if (best < 0 || key == null || blockedPerFace.getOrNull(f)?.contains(best) == true) continue
+        placedHere.getOrPut(key) { HashSet() }.add(best)
     }
     return result
+}
+
+/** -1 unless the match clears the join bar (weak faces at [threshold] plus [strictDelta]); ties go to the lower index. */
+internal fun bestAllowedCentroid(
+    sample: FaceSample,
+    centroids: List<FloatArray>,
+    excluded: Set<Int>?,
+    alsoExcluded: Set<Int>?,
+    threshold: Float = FACE_CLUSTER_THRESHOLD,
+    strictDelta: Float = FACE_CLUSTER_STRICT_DELTA,
+): Int {
+    var bestIndex = -1
+    var bestSimilarity = Float.NEGATIVE_INFINITY
+    for (c in centroids.indices) {
+        if (excluded != null && c in excluded) continue
+        if (alsoExcluded != null && c in alsoExcluded) continue
+        val similarity = cosineSimilarity(sample.embedding, centroids[c])
+        if (similarity > bestSimilarity) {
+            bestSimilarity = similarity
+            bestIndex = c
+        }
+    }
+    val need = if (sample.confident) threshold else threshold + strictDelta
+    return if (bestIndex >= 0 && bestSimilarity >= need) bestIndex else -1
 }
 
 /**
@@ -256,6 +282,7 @@ fun assignIncremental(
  * that matches nothing is left unassigned (-1), so junk detections do not seed a cluster. A final merge
  * pass folds clusters whose mean directions clear [mergeThreshold] into one, leaving the -1 group
  * untouched. Returns the cluster index per input (or -1), in the ORIGINAL input order. Deterministic.
+ * Neither the joining nor the merge ever puts two faces of one photo in one cluster.
  */
 fun clusterFaces(
     samples: List<FaceSample>,
@@ -265,6 +292,7 @@ fun clusterFaces(
 ): IntArray {
     val order = samples.indices.sortedByDescending { samples[it].score }
     val clusters = ArrayList<ExemplarCluster>()
+    val clusterPhotos = ArrayList<HashSet<String>>()
     val assignment = IntArray(samples.size) { -1 }
     var processed = 0
     for (index in order) {
@@ -274,9 +302,11 @@ fun clusterFaces(
         if (processed++ and 0xFF == 0) checkActive()
         val sample = samples[index]
         val need = if (sample.confident) threshold else threshold + FACE_CLUSTER_STRICT_DELTA
+        val key = sample.photoKey
         var bestCluster = -1
         var bestSimilarity = Float.NEGATIVE_INFINITY
         for (c in clusters.indices) {
+            if (key != null && key in clusterPhotos[c]) continue
             val similarity = clusters[c].similarityTo(sample.embedding)
             if (similarity > bestSimilarity) {
                 bestSimilarity = similarity
@@ -285,10 +315,12 @@ fun clusterFaces(
         }
         if (bestCluster >= 0 && bestSimilarity >= need) {
             clusters[bestCluster].add(sample.embedding, sample.score)
+            if (key != null) clusterPhotos[bestCluster].add(key)
             assignment[index] = bestCluster
         } else if ((sample.confident || sample.confirmed) && clusters.size < MAX_CLUSTERS) {
             assignment[index] = clusters.size
             clusters.add(ExemplarCluster(sample.embedding, sample.score))
+            clusterPhotos.add(if (key != null) hashSetOf(key) else HashSet())
         }
         // else: unassigned (-1) - an unconfirmed weak face that matched nothing (never allowed to seed a
         // cluster, so junk detections cannot coalesce), OR, once MAX_CLUSTERS is reached, any face that
@@ -395,6 +427,7 @@ fun splitOutUnclaimedNames(
  *
  * [clusterName] maps a base-cluster id to the person name it carries (or null); [manualName] is the
  * confirmed name per face (or null). [scores] rank faces so the clearest confirmed crops anchor.
+ * [photoKeys] is the photo per face (or null); a face never joins a named cluster already holding its photo.
  */
 fun attractToNamedClusters(
     embeddings: List<FloatArray>,
@@ -404,6 +437,7 @@ fun attractToNamedClusters(
     manualName: List<String?>,
     threshold: Float,
     blockedNames: List<Set<String>> = emptyList(),
+    photoKeys: List<String?> = emptyList(),
 ): IntArray {
     val nameToCluster = HashMap<String, Int>()
     for ((cid, name) in clusterName) if (name != null) nameToCluster[name] = cid
@@ -427,22 +461,32 @@ fun attractToNamedClusters(
 
     // 3. Pull an unnamed face into the best-matching named cluster once it clears the floor.
     val orderedCids = exemplars.keys.sorted()
+    val namedPhotos = HashMap<Int, HashSet<String>>()
+    for (i in result.indices) {
+        val key = photoKeys.getOrNull(i) ?: continue
+        if (result[i] in exemplars) namedPhotos.getOrPut(result[i]) { HashSet() }.add(key)
+    }
     for (i in result.indices) {
         if (manualName[i] != null) continue
         if (clusterName[result[i]] != null) continue
         val blocked = blockedNames.getOrNull(i) ?: emptySet()
+        val key = photoKeys.getOrNull(i)
         var bestCid = -1
         var bestSim = Float.NEGATIVE_INFINITY
         for (cid in orderedCids) {
             // Never pull a face into a person it was explicitly said not to belong to.
             if (clusterName[cid] in blocked) continue
+            if (key != null && namedPhotos[cid]?.contains(key) == true) continue
             val sim = exemplars.getValue(cid).maxOfOrNull { cosineSimilarity(embeddings[i], it) } ?: continue
             if (sim > bestSim) {
                 bestSim = sim
                 bestCid = cid
             }
         }
-        if (bestCid >= 0 && bestSim >= threshold) result[i] = bestCid
+        if (bestCid >= 0 && bestSim >= threshold) {
+            result[i] = bestCid
+            if (key != null) namedPhotos.getOrPut(bestCid) { HashSet() }.add(key)
+        }
     }
     return result
 }
@@ -518,6 +562,7 @@ fun suggestPersonMatches(
  * cluster mean directions while they are at least [mergeThreshold] apart in cosine, recomputing after
  * each merge so a thin chain of near-matches cannot fuse unlike people. Returns a compacted
  * assignment.
+ * Two clusters holding faces of one photo are never merged.
  */
 private fun mergeSimilarClusters(
     assignment: IntArray,
@@ -539,6 +584,8 @@ private fun mergeSimilarClusters(
         if (ids.size < 2) break
         val centroids = HashMap<Int, FloatArray>()
         for (id in ids) centroids[id] = normalizedMean(members.getValue(id), samples)
+        val photos = HashMap<Int, Set<String>>()
+        for (id in ids) photos[id] = members.getValue(id).mapNotNullTo(HashSet()) { samples[it].photoKey }
 
         var mergeInto = -1
         var mergeFrom = -1
@@ -546,7 +593,7 @@ private fun mergeSimilarClusters(
         for (a in ids.indices) {
             for (b in a + 1 until ids.size) {
                 val similarity = cosineSimilarity(centroids.getValue(ids[a]), centroids.getValue(ids[b]))
-                if (similarity >= bestSimilarity) {
+                if (similarity >= bestSimilarity && !sharesAny(photos.getValue(ids[a]), photos.getValue(ids[b]))) {
                     bestSimilarity = similarity
                     mergeInto = ids[a]
                     mergeFrom = ids[b]
@@ -559,6 +606,12 @@ private fun mergeSimilarClusters(
     val remap = HashMap<Int, Int>()
     for (v in result) if (v >= 0) remap.getOrPut(v) { remap.size }
     return IntArray(result.size) { val v = result[it]; if (v < 0) -1 else remap.getValue(v) }
+}
+
+/** Whether [a] and [b] have an element in common. */
+internal fun <T> sharesAny(a: Set<T>, b: Set<T>): Boolean {
+    val (small, large) = if (a.size <= b.size) a to b else b to a
+    return small.any { it in large }
 }
 
 /** L2-normalised mean of the members' embeddings, a cluster's mean direction. */

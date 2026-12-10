@@ -190,6 +190,15 @@ class RegroupFaceRow(
  *  the name confirmed for it. Not a data class: nothing compares these, and the blob has no content equality. */
 class SweepFace(val id: String, val embedding: ByteArray, val personId: Long?, val manualName: String?)
 
+/** Not a data class: the blob has no content equality. */
+class SharedPhotoFace(
+    val id: String,
+    val personId: Long,
+    val photoKey: String,
+    val manualName: String?,
+    val embedding: ByteArray,
+)
+
 /** One face's id and recognition vector, the read a single person's centroid is summed from. */
 class FaceVector(val id: String, val embedding: ByteArray)
 
@@ -366,6 +375,45 @@ interface FaceDao {
 
     @Query("SELECT DISTINCT personId, photoKey FROM face WHERE personId IN (:personIds) AND +userId = :userId AND rejected = 0")
     suspend fun distinctPhotoKeysForPeopleChunk(userId: String, personIds: List<Long>): List<PersonPhotoKey>
+
+    /** The people holding a kept face on each of [photoKeys]; chunked for the host-variable limit. */
+    suspend fun peopleOnPhotos(userId: String, photoKeys: Collection<String>): List<PersonPhotoKey> =
+        photoKeys.toSet().flatMapSqlChunks { peopleOnPhotosChunk(userId, it) }
+
+    @Query(
+        "SELECT DISTINCT personId, photoKey FROM face WHERE photoKey IN (:photoKeys) AND +userId = :userId " +
+            "AND personId IS NOT NULL AND rejected = 0",
+    )
+    suspend fun peopleOnPhotosChunk(userId: String, photoKeys: List<String>): List<PersonPhotoKey>
+
+    /** Only the photos whose kept faces sit under two or more people, the only ones two people can share. */
+    @Query(
+        "SELECT DISTINCT personId, photoKey FROM face WHERE userId = :userId AND personId IS NOT NULL " +
+            "AND rejected = 0 AND photoKey IN (SELECT photoKey FROM face WHERE userId = :userId " +
+            "AND personId IS NOT NULL AND rejected = 0 GROUP BY photoKey HAVING COUNT(DISTINCT personId) > 1)",
+    )
+    suspend fun sharedPhotoKeysByPerson(userId: String): List<PersonPhotoKey>
+
+    /** Whether two people each hold a kept face on one same photo. */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM face a WHERE +a.userId = :userId AND a.personId = :first AND a.rejected = 0 " +
+            "AND EXISTS(SELECT 1 FROM face b WHERE b.photoKey = a.photoKey AND +b.userId = :userId " +
+            "AND +b.personId = :second AND b.rejected = 0))",
+    )
+    suspend fun peopleSharePhoto(userId: String, first: Long, second: Long): Boolean
+
+    /** Kept faces of unnamed groups (not Unsorted) sharing a photo with another face of the group, by person and photo. */
+    @Query(
+        "SELECT f.id AS id, f.personId AS personId, f.photoKey AS photoKey, f.manualName AS manualName, " +
+            "f.embedding AS embedding FROM face f " +
+            "JOIN (SELECT personId AS pid, photoKey AS pk FROM face WHERE userId = :userId AND rejected = 0 " +
+            "AND personId IS NOT NULL GROUP BY personId, photoKey HAVING COUNT(*) > 1) d " +
+            "ON d.pid = f.personId AND d.pk = f.photoKey " +
+            "JOIN person p ON p.id = f.personId " +
+            "WHERE f.userId = :userId AND f.rejected = 0 AND p.isOther = 0 " +
+            "AND (p.displayName IS NULL OR TRIM(p.displayName) = '') ORDER BY f.personId, f.photoKey, f.id",
+    )
+    suspend fun sharedPhotoFacesInUnnamedGroups(userId: String): List<SharedPhotoFace>
 
     /** The clearest remaining face of a person, so a removal that takes out the old cover can repoint
      *  it to a face that still belongs. Null once none remain. */
