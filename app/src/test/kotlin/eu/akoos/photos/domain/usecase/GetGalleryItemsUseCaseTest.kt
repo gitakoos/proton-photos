@@ -33,8 +33,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.dao.SyncStateLite
 import eu.akoos.photos.data.repository.SyncStateSnapshot
 import eu.akoos.photos.domain.entity.CloudPhoto
@@ -45,6 +50,8 @@ import eu.akoos.photos.domain.entity.SyncState
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
+import eu.akoos.photos.util.ON_THIS_DAY_MAX_WINDOW_DAYS
+import eu.akoos.photos.util.onThisDaySpans
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -682,6 +689,327 @@ class GetGalleryItemsUseCaseTest {
         val emitted = quickStartUseCase { emptyList() }.withQuickStart(null, flowOf(fullList)).toList()
 
         assertEquals(listOf(fullList), emitted)
+    }
+
+    @Test
+    fun `quick start sends the newest kept photos first, then the whole kept list, then the full feed`() = runBlocking {
+        val kept = List(3_002) { localItem("uri://$it", dateTaken = 1_700_000_000_000L - it * 1_000L) }
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned", dateTaken = 1_700_000_000_000L)))
+        val full = flow {
+            delay(300)
+            emit(fullList)
+        }
+
+        val emitted = quickStartUseCase(lastKnown = kept) { emptyList() }.withQuickStart(null, full).toList()
+
+        assertEquals(3, emitted.size)
+        assertEquals(3_000, emitted[0].size)
+        assertEquals("uri://0", (emitted[0].first() as GalleryItem.LocalOnly).local.uri)
+        assertEquals("uri://2999", (emitted[0].last() as GalleryItem.LocalOnly).local.uri)
+        assertEquals(3_002, emitted[1].size)
+        assertEquals(fullList, emitted[2])
+    }
+
+    @Test
+    fun `with no first list to cut, the kept list goes out on the whole Drive listing and sync rows`() = runBlocking {
+        val user = UserId("user")
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } returns listOf(localItem("uri://kept", dateTaken = 1_700_000_000_000L))
+        coEvery { localRepo.newestMedia(any()) } returns emptyList()
+        val cloudRepo = mockk<DrivePhotoRepository>()
+        every { cloudRepo.observeCloudPhotos(user) } returns flowOf(emptyList())
+        every { cloudRepo.observeHiddenAlbumMemberLinkIds() } returns flowOf(emptySet())
+        val syncSnapshot = mockk<SyncStateSnapshot>()
+        every { syncSnapshot.observe(user) } returns flowOf(SyncStateSnapshot.Rows(emptyList()))
+        val useCase = GetGalleryItemsUseCase(
+            localRepo, cloudRepo, syncSnapshot,
+            CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, _ -> }),
+        )
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned")))
+        val full = flow {
+            delay(2_000)
+            emit(fullList)
+        }
+
+        val emitted = withTimeout(5_000) { useCase.withQuickStart(user, full).toList() }
+
+        assertEquals(
+            listOf(listOf<GalleryItem>(GalleryItem.LocalOnly(localItem("uri://kept", dateTaken = 1_700_000_000_000L))), fullList),
+            emitted,
+        )
+    }
+
+    @Test
+    fun `the first list goes out on the rows of its own items while the whole sync table is still being read`() = runBlocking {
+        val user = UserId("user")
+        val kept = List(3_002) { localItem("uri://$it", dateTaken = 1_700_000_000_000L - it * 1_000L) }
+        val paired = cloudPhoto("c0", captureTime = 1_700_000_000L).copy(displayName = "photo_uri://0.jpg")
+        val vaulted = cloudPhoto("c-vaulted", captureTime = 1_699_999_999L)
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } returns kept
+        coEvery { localRepo.newestMedia(any()) } returns emptyList()
+        val cloudRepo = mockk<DrivePhotoRepository>()
+        every { cloudRepo.observeCloudPhotos(user) } returns flow { delay(60_000) }
+        every { cloudRepo.observeHiddenAlbumMemberLinkIds() } returns flowOf(emptySet())
+        coEvery { cloudRepo.cloudPhotosCaptured(user, any(), any()) } returns emptyList()
+        coEvery { cloudRepo.cloudPhotosCaptured(user, 1_699_997_001L, Long.MAX_VALUE) } returns listOf(paired, vaulted)
+        coEvery { cloudRepo.cloudPhotosByLinkIds(user, any()) } returns emptyList()
+        every { cloudRepo.cloudContentHash(any()) } returns null
+        val syncSnapshot = mockk<SyncStateSnapshot>()
+        every { syncSnapshot.observe(user) } returns flow { delay(60_000) }
+        coEvery { syncSnapshot.rowsByUris(user, any()) } returns listOf(
+            SyncStateLite("uri://0", "c0", "", SyncStatus.SYNCED, queued = false, linkBasis = LinkBasis.PROVEN),
+        )
+        coEvery { syncSnapshot.hiddenRows(user) } returns listOf(
+            SyncStateLite("file:///vault/a.jpg", "c-vaulted", "", SyncStatus.HIDDEN, queued = false),
+        )
+        coEvery { syncSnapshot.rowsByCloudIds(user, any()) } returns emptyList()
+        val useCase = GetGalleryItemsUseCase(
+            localRepo, cloudRepo, syncSnapshot,
+            CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, _ -> }),
+        )
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned")))
+        val full = flow {
+            delay(1_000)
+            emit(fullList)
+        }
+
+        val emitted = withTimeout(5_000) { useCase.withQuickStart(user, full).toList() }
+
+        assertEquals(2, emitted.size)
+        assertEquals(3_000, emitted[0].size)
+        assertEquals(GalleryItem.Synced(paired, kept[0]), emitted[0][0])
+        assertEquals(listOf<GalleryItem>(), emitted[0].filter { it is GalleryItem.CloudOnly })
+        assertEquals(fullList, emitted[1])
+    }
+
+    // Pairs across the cut: by link, by hash, and a Drive copy with no capture time.
+    private val headBase = 1_700_000_000_000L
+    private val headL1 = localItem("uri://l1", dateTaken = headBase + 9_000L)
+    private val headL2 = localItem("uri://l2", dateTaken = headBase + 8_000L)
+    private val headL3 = localItem("uri://l3", dateTaken = headBase + 1_000L)
+    private val headL4 = localItem("uri://l4", dateTaken = headBase + 500L)
+    private val headL5 = localItem("uri://l5", dateTaken = headBase + 100L)
+    private val headC1 = cloudPhoto("c1", captureTime = (headBase + 9_000L) / 1_000L)
+    private val headC2 = cloudPhoto("c2", captureTime = 0L)
+    private val headC3 = cloudPhoto("c3", captureTime = (headBase + 12_000L) / 1_000L)
+    private val headC4 = cloudPhoto("c4", captureTime = (headBase + 11_000L) / 1_000L).copy(contentHash = "hmac-sha4")
+    private val headC6 = cloudPhoto("c6", captureTime = (headBase + 15_000L) / 1_000L)
+    private val headC7 = cloudPhoto("c7", captureTime = (headBase + 100L) / 1_000L)
+    private val headLocal = listOf(headL1, headL2, headL3, headL4, headL5)
+    private val headCloud = listOf(headC1, headC2, headC3, headC4, headC6, headC7)
+    private val headSync = SyncStateSnapshot.Rows(
+        listOf(
+            SyncStateLite("uri://l1", "c1", "", SyncStatus.SYNCED, queued = false, linkBasis = LinkBasis.PROVEN),
+            SyncStateLite("uri://l2", "c2", "", SyncStatus.SYNCED, queued = false, linkBasis = LinkBasis.PROVEN),
+            SyncStateLite("uri://l3", "c3", "", SyncStatus.SYNCED, queued = false, linkBasis = LinkBasis.PROVEN),
+            SyncStateLite("uri://l4", null, "sha4", SyncStatus.LOCAL_ONLY, queued = false),
+        ),
+    )
+    private val headExpected = listOf(
+        GalleryItem.CloudOnly(headC6),
+        GalleryItem.Synced(headC3, headL3),
+        GalleryItem.Synced(headC4, headL4),
+        GalleryItem.Synced(headC1, headL1),
+        GalleryItem.Synced(headC2, headL2),
+    )
+
+    @Test
+    fun `the first list holds the pairs that reach across its cut, once each and with their badges`() {
+        val useCase = hashingUseCase()
+        val head = quickStartHead(headLocal, headCloud, headSync, size = 2, contentHash = { "hmac-$it" })!!
+
+        val shown = useCase.merge(head.local, head.cloud, headSync).takeWhile { it.captureTimeMs >= head.cutoffMs }
+
+        assertEquals(headBase + 8_000L, head.cutoffMs)
+        assertEquals(headExpected, shown)
+    }
+
+    @Test
+    fun `the first list is the top of the whole list`() {
+        val whole = hashingUseCase().merge(headLocal, headCloud, headSync)
+
+        assertEquals(headExpected, whole.take(5))
+    }
+
+    @Test
+    fun `no first list is cut from a library no larger than it`() {
+        assertEquals(null, quickStartHead(headLocal, headCloud, headSync, size = 5, contentHash = { "hmac-$it" }))
+    }
+
+    @Test
+    fun `the first list also takes the older photos of the spans it shows, with their Drive pairs`() {
+        val old = localItem("uri://old", dateTaken = 5_000_000L)
+        val oldCloud = cloudPhoto("c-old", captureTime = 5_000L)
+        val sync = SyncStateSnapshot.Rows(
+            headSync.rows + SyncStateLite("uri://old", "c-old", "", SyncStatus.SYNCED, queued = false, linkBasis = LinkBasis.PROVEN),
+        )
+
+        val head = quickStartHead(headLocal + old, headCloud + oldCloud, sync, size = 2, contentHash = { "hmac-$it" }, spans = listOf(4_000_000L..6_000_000L))!!
+
+        assertTrue(old in head.local)
+        assertTrue(oldCloud in head.cloud)
+        assertEquals(GalleryItem.Synced(oldCloud, old), hashingUseCase().merge(head.local, head.cloud, sync).last())
+    }
+
+    @Test
+    fun `the first list carries the photos On this day reads when they are older than its cut`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val recent = List(3_002) { localItem("uri://$it", dateTaken = now - it * 1_000L) }
+        val yearAgo = onThisDaySpans(ON_THIS_DAY_MAX_WINDOW_DAYS).first().second.let { (it.first + it.last) / 2 }
+        val memory = localItem("uri://memory", dateTaken = yearAgo)
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned")))
+        val full = flow {
+            delay(300)
+            emit(fullList)
+        }
+
+        val emitted = quickStartUseCase(lastKnown = recent + memory) { emptyList() }.withQuickStart(null, full).toList()
+
+        val head = emitted[0] as QuickStartList
+        assertEquals(3_000, head.size)
+        assertEquals(listOf<GalleryItem>(GalleryItem.LocalOnly(memory)), head.onThisDay)
+    }
+
+    private fun slowHeadUseCase(user: UserId, kept: List<LocalMediaItem>, rowsDelayMs: Long): GetGalleryItemsUseCase {
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } returns kept
+        coEvery { localRepo.newestMedia(any()) } returns emptyList()
+        val cloudRepo = mockk<DrivePhotoRepository>()
+        every { cloudRepo.observeCloudPhotos(user) } returns flow { delay(60_000) }
+        every { cloudRepo.observeHiddenAlbumMemberLinkIds() } returns flowOf(emptySet())
+        coEvery { cloudRepo.cloudPhotosCaptured(user, any(), any()) } returns emptyList()
+        every { cloudRepo.cloudContentHash(any()) } returns null
+        val syncSnapshot = mockk<SyncStateSnapshot>()
+        every { syncSnapshot.observe(user) } returns flow { delay(60_000) }
+        coEvery { syncSnapshot.rowsByUris(user, any()) } coAnswers {
+            delay(rowsDelayMs)
+            emptyList()
+        }
+        coEvery { syncSnapshot.hiddenRows(user) } returns emptyList()
+        coEvery { syncSnapshot.rowsByCloudIds(user, any()) } returns emptyList()
+        return GetGalleryItemsUseCase(
+            localRepo, cloudRepo, syncSnapshot,
+            CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, _ -> }),
+        )
+    }
+
+    @Test
+    fun `the full feed's device scan starts once the first list is out`() = runBlocking {
+        val user = UserId("user")
+        val kept = List(3_002) { localItem("uri://$it", dateTaken = 1_700_000_000_000L - it * 1_000L) }
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned")))
+        val began = System.nanoTime()
+        var scanStartMs = -1L
+        val full = flow {
+            scanStartMs = (System.nanoTime() - began) / 1_000_000L
+            emit(fullList)
+        }
+
+        val emitted = withTimeout(10_000) { slowHeadUseCase(user, kept, rowsDelayMs = 300).withQuickStart(user, full).toList() }
+
+        assertEquals(3_000, emitted[0].size)
+        assertEquals(fullList, emitted.last())
+        assertTrue("scan began at $scanStartMs ms", scanStartMs in 300L..1_500L)
+    }
+
+    @Test
+    fun `the full feed's device scan waits no more than two seconds after the kept list for the first list`() = runBlocking {
+        val user = UserId("user")
+        val kept = List(3_002) { localItem("uri://$it", dateTaken = 1_700_000_000_000L - it * 1_000L) }
+        val fullList = listOf(GalleryItem.LocalOnly(localItem("uri://scanned")))
+        val began = System.nanoTime()
+        var scanStartMs = -1L
+        val full = flow {
+            scanStartMs = (System.nanoTime() - began) / 1_000_000L
+            emit(fullList)
+        }
+
+        val emitted = withTimeout(10_000) { slowHeadUseCase(user, kept, rowsDelayMs = 3_500).withQuickStart(user, full).toList() }
+
+        assertEquals(listOf(fullList), emitted)
+        assertTrue("scan began at $scanStartMs ms", scanStartMs in 1_900L..3_000L)
+    }
+
+    @Test
+    fun `the whole Drive listing and sync table are read only once the first list is out`() = runBlocking {
+        val user = UserId("user")
+        val kept = List(3_002) { localItem("uri://$it", dateTaken = 1_700_000_000_000L - it * 1_000L) }
+        val began = System.nanoTime()
+        var wholeReadMs = -1L
+        val cloudRepo = mockk<DrivePhotoRepository>()
+        val syncSnapshot = mockk<SyncStateSnapshot>()
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } returns kept
+        coEvery { localRepo.newestMedia(any()) } returns emptyList()
+        every { cloudRepo.observeCloudPhotos(user) } returns flow {
+            if (wholeReadMs < 0) wholeReadMs = (System.nanoTime() - began) / 1_000_000L
+            emit(emptyList())
+        }
+        every { cloudRepo.observeHiddenAlbumMemberLinkIds() } returns flowOf(emptySet())
+        coEvery { cloudRepo.cloudPhotosCaptured(user, any(), any()) } returns emptyList()
+        every { cloudRepo.cloudContentHash(any()) } returns null
+        every { syncSnapshot.observe(user) } returns flow {
+            if (wholeReadMs < 0) wholeReadMs = (System.nanoTime() - began) / 1_000_000L
+            emit(SyncStateSnapshot.Rows(emptyList()))
+        }
+        coEvery { syncSnapshot.rowsByUris(user, any()) } coAnswers {
+            delay(300)
+            emptyList()
+        }
+        coEvery { syncSnapshot.hiddenRows(user) } returns emptyList()
+        coEvery { syncSnapshot.rowsByCloudIds(user, any()) } returns emptyList()
+        val watched = GetGalleryItemsUseCase(
+            localRepo, cloudRepo, syncSnapshot,
+            CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, _ -> }),
+        )
+        val full = flow<List<GalleryItem>> { delay(60_000) }
+
+        val emitted = withTimeout(10_000) { watched.withQuickStart(user, full).take(2).toList() }
+
+        assertEquals(3_000, emitted[0].size)
+        assertEquals(3_002, emitted[1].size)
+        assertTrue("whole read began at $wholeReadMs ms", wholeReadMs >= 300L)
+    }
+
+    @Test
+    fun `the full feed's device scan starts at once without a kept list`() = runTest {
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } returns null
+        coEvery { localRepo.newestMedia(any()) } coAnswers {
+            delay(5_000)
+            emptyList()
+        }
+        val useCase = GetGalleryItemsUseCase(localRepo, mockk(), mockk(), backgroundScope)
+        var scanStartMs = -1L
+        val full = flow {
+            scanStartMs = currentTime
+            emit(emptyList<GalleryItem>())
+        }
+
+        useCase.withQuickStart(null, full).toList()
+
+        assertEquals(0L, scanStartMs)
+    }
+
+    @Test
+    fun `the full feed's device scan never waits more than ten seconds for the kept list`() = runTest {
+        val localRepo = mockk<LocalMediaRepository>()
+        coEvery { localRepo.lastKnownMedia() } coAnswers {
+            delay(60_000)
+            null
+        }
+        coEvery { localRepo.newestMedia(any()) } returns emptyList()
+        val useCase = GetGalleryItemsUseCase(localRepo, mockk(), mockk(), backgroundScope)
+        var scanStartMs = -1L
+        val full = flow {
+            scanStartMs = currentTime
+            emit(emptyList<GalleryItem>())
+        }
+
+        useCase.withQuickStart(null, full).toList()
+
+        assertEquals(10_000L, scanStartMs)
     }
 
     // ─── lean sync rows ───────────────────────────────────────────────────────

@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import eu.akoos.photos.util.StartupReadHold
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -100,6 +101,8 @@ class QueryByUriCaptureDateTest {
             localTagDao = mockk(relaxed = true),
             localTagScanScheduler = mockk(relaxed = true),
             appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            readHold = StartupReadHold.none(CoroutineScope(Dispatchers.Unconfined)),
+            screenCache = mockk(relaxed = true),
         )
     }
 

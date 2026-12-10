@@ -158,4 +158,7 @@ interface LocalMediaRepository {
     /** Asks for a new scan only when the media access or the mounted volumes changed since the last one, as
      *  after a grant given in the system settings while the app kept running. */
     fun refreshIfAccessChanged() {}
+
+    /** The media grants and volumes now, as a key; null where none is known. */
+    fun currentMediaEnvironment(): String? = null
 }

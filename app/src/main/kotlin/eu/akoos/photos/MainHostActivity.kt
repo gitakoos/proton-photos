@@ -221,6 +221,7 @@ class MainHostActivity : AppCompatActivity() {
     @Inject lateinit var externalPickHandover: eu.akoos.photos.presentation.picker.ExternalPickHandover
     @Inject @eu.akoos.photos.di.AppScope lateinit var appScope: kotlinx.coroutines.CoroutineScope
     @Inject lateinit var localEncryption: eu.akoos.photos.data.localcrypto.LocalEncryptionCoordinator
+    @Inject lateinit var startupWorkGate: eu.akoos.photos.util.StartupWorkGate
 
     private val vaultSignOut by lazy {
         val restorer = hiddenVaultRestorer
@@ -485,26 +486,23 @@ class MainHostActivity : AppCompatActivity() {
             ) {
                 eu.akoos.photos.service.ScreenshotOverlayService.start(this@MainHostActivity)
             }
-            // Kick a OneTime run now so pending uploads start at launch; APPEND_OR_REPLACE coalesces
-            // with the periodic run. Only when backup will actually upload.
-            if (syncEffectivelyEnabled(this@MainHostActivity)) {
-                SyncWorker.runNow(this@MainHostActivity, wifiOnly)
-            }
-            // Reclaim eligible device copies on launch too, not just on the hourly worker an OEM
-            // doze can delay for hours. Same age gate; a sweep with no eligible photo is cheap.
-            if (prefs[SettingsKeys.AUTO_FREE_UP] == true) {
-                val freeUpInterval = FreeUpInterval.fromKey(prefs[SettingsKeys.FREE_UP_INTERVAL])
-                FreeUpSpaceWorker.runNow(WorkManager.getInstance(this@MainHostActivity), freeUpInterval.ms)
+            // On the app scope so a recreated screen cannot drop the launch upload kick.
+            val appContext = applicationContext
+            appScope.launch {
+                startupWorkGate.awaitRelease()
+                if (syncEffectivelyEnabled(appContext)) SyncWorker.runNow(appContext, wifiOnly)
+                // Also on launch: OEM doze can delay the hourly worker for hours.
+                if (prefs[SettingsKeys.AUTO_FREE_UP] == true) {
+                    val freeUpInterval = FreeUpInterval.fromKey(prefs[SettingsKeys.FREE_UP_INTERVAL])
+                    FreeUpSpaceWorker.runNow(WorkManager.getInstance(appContext), freeUpInterval.ms)
+                }
             }
         }
 
-        // Early cloud-photo refresh once a primary user resolves, so thumbnails are landing by the
-        // time the gallery appears. setGentleSync(true) paces the decrypt burst slowly under the
-        // heavy first screen; GalleryViewModel flips it off when visible. The walk is single-
-        // flighted and runs on the app scope, so the later syncOnLaunch refresh just awaits this
-        // one, and backgrounding the Activity no longer abandons it midway. Gated on the same
-        // constraints as the sync workers: auto-sync on, not low battery, not metered when Wi-Fi-only.
+        // Gentle until GalleryViewModel lifts it at the same release the launch refresh waits for.
+        photoStreamService.setGentleSync(true)
         lifecycleScope.launch {
+            startupWorkGate.awaitRelease()
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             val prefs = settingsDataStore.data.first()
             val autoSync = prefs[SettingsKeys.AUTO_SYNC] != false
@@ -512,7 +510,6 @@ class MainHostActivity : AppCompatActivity() {
             if (isBatteryLow()) return@launch
             val wifiOnly = prefs[SettingsKeys.SYNC_WIFI_ONLY] != false
             if (wifiOnly && !networkObserver.isUnmetered.value) return@launch
-            photoStreamService.setGentleSync(true)
             runCatching { driveRepo.refreshCloudPhotos(userId) }
         }
 

@@ -47,6 +47,7 @@ import eu.akoos.photos.data.db.dao.SyncStateLite
 import eu.akoos.photos.di.AppScope
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.util.FreshQueryGate
+import eu.akoos.photos.util.StartupReadHold
 import eu.akoos.photos.util.retryBackoffMs
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -86,14 +87,18 @@ internal const val SYNC_SNAPSHOT_STOP_TIMEOUT_MS = 5_000L
  */
 @Singleton
 class SyncStateSnapshot @Inject constructor(
-    dao: SyncStateDao,
+    private val dao: SyncStateDao,
     db: AppDatabase,
     @AppScope scope: CoroutineScope,
+    readHold: StartupReadHold,
 ) {
     private val source = Source(
         scope = scope,
         changes = { db.invalidationTracker.createFlow(SYNC_STATE_TABLE, emitInitialState = true).map { } },
-        read = { userId -> dao.getAllLite(userId) },
+        read = { userId ->
+            readHold.await()
+            dao.getAllLite(userId)
+        },
         onReadFailure = { Log.w(TAG, "sync state read failed: ${it.message}") },
     )
 
@@ -101,6 +106,17 @@ class SyncStateSnapshot @Inject constructor(
      *  held at once, which can trail a write still settling; a reader that acts on the table right
      *  now takes [current] instead. */
     fun observe(userId: UserId): Flow<Rows> = source.observe(userId.id)
+
+    /** [userId]'s rows of [localUris], read on their own by the primary key. */
+    suspend fun rowsByUris(userId: UserId, localUris: Collection<String>): List<SyncStateLite> =
+        localUris.distinct().chunked(eu.akoos.photos.util.SQL_CHUNK_SIZE).flatMap { dao.getLiteByUris(userId.id, it) }
+
+    /** [userId]'s rows naming one of [cloudFileIds], read on their own by the cloudFileId index. */
+    suspend fun rowsByCloudIds(userId: UserId, cloudFileIds: Collection<String>): List<SyncStateLite> =
+        cloudFileIds.distinct().chunked(eu.akoos.photos.util.SQL_CHUNK_SIZE).flatMap { dao.getLiteByCloudIds(userId.id, it) }
+
+    /** [userId]'s rows of vaulted photos, read on their own by the status index. */
+    suspend fun hiddenRows(userId: UserId): List<SyncStateLite> = dao.getHiddenLite(userId.id)
 
     /** [userId]'s rows, read after this call began. Calls that overlap share one read. Throws when
      *  the read fails. */

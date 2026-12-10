@@ -47,7 +47,8 @@ import java.io.OutputStream
 internal object DeviceMediaSnapshot {
 
     private const val MAGIC = 0x50464D53 // "PFMS"
-    private const val VERSION = 1
+    /** Bumped on any change to what [write] stores, so a file of an older format is not read. */
+    internal const val VERSION = 1
 
     /** An item count beyond this reads as a damaged file rather than a library. */
     private const val MAX_ITEMS = 5_000_000

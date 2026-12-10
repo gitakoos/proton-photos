@@ -30,7 +30,7 @@ import eu.akoos.photos.domain.entity.SyncStatus
 
 @Entity(
     tableName = "sync_state",
-    indices = [Index(value = ["userId"]), Index(value = ["status"])],
+    indices = [Index(value = ["userId"]), Index(value = ["status"]), Index(value = ["cloudFileId"])],
 )
 data class SyncStateEntity(
     @PrimaryKey val localUri: String,

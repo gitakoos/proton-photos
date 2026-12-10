@@ -28,6 +28,10 @@ import java.time.LocalDate
 
 data class GalleryUiState(
     val isLoading: Boolean = true,
+    /** The list shown is not the whole library yet: the kept screen or a first list, so no count is shown for it. */
+    val isPartialList: Boolean = false,
+    /** The list shown is the screen kept by the last run: for looking at only, never for selecting or acting on. */
+    val isScreenCache: Boolean = false,
     val items: List<GalleryItem> = emptyList(),
     val filteredItems: List<GalleryItem> = emptyList(),
     /** Month buckets of [filteredItems] ([monthYearFormat] label → items, encounter order) precomputed

@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.di.AppScope
+import eu.akoos.photos.util.safeFileId
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -114,10 +115,21 @@ class ThumbnailUrlStore @Inject constructor(
     suspend fun seed(userId: UserId) {
         val seedGeneration = synchronized(lock) { generation }
         val rows = runCatching { photoListingDao.getThumbnailUrlSeed(userId.id) }.getOrDefault(emptyList())
+        fillAbsent(seedGeneration, rows.asSequence().mapNotNull { row -> row.thumbnailUrl?.let { row.linkId to it } })
+    }
+
+    /** [seed] for [linkIds] straight from their decrypted file in [thumbnailDir], in the URL shape the decrypt writes. */
+    fun seedFromDisk(linkIds: Collection<String>, thumbnailDir: File) {
+        val seedGeneration = synchronized(lock) { generation }
+        fillAbsent(seedGeneration, linkIds.asSequence().map { linkId ->
+            linkId to "file://${File(thumbnailDir, "thumb_${safeFileId(linkId)}.jpg").absolutePath}"
+        })
+    }
+
+    private fun fillAbsent(seedGeneration: Long, candidates: Sequence<Pair<String, String>>) {
         var added = false
-        for (row in rows) {
-            val url = row.thumbnailUrl ?: continue
-            if (entries.containsKey(row.linkId)) continue
+        for ((linkId, url) in candidates) {
+            if (entries.containsKey(linkId)) continue
             val stillCurrent = synchronized(lock) {
                 if (generation != seedGeneration) return@synchronized false
                 // Keep only URLs whose backing file is still present and non-empty. An OS "Clear cache"
@@ -126,7 +138,7 @@ class ThumbnailUrlStore @Inject constructor(
                 // skips a re-decrypt while the row's URL is non-null). A dead path is dropped, so the
                 // cell falls back to null and re-decrypts on scroll. Checked under the lock so an
                 // eviction's remove() cannot slip between the check and the insert.
-                if (thumbnailFileUsable(url) && entries.putIfAbsent(row.linkId, url) == null) added = true
+                if (thumbnailFileUsable(url) && entries.putIfAbsent(linkId, url) == null) added = true
                 true
             }
             if (!stillCurrent) break

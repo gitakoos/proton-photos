@@ -142,6 +142,23 @@ interface PhotoListingDao {
     )
     suspend fun getOwnStreamLite(userId: String): List<PhotoListingLite>
 
+    /** [getOwnStreamLite]'s rows captured from [fromCaptureTime] until before [untilCaptureTime] (seconds), on the (userId, captureTime) index. */
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
+            "contentHash, tagsCsv, durationMs FROM photo_listing WHERE userId = :userId AND " +
+            "isChildOfAlbum = 0 AND captureTime >= :fromCaptureTime AND captureTime < :untilCaptureTime " +
+            "ORDER BY captureTime DESC",
+    )
+    suspend fun getOwnStreamLiteCaptured(userId: String, fromCaptureTime: Long, untilCaptureTime: Long): List<PhotoListingLite>
+
+    /** [getOwnStreamLite]'s rows among [linkIds]; callers pass at most `SQL_CHUNK_SIZE`. */
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
+            "contentHash, tagsCsv, durationMs FROM photo_listing WHERE userId = :userId AND " +
+            "isChildOfAlbum = 0 AND linkId IN (:linkIds)",
+    )
+    suspend fun getOwnStreamLiteByLinkIds(userId: String, linkIds: List<String>): List<PhotoListingLite>
+
     /**
      * Reconcile's cloud side: the rows of [observeOwnStreamLite] in the same order, as the
      * [PhotoPairingRow] columns only, read once.

@@ -160,6 +160,12 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>> =
         streamService.observeCloudPhotos(userId)
 
+    override suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        streamService.cloudPhotosCaptured(userId, fromSec, untilSec)
+
+    override suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        streamService.cloudPhotosByLinkIds(userId, linkIds)
+
     override fun observeHiddenAlbumMemberLinkIds(): Flow<Set<String>> =
         albumService.observeHiddenAlbumMemberLinkIds()
 

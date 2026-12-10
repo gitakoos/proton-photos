@@ -51,7 +51,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -62,6 +61,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -95,6 +95,9 @@ import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.model.PersonSummary
 import eu.akoos.photos.data.repository.SyncStateSnapshot
+import eu.akoos.photos.data.repository.TimelineScreen
+import eu.akoos.photos.data.repository.TimelineScreenCache
+import eu.akoos.photos.data.repository.timelineScreenKey
 import eu.akoos.photos.data.repository.drive.PhotoStreamService
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
@@ -107,6 +110,7 @@ import eu.akoos.photos.presentation.common.awaitUnlessStopped
 import eu.akoos.photos.domain.entity.LinkBasis
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
+import eu.akoos.photos.domain.usecase.QuickStartList
 import eu.akoos.photos.domain.usecase.InvalidateStrippedLocationsUseCase
 import eu.akoos.photos.domain.usecase.MIN_FACES_TO_SHOW_PERSON
 import eu.akoos.photos.domain.usecase.MoveToFolderUseCase
@@ -181,6 +185,32 @@ private fun groupByLabel(items: List<GalleryItem>, fmt: SimpleDateFormat): List<
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
 
+/** Whether this process has timed its first read of the settings for the timeline. */
+private val settingsFirstReadMarked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** The first value at once, then the latest at most once per [periodMs], and the last one when the flow ends. */
+internal fun <T> kotlinx.coroutines.flow.Flow<T>.sampleAfterFirst(periodMs: Long): kotlinx.coroutines.flow.Flow<T> =
+    kotlinx.coroutines.flow.channelFlow {
+        val rest = kotlinx.coroutines.channels.Channel<T>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        var first = true
+        collect { value ->
+            if (first) {
+                first = false
+                send(value)
+                launch {
+                    delay(periodMs)
+                    for (next in rest) {
+                        send(next)
+                        delay(periodMs)
+                    }
+                }
+            } else {
+                rest.send(value)
+            }
+        }
+        rest.close()
+    }
+
 /**
  * Whether [dir] holds at least one decrypted thumbnail (`thumb_<id>.jpg`). Stops at the first one: the
  * cache of a large library holds tens of thousands of files, and listing them all built an object per
@@ -199,12 +229,37 @@ internal fun holdsCachedThumbnail(dir: java.io.File): Boolean = runCatching {
 /** Output of the off-main gallery computation: the hidden/bucket-filtered list (→ items), the
  *  tab/content-filtered list (→ filteredItems), the local-only pending count, and the month + day +
  *  "On this day" groupings now produced here instead of inside Compose composition. */
+/** How many of the timeline's top photos are kept for the next cold start's first paint. */
+private const val TIMELINE_SCREEN_ITEMS = 600
+
+/** The longest a changed timeline waits before its top is kept again, when no photo left it. */
+private const val TIMELINE_SCREEN_WRITE_EVERY_MS = 5_000L
+
+/** Whether a kept screen may paint over [state]: nothing shown yet and the plain, unfiltered timeline. */
+internal fun showsKeptScreen(state: GalleryUiState): Boolean =
+    state.items.isEmpty() && state.selectedFilter == GalleryFilter.All &&
+        state.contentFilter == ContentFilter() && state.selectedPersonId == null
+
+/** The cloud-only photos of a kept [screen]: the only cells that paint from the thumbnail store. */
+internal fun keptScreenCloudOnlyIds(screen: TimelineScreen): Set<String> =
+    (screen.items.asSequence() + screen.onThisDay.asSequence())
+        .mapNotNullTo(LinkedHashSet()) { (it as? GalleryItem.CloudOnly)?.cloud?.linkId }
+
+/** Whether a photo of the [kept] top is gone from [next] within the span [next] covers; true when nothing is kept yet. */
+internal fun screenLostAny(kept: List<GalleryItem>?, next: List<GalleryItem>): Boolean {
+    if (kept == null) return true
+    val floor = next.lastOrNull()?.captureTimeMs ?: return kept.isNotEmpty()
+    val nextIds = next.mapTo(HashSet()) { it.stableId }
+    return kept.any { it.captureTimeMs >= floor && it.stableId !in nextIds }
+}
+
 private data class GalleryComputed(
     val items: List<GalleryItem>,
     val filtered: List<GalleryItem>,
     val monthGroups: List<Pair<String, List<GalleryItem>>>,
     val dayGroups: List<Pair<String, List<GalleryItem>>>,
     val onThisDay: List<Pair<Int, List<GalleryItem>>>,
+    val onThisDaySource: List<GalleryItem>,
 )
 
 /**
@@ -312,6 +367,10 @@ class GalleryViewModel @Inject constructor(
     private val folderDelete: eu.akoos.photos.presentation.folders.DeviceFolderDeleteController,
     private val sharedBackup: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler,
     private val labelRepo: eu.akoos.photos.data.label.PhotoLabelRepository,
+    private val startupWorkGate: eu.akoos.photos.util.StartupWorkGate,
+    private val readHold: eu.akoos.photos.util.StartupReadHold,
+    private val screenCache: TimelineScreenCache,
+    @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GalleryUiState())
@@ -551,12 +610,30 @@ class GalleryViewModel @Inject constructor(
     private var pendingStripSkipped = 0
     private var pendingStripFailed = 0
 
+    /** The photos "On this day" was last read from: the list on screen, or a first list's own older photos. */
+    @Volatile private var onThisDaySource: List<GalleryItem> = emptyList()
+
+    private val screenCacheTried = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var screenWrite: Job? = null
+    @Volatile private var pendingScreen: Pair<me.proton.core.domain.entity.UserId?, TimelineScreen>? = null
+    @Volatile private var keptScreenItems: List<GalleryItem>? = null
+
+    /** Writes the waiting screen when the app leaves the foreground, before the process may go. */
+    private val screenFlushOnStop = object : androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+            if (pendingScreen == null) return
+            screenWrite?.cancel()
+            screenWrite = appScope.launch(Dispatchers.IO) { writePendingScreen() }
+        }
+    }.also { androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(it) }
+
     init {
+        readHold.arm()
         watchRemoteHides()
         // A change of the range regroups the carousel from the library already on screen.
         viewModelScope.launch {
             onThisDayWindow.collect { days ->
-                val items = _uiState.value.items
+                val items = onThisDaySource
                 if (items.isEmpty()) return@collect
                 val groups = withContext(Dispatchers.Default) { computeOnThisDay(items, days) }
                 _uiState.update { it.copy(onThisDayGroups = groups) }
@@ -565,7 +642,10 @@ class GalleryViewModel @Inject constructor(
         // A photo stranded between hidden and visible is missing from THIS screen, and the person
         // looking for it has no reason to open the hidden area, which was the only place the repair
         // ran. It belongs where the absence shows.
-        viewModelScope.launch { runCatching { hiddenVaultJournal.reconcile() } }
+        viewModelScope.launch {
+            startupWorkGate.awaitRelease()
+            runCatching { hiddenVaultJournal.reconcile() }
+        }
         observeGallery()
         observePendingUploadCount()
         observeUserInitial()
@@ -989,27 +1069,118 @@ class GalleryViewModel @Inject constructor(
         thumbnailUrlStore.seed(userId)
     }
 
+    /** The key the timeline's kept screen is read and written under; null when the media access is unknown. */
+    private suspend fun screenKey(userId: me.proton.core.domain.entity.UserId?): String? {
+        val environment = localRepo.currentMediaEnvironment() ?: return null
+        val settings = runCatching { context.settingsDataStore.data.first() }.getOrNull() ?: return null
+        return timelineScreenKey(userId?.id, environment, settings.asMap().mapKeys { it.key.name })
+    }
+
+    /** Paints the screen kept by the last run until the first real list replaces it; once per screen. */
+    private suspend fun showKeptScreen(userId: me.proton.core.domain.entity.UserId?) {
+        if (!screenCacheTried.compareAndSet(false, true)) return
+        val screen = withContext(Dispatchers.IO) {
+            screenKey(userId)?.let(screenCache::read)?.also { screen ->
+                if (userId != null) {
+                    thumbnailUrlStore.seedFromDisk(keptScreenCloudOnlyIds(screen), java.io.File(context.cacheDir, "thumbnails"))
+                }
+            }
+        } ?: return
+        val shown = withContext(Dispatchers.Default) {
+            Triple(groupByMonth(screen.items), groupByDay(screen.items), computeOnThisDay(screen.onThisDay, onThisDayWindow.value))
+        }
+        var applied = false
+        _uiState.update { state ->
+            if (!showsKeptScreen(state)) return@update state
+            applied = true
+            state.copy(
+                isLoading = false,
+                isPartialList = true,
+                isScreenCache = true,
+                items = screen.items,
+                filteredItems = screen.items,
+                monthGroups = shown.first,
+                dayGroups = shown.second,
+                onThisDayGroups = shown.third,
+                hiddenCloudLinkIds = screen.hiddenCloudLinkIds,
+                albumHideCloudIds = screen.albumHideCloudIds,
+            )
+        }
+        if (applied) {
+            onThisDaySource = screen.onThisDay
+            eu.akoos.photos.util.PerfDiagnostics.mark("quickstart:screen-cache", screen.items.size)
+        }
+    }
+
+    /** Keeps the top of the full timeline for the next cold start: at once when a photo left it, else at most every few seconds. */
+    private fun keepScreen(userId: me.proton.core.domain.entity.UserId?, computed: GalleryComputed, sources: GallerySources) {
+        val state = _uiState.value
+        if (state.selectedFilter != GalleryFilter.All || state.contentFilter != ContentFilter() || state.selectedPersonId != null) return
+        val head = computed.filtered.take(TIMELINE_SCREEN_ITEMS)
+        val onThisDay = computed.onThisDay.flatMap { it.second }
+        val links = (head + onThisDay).mapNotNullTo(HashSet()) { item ->
+            when (item) {
+                is GalleryItem.Synced -> item.cloud.linkId
+                is GalleryItem.CloudOnly -> item.cloud.linkId
+                is GalleryItem.LocalOnly -> null
+            }
+        }
+        pendingScreen = userId to TimelineScreen(
+            head,
+            onThisDay,
+            sources.hiddenCloudLinkIds.filterTo(HashSet()) { it in links },
+            sources.cloudInAlbum.filterTo(HashSet()) { it in links },
+        )
+        if (screenLostAny(keptScreenItems, head)) {
+            screenWrite?.cancel()
+            screenWrite = appScope.launch(Dispatchers.IO) { writePendingScreen() }
+        } else if (screenWrite?.isActive != true) {
+            screenWrite = appScope.launch(Dispatchers.IO) {
+                delay(TIMELINE_SCREEN_WRITE_EVERY_MS)
+                writePendingScreen()
+            }
+        }
+    }
+
+    private suspend fun writePendingScreen() {
+        val (userId, screen) = pendingScreen ?: return
+        val key = screenKey(userId) ?: return
+        screenCache.write(key, screen)
+        if (pendingScreen?.second === screen) pendingScreen = null
+        keptScreenItems = screen.items
+    }
+
     private fun observeGallery() {
         viewModelScope.launch {
             // Re-subscribe when the primary account changes rather than capturing the first value: a
             // signed-in user emits one stable id (the pipeline below is unchanged), but a no-account
             // session starts null and a later sign-in swaps the feed in place. collectLatest cancels the
             // previous run and rebuilds against the new id.
+            var shownUser: me.proton.core.domain.entity.UserId? = null
             accountManager.getPrimaryUserId().distinctUntilChanged().collectLatest { userId ->
+                // A screen kept for one account never shows after its sign-out or for another one.
+                if (shownUser != null && userId != shownUser) withContext(Dispatchers.IO) { screenCache.drop() }
+                shownUser = userId
                 observeGalleryForUser(userId)
             }
         }
     }
 
     private suspend fun observeGalleryForUser(userId: me.proton.core.domain.entity.UserId?) = coroutineScope {
+        launch { showKeptScreen(userId) }
         // Prime the thumbnail-URL store from the DB once, off the Main thread, so cells decrypted in
         // a previous session paint immediately (the timeline projection no longer carries the URL).
         // Detached so it never delays the item stream below; the DAO read is off-Main already.
         if (userId != null) launch(Dispatchers.Default) {
+            // A file check per row, so not while the first list is drawn.
+            startupWorkGate.awaitFirstFrame()
             runCatching { reconcileThumbnailCacheThenSeed(userId) }
         }
 
         val hiddenUrisFlow = context.settingsDataStore.data.map {
+            if (settingsFirstReadMarked.compareAndSet(false, true)) {
+                eu.akoos.photos.util.PerfDiagnostics.mark("settings:firstread", 0)
+            }
             it[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()
         }.catch {
             // A DataStore read hiccup degrades to "nothing hidden" rather than
@@ -1024,6 +1195,9 @@ class GalleryViewModel @Inject constructor(
         // entries are "hidden on this device" without opening the Hidden screen.
         val hiddenCloudLinkIdsFlow = if (userId != null) syncStateSnapshot.observe(userId).map { sync ->
             sync.hiddenCloudIds
+        }.onStart {
+            // The vaulted rows alone, so the first list does not wait for the whole table.
+            emit(syncStateSnapshot.hiddenRows(userId).mapNotNullTo(HashSet()) { it.cloudFileId })
         }.flowOn(Dispatchers.Default).catch {
             // A failure here degrades to "no overlays" instead of throwing into combine.
             android.util.Log.w("GalleryVM", "hiddenCloudLinkIds source failed: ${it.message}")
@@ -1068,24 +1242,11 @@ class GalleryViewModel @Inject constructor(
             emit(emptySet())
         }
 
-        // Coalesce bursts of single-row DAO mutations (e.g. 50 thumbnail decrypts
-        // landing during a Gallery first-load) into one emit per ~300 ms. Without this,
-        // every decrypt completion re-emits the full items list, invalidates the
-        // LazyVerticalGrid, and recomposes every cell — scroll stutters until decrypts
-        // quiet down. `sample` (not `debounce`) is required: a debounce only emits after
-        // a quiet gap, so a continuous decrypt burst (a completion every ~100-200 ms)
-        // keeps resetting the timer and the grid never repaints until the burst ends or
-        // an unrelated recomposition forces it. `sample` emits the latest snapshot every
-        // 300 ms regardless, so freshly-decrypted thumbnails appear live throughout the
-        // burst. It sits on the items flow ALONE, not the combined result: the
-        // hidden-vault, hide-in-albums toggle and album-membership flows propagate
-        // immediately so flipping the toggle re-filters the grid in the very next pass.
-        // The timeline fills from the newest device photos first and takes the whole library when the device
-        // scan, which takes seconds on a large one, has finished.
+        // Rate cap, not debounce, so a decrypt burst still repaints; on the items alone so filter toggles apply at once.
         val itemsFlow = getGalleryItems.withQuickStart(
             userId,
             if (userId != null) getGalleryItems.invoke(userId) else getGalleryItems.invokeLocalOnly(),
-        ).sample(300)
+        ).sampleAfterFirst(300)
 
         // Numbers-only timing of the first pass of the process: the gap from this mark to the first
         // source value is the device scan plus the merge, then the filter pass and the first state.
@@ -1136,7 +1297,7 @@ class GalleryViewModel @Inject constructor(
                 firstPassMarked = true
                 if (markFirst) eu.akoos.photos.util.PerfDiagnostics.mark("galleryvm:start", sources.items.size)
                 val computed = withContext(Dispatchers.Default) {
-                    val items = sources.items.filter { item ->
+                    fun shown(item: GalleryItem): Boolean {
                         // Both the hidden-vault and the timeline-folder filters read off the
                         // local twin; CloudOnly has neither a local URI nor a bucket so it's
                         // never dropped by either. The folder filter is display-only — excluded
@@ -1153,8 +1314,9 @@ class GalleryViewModel @Inject constructor(
                         // you uploaded from a hidden folder would force un-hiding the whole folder.
                         val notExcludedBucket = item is GalleryItem.Synced ||
                             bucket == null || bucket !in sources.timelineExcludedBuckets
-                        notHidden && notExcludedBucket
+                        return notHidden && notExcludedBucket
                     }
+                    val items = sources.items.filter(::shown)
                     val filtered = applyFilter(
                         applyContentFilter(items, snapshot.contentFilter, snapshot.offlinePinIds),
                         snapshot.selectedFilter,
@@ -1174,16 +1336,23 @@ class GalleryViewModel @Inject constructor(
                     // filter-independent source (the grid binds allItems = state.items).
                     val monthGroups = groupByMonth(filtered)
                     val dayGroups = groupByDay(filtered)
-                    val onThisDay = computeOnThisDay(items, onThisDayWindow.value)
-                    GalleryComputed(items, filtered, monthGroups, dayGroups, onThisDay)
+                    // A first list of only the newest photos carries the older ones the row needs, so the row shows with it.
+                    val onThisDaySource = (sources.items as? QuickStartList)?.onThisDay?.filter(::shown) ?: items
+                    val onThisDay = computeOnThisDay(onThisDaySource, onThisDayWindow.value)
+                    GalleryComputed(items, filtered, monthGroups, dayGroups, onThisDay, onThisDaySource)
                 }
                 // Feed the library size into the perf diagnostics buffer (count only, no content)
                 // so a tester's copied diagnostics show the heap against the library it walked.
                 eu.akoos.photos.util.PerfDiagnostics.libraryPhotoCount = computed.items.size
+                onThisDaySource = computed.onThisDaySource
                 if (markFirst) eu.akoos.photos.util.PerfDiagnostics.mark("galleryvm:end", computed.items.size)
+                val partial = sources.items is QuickStartList
+                if (!partial) keepScreen(userId, computed, sources)
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
+                        isPartialList = partial,
+                        isScreenCache = false,
                         items = computed.items,
                         filteredItems = computed.filtered,
                         monthGroups = computed.monthGroups,
@@ -1193,7 +1362,10 @@ class GalleryViewModel @Inject constructor(
                         albumHideCloudIds = sources.cloudInAlbum,
                     )
                 }
-                if (markFirst) eu.akoos.photos.util.PerfDiagnostics.mark("galleryready:end", computed.filtered.size)
+                if (markFirst) {
+                    eu.akoos.photos.util.PerfDiagnostics.mark("galleryready:end", computed.filtered.size)
+                    startupWorkGate.firstFrameShown()
+                }
             }
     }
 
@@ -1263,13 +1435,10 @@ class GalleryViewModel @Inject constructor(
     }
 
     private fun syncOnLaunch() {
-        // The gallery is now on screen, so the early refresh started at app launch no longer
-        // needs the gentle (first-screen) cadence — flip the live signal off so any in-flight
-        // full refresh speeds back up to the normal pace on its next chunk. Done before the
-        // userId await so it takes effect immediately on arrival. The refresh below coalesces
-        // onto that same in-flight one (the walk is single-flighted) — no second refresh.
-        photoStreamService.setGentleSync(false)
+        // The timeline is on screen at release, so the launch refresh drops its gentle pacing; doSync joins that walk.
         viewModelScope.launch {
+            startupWorkGate.awaitRelease()
+            photoStreamService.setGentleSync(false)
             accountManager.getPrimaryUserId().filterNotNull().distinctUntilChanged().collectLatest { userId ->
                 doSync(userId)
             }
@@ -1322,6 +1491,7 @@ class GalleryViewModel @Inject constructor(
      */
     private fun resumeFaceIndexingOnLaunch() {
         viewModelScope.launch(Dispatchers.IO) {
+            startupWorkGate.awaitRelease()
             try {
                 val facePrefs = context.settingsDataStore.data.first()
                 if (facePrefs[SettingsKeys.AI_FEATURES_ENABLED] != true ||
@@ -1351,6 +1521,7 @@ class GalleryViewModel @Inject constructor(
      */
     private fun resumeSemanticIndexingOnLaunch() {
         viewModelScope.launch(Dispatchers.IO) {
+            startupWorkGate.awaitRelease()
             try {
                 val prefs = context.settingsDataStore.data.first()
                 if (prefs[SettingsKeys.AI_FEATURES_ENABLED] != true ||
@@ -1638,6 +1809,7 @@ class GalleryViewModel @Inject constructor(
     // ── Multi-select ──────────────────────────────────────────────────────────
 
     fun toggleSelection(item: GalleryItem) {
+        if (_uiState.value.isScreenCache) return
         _uiState.update { state ->
             val newSet = if (item in state.selectedItems)
                 state.selectedItems - item
@@ -1655,7 +1827,7 @@ class GalleryViewModel @Inject constructor(
      *  drop the whole group; otherwise add the missing ones so a partially-selected group fills
      *  to complete on the first tap. */
     fun toggleGroup(items: List<GalleryItem>) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || _uiState.value.isScreenCache) return
         _uiState.update { state ->
             val allSelected = items.all { it in state.selectedItems }
             val newSet = if (allSelected) state.selectedItems - items.toSet()
@@ -2280,6 +2452,7 @@ class GalleryViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(screenFlushOnStop)
         // A hide still waiting on its delete prompt keeps its journalled copies; the next run of the same photo,
         // from any screen, takes them over instead of copying again.
         hiddenVaultJournal.leaveForNextRun(pendingHidePrivateUris)
@@ -2301,7 +2474,7 @@ class GalleryViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .collect { queue ->
                     if (queue.isEmpty() || remoteHideBatch.isNotEmpty()) return@collect
-                    val items = _uiState.first { it.items.isNotEmpty() }.items
+                    val items = _uiState.first { it.items.isNotEmpty() && !it.isScreenCache }.items
                     if (pendingPermissionResult != null || _uiState.value.multiHideState is MultiDeleteState.Working) {
                         return@collect
                     }

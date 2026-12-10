@@ -578,6 +578,7 @@ class PhotoStreamService @Inject constructor(
     @ApplicationContext private val context: Context,
     @eu.akoos.photos.di.AppScope appScope: CoroutineScope,
     db: AppDatabase,
+    readHold: eu.akoos.photos.util.StartupReadHold,
 ) {
     private val semaphore get() = shareService.networkSemaphore
 
@@ -586,7 +587,10 @@ class PhotoStreamService @Inject constructor(
     private val cloudListing = CloudListingSource(
         scope = appScope,
         changes = { db.invalidationTracker.createFlow(PHOTO_LISTING_TABLE, emitInitialState = true).map { } },
-        read = { userId -> photoListingDao.getOwnStreamLite(userId).toCloudPhotos() },
+        read = { userId ->
+            readHold.await()
+            photoListingDao.getOwnStreamLite(userId).toCloudPhotos()
+        },
         onReadFailure = { Log.w(TAG, "cloud photo listing read failed: ${it.message}") },
     )
 
@@ -762,6 +766,14 @@ class PhotoStreamService @Inject constructor(
      * retried after a pause, so the stream itself never fails.
      */
     fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>> = cloudListing.observe(userId.id)
+
+    suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        photoListingDao.getOwnStreamLiteCaptured(userId.id, fromSec, untilSec).toCloudPhotos()
+
+    suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        linkIds.distinct().chunked(eu.akoos.photos.util.SQL_CHUNK_SIZE)
+            .flatMap { photoListingDao.getOwnStreamLiteByLinkIds(userId.id, it) }
+            .toCloudPhotos()
 
     /** Chunked at the one layer every caller (album detail, album download, hidden album) shares, so
      *  an album larger than SQLite's host-variable cap resolves instead of failing the statement. The

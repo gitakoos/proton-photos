@@ -110,6 +110,7 @@ class SharedBackupScheduler @Inject constructor(
     private val signOut: dagger.Lazy<MlSyncSignOut>,
     private val runner: dagger.Lazy<SharedBackupRunner>,
     private val driveStore: dagger.Lazy<MlDriveStore>,
+    private val startupWorkGate: eu.akoos.photos.util.StartupWorkGate,
     @AppScope private val appScope: CoroutineScope,
 ) {
     private val workManager: WorkManager
@@ -180,7 +181,10 @@ class SharedBackupScheduler @Inject constructor(
         }
         // The round at start reads the folders, so the app coming to the foreground right after lists nothing more.
         lastCheckMs = System.currentTimeMillis()
-        appScope.launch { runCatching { syncNow() } }
+        appScope.launch {
+            startupWorkGate.awaitRelease()
+            runCatching { syncNow() }
+        }
         watchForeground()
         // The same account signing back in finds its automatic backup on again; the sign-out wiped the switch, as it
         // wipes every account-tied setting, so another account on this device never inherits it.

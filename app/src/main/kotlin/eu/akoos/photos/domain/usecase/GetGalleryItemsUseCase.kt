@@ -23,15 +23,21 @@
 package eu.akoos.photos.domain.usecase
 
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -47,7 +53,10 @@ import kotlinx.coroutines.flow.shareIn
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.repository.SyncStateSnapshot
 import eu.akoos.photos.di.AppScope
+import eu.akoos.photos.util.ON_THIS_DAY_MAX_WINDOW_DAYS
 import eu.akoos.photos.util.PerfDiagnostics
+import eu.akoos.photos.util.StartupReadHold
+import eu.akoos.photos.util.onThisDaySpans
 import eu.akoos.photos.util.retryOnDbTear
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -71,13 +80,35 @@ private const val QUICK_START_COUNT = 2_000
 /** How many of the newest device photos are read live on top of a kept snapshot at a cold start. */
 private const val QUICK_START_LIVE_COUNT = 200
 
+/** How many of the newest kept device photos the timeline's very first list holds; see [quickStartHead]. */
+private const val QUICK_START_HEAD_COUNT = 3_000
+
+/** How long after the kept list is read the full feed's device scan waits for the first list. */
+private const val SCAN_HOLD_AFTER_SNAPSHOT_MS = 2_000L
+
+/** The longest the full feed's device scan waits for the first list at all. */
+private const val SCAN_HOLD_MAX_MS = 10_000L
+
+/** A diagnostics mark never fails the feed it times (plain unit tests have no Android heap reads). */
+private fun perfMark(phase: String, items: Int) {
+    runCatching { PerfDiagnostics.mark(phase, items) }
+}
+
 @Singleton
 class GetGalleryItemsUseCase @Inject constructor(
     private val localRepo: LocalMediaRepository,
     private val cloudRepo: DrivePhotoRepository,
     private val syncStateSnapshot: SyncStateSnapshot,
     @AppScope private val appScope: CoroutineScope,
+    private val readHold: StartupReadHold,
 ) {
+    internal constructor(
+        localRepo: LocalMediaRepository,
+        cloudRepo: DrivePhotoRepository,
+        syncStateSnapshot: SyncStateSnapshot,
+        appScope: CoroutineScope,
+    ) : this(localRepo, cloudRepo, syncStateSnapshot, appScope, StartupReadHold.none(appScope))
+
     // One shared upstream merge per user, so the associateBy/groupBy/sort runs ONCE across all
     // collectors (Gallery, Search, Calendar, …) instead of re-running per cold subscription.
     private val cache = ConcurrentHashMap<UserId, SharedFlow<List<GalleryItem>>>()
@@ -140,45 +171,145 @@ class GetGalleryItemsUseCase @Inject constructor(
                 .shareIn(appScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), replay = 1)
         }
 
-    /**
-     * [full] (the feed from [invoke] or [invokeLocalOnly]) with a first list put ahead of it for a
-     * screen that fills in as soon as it can. The full feed waits for the scan of the whole device, which
-     * takes seconds on a library of a hundred thousand photos; this list is merged from only the newest
-     * [QUICK_START_COUNT] device photos and so is on screen well before. It is emitted only while the full
-     * feed has not yet emitted, and the full feed replaces it as soon as it does.
-     *
-     * For a screen that shows the library, never one that acts on what is absent from it: the first list
-     * lacks the older device photos.
-     */
+    /** [full] preceded, until it emits, by [quickStartHead] and the kept list: for showing, never for acting on absence. */
     fun withQuickStart(userId: UserId?, full: Flow<List<GalleryItem>>): Flow<List<GalleryItem>> = channelFlow {
         val order = Mutex()
         var fullSeen = false
-        val quick = launch {
-            // The whole list the last complete scan of an earlier run found, with the newest photos read live on
-            // top (what was shot while the app was closed), else the newest photos alone.
-            val kept = localRepo.lastKnownMedia()?.takeIf { it.isNotEmpty() }
-            val newest = if (kept != null) withLiveNewest(kept, localRepo.newestMedia(QUICK_START_LIVE_COUNT)) else localRepo.newestMedia(QUICK_START_COUNT)
-            if (newest.isEmpty()) return@launch
-            val items = if (userId != null) {
-                val cloud = cloudRepo.observeCloudPhotos(userId).first()
-                val sync = syncStateSnapshot.observe(userId).first()
-                val hidden = cloudRepo.observeHiddenAlbumMemberLinkIds().first()
-                // A whole kept list holds every device file a cloud photo can pair with, so none is held back.
-                val shownCloud = if (kept != null) cloud else cloudForQuickStart(cloud, newest, sync)
-                withContext(Dispatchers.Default) { merge(newest, shownCloud, sync, hidden) }
-            } else {
-                withContext(Dispatchers.Default) { merge(newest, emptyList(), emptyList()) }
+        // Checked and sent under one lock with the full feed's own, so no first list can land after it.
+        suspend fun sendAhead(items: List<GalleryItem>, phase: String) = order.withLock {
+            if (!fullSeen) {
+                send(items)
+                perfMark(phase, items.size)
             }
-            // Checked and sent under one lock with the full feed's own, so the list cannot land after it.
-            order.withLock { if (!fullSeen) send(items) }
         }
+        val snapshotRead = CompletableDeferred<Unit>()
+        val scanHold = CompletableDeferred<Unit>()
+        val quick = launch {
+            try {
+                quickLists(userId, snapshotRead, scanHold) { items, phase -> sendAhead(items, phase) }
+            } finally {
+                scanHold.complete(Unit)
+            }
+        }
+        // The full feed's device scan would slow the first list's reads, so it waits for that list a moment.
+        withTimeoutOrNull(SCAN_HOLD_MAX_MS) {
+            coroutineScope {
+                val afterSnapshot = launch {
+                    snapshotRead.await()
+                    delay(SCAN_HOLD_AFTER_SNAPSHOT_MS)
+                    scanHold.complete(Unit)
+                }
+                scanHold.await()
+                afterSnapshot.cancel()
+            }
+        }
+        readHold.release()
+        perfMark("quickstart:scan-released", 0)
         full.collect { items ->
             order.withLock {
+                if (!fullSeen) perfMark("quickstart:full-sent", items.size)
                 fullSeen = true
                 quick.cancel()
                 send(items)
             }
         }
+    }
+
+    /** The first list of the newest kept photos, then the whole kept list; [scanHold] once the first has gone. */
+    private suspend fun quickLists(
+        userId: UserId?,
+        snapshotRead: CompletableDeferred<Unit>,
+        scanHold: CompletableDeferred<Unit>,
+        sendAhead: suspend (List<GalleryItem>, String) -> Unit,
+    ) {
+        coroutineScope {
+            val keptRead = async { localRepo.lastKnownMedia()?.takeIf { it.isNotEmpty() } }
+            val liveRead = async { localRepo.newestMedia(QUICK_START_LIVE_COUNT) }
+            // The whole-table reads wait for the first list, so they do not compete with its reads.
+            val cloudRead = userId?.let { id ->
+                async {
+                    scanHold.await()
+                    cloudRepo.observeCloudPhotos(id).first().also { perfMark("quickstart:cloud", it.size) }
+                }
+            }
+            val syncRead = userId?.let { id ->
+                async {
+                    scanHold.await()
+                    syncStateSnapshot.observe(id).first().also { perfMark("quickstart:sync", it.rows.size) }
+                }
+            }
+            val hiddenRead = userId?.let { async { cloudRepo.observeHiddenAlbumMemberLinkIds().first() } }
+
+            // Photos shot while the app was closed are read live on top of the kept list.
+            val kept = keptRead.await()
+            perfMark("quickstart:snapshot", kept?.size ?: 0)
+            snapshotRead.complete(Unit)
+            if (kept == null) scanHold.complete(Unit)
+            val local = if (kept != null) withLiveNewest(kept, liveRead.await()) else localRepo.newestMedia(QUICK_START_COUNT)
+            if (local.isEmpty()) {
+                coroutineContext.cancelChildren()
+                return@coroutineScope
+            }
+            val cutoff = if (kept != null) withContext(Dispatchers.Default) { quickStartCutoff(local, QUICK_START_HEAD_COUNT) } else null
+            if (cutoff != null) {
+                val spans = onThisDaySpans(ON_THIS_DAY_MAX_WINDOW_DAYS).map { it.second }
+                val (headCloud, headSync) = if (userId != null) {
+                    headSides(userId, local, cutoff, spans)
+                } else {
+                    emptyList<CloudPhoto>() to SyncStateSnapshot.Rows(emptyList())
+                }
+                val hidden = hiddenRead?.await().orEmpty()
+                withContext(Dispatchers.Default) {
+                    quickStartHead(local, headCloud, headSync, QUICK_START_HEAD_COUNT, cloudRepo::cloudContentHash, spans)?.let { head ->
+                        val merged = merge(head.local, head.cloud, headSync, hidden)
+                        val items = merged.takeWhile { it.captureTimeMs >= head.cutoffMs }
+                        val onThisDay = merged.filter { item -> spans.any { item.captureTimeMs in it } }
+                        perfMark("quickstart:merged", items.size)
+                        sendAhead(QuickStartList(items, onThisDay), "quickstart:head-sent")
+                    }
+                }
+            }
+            scanHold.complete(Unit)
+            val cloud = cloudRead?.await().orEmpty()
+            val sync = syncRead?.await() ?: SyncStateSnapshot.Rows(emptyList())
+            val hidden = hiddenRead?.await().orEmpty()
+
+            withContext(Dispatchers.Default) {
+                // A whole kept list holds every device file a cloud photo can pair with, so none is held back.
+                val shownCloud = if (kept != null) cloud else cloudForQuickStart(cloud, local, sync)
+                sendAhead(QuickStartList(merge(local, shownCloud, sync, hidden), null), "quickstart:kept-sent")
+            }
+        }
+    }
+
+    /** The Drive photos and sync rows a head cut at [cutoffMs], plus the [spans] it also shows, needs, read by index. */
+    private suspend fun headSides(
+        userId: UserId,
+        local: List<LocalMediaItem>,
+        cutoffMs: Long,
+        spans: List<LongRange>,
+    ): Pair<List<CloudPhoto>, SyncStateSnapshot.Rows> = coroutineScope {
+        val headUris = local.mapNotNull { item -> item.uri.takeIf { shownInHead(item.dateTaken, cutoffMs, spans) } }
+        val ownRowsRead = async { syncStateSnapshot.rowsByUris(userId, headUris).also { perfMark("quickstart:head-rows-own", it.size) } }
+        val hiddenRowsRead = async { syncStateSnapshot.hiddenRows(userId).also { perfMark("quickstart:head-rows-hidden", it.size) } }
+        val datedReads = (listOf(cutoffMs..Long.MAX_VALUE) + spans).map { span ->
+            val untilSec = if (span.last == Long.MAX_VALUE) Long.MAX_VALUE else Math.floorDiv(span.last, 1_000L) + 1
+            async { cloudRepo.cloudPhotosCaptured(userId, Math.floorDiv(span.first, 1_000L), untilSec) }
+        }
+        val ownRows = ownRowsRead.await()
+        val dated = datedReads.flatMap { it.await() }
+        perfMark("quickstart:head-cloud-dated", dated.size)
+        val datedIds = dated.mapTo(HashSet()) { it.linkId }
+        val linked = ownRows.mapNotNull { row -> row.cloudFileId?.takeIf { it !in datedIds } }
+        val cloud = if (linked.isEmpty()) dated else dated + cloudRepo.cloudPhotosByLinkIds(userId, linked)
+        perfMark("quickstart:head-cloud-linked", linked.size)
+        val pairedToHead = ownRows.mapNotNullTo(HashSet()) { it.cloudFileId }
+        val partnerRows = syncStateSnapshot.rowsByCloudIds(userId, cloud.map { it.linkId }.filter { it !in pairedToHead })
+        perfMark("quickstart:head-rows-partner", partnerRows.size)
+        val rows = (ownRows + hiddenRowsRead.await() + partnerRows).distinctBy { it.localUri }
+        perfMark("quickstart:head-cloud", cloud.size)
+        perfMark("quickstart:head-sync", rows.size)
+        cloud.distinctBy { it.linkId } to SyncStateSnapshot.Rows(rows)
     }
 
     /**
@@ -408,11 +539,6 @@ class GetGalleryItemsUseCase @Inject constructor(
     }
 }
 
-/**
- * The Drive photos the timeline's quick first list may show. One paired to a device file that list does not hold
- * (an older photo, outside the newest few thousand) is left out until the whole scan arrives: shown before then it
- * would read as on Drive only, and an action picked on it would act on the Drive copy alone. Pure.
- */
 /** [kept] with [live] laid over it: a uri in both is taken from [live], which is read now. */
 internal fun withLiveNewest(kept: List<LocalMediaItem>, live: List<LocalMediaItem>): List<LocalMediaItem> {
     if (live.isEmpty()) return kept
@@ -420,6 +546,75 @@ internal fun withLiveNewest(kept: List<LocalMediaItem>, live: List<LocalMediaIte
     return live + kept.filter { it.uri !in liveUris }
 }
 
+/** The date of the [size]th newest of [local], or null when [local] holds no more than [size]. */
+internal fun quickStartCutoff(local: List<LocalMediaItem>, size: Int): Long? {
+    if (size <= 0 || local.size <= size) return null
+    val dates = LongArray(local.size) { local[it].dateTaken }.also { it.sort() }
+    return dates[local.size - size]
+}
+
+/** A list shown before the full feed; a first list of the newest photos carries the older ones "On this day" reads. */
+class QuickStartList(private val items: List<GalleryItem>, val onThisDay: List<GalleryItem>?) : List<GalleryItem> by items {
+    override fun equals(other: Any?): Boolean = items == other
+
+    override fun hashCode(): Int = items.hashCode()
+
+    override fun toString(): String = items.toString()
+}
+
+/** Whether a photo dated [dateMs] belongs in a first list cut at [cutoffMs] that also shows [spans]. */
+internal fun shownInHead(dateMs: Long, cutoffMs: Long, spans: List<LongRange>): Boolean =
+    dateMs >= cutoffMs || spans.any { dateMs in it }
+
+/** Merged, then cut to the items dated at or after [cutoffMs]. */
+internal class QuickStartHead(val local: List<LocalMediaItem>, val cloud: List<CloudPhoto>, val cutoffMs: Long)
+
+/** The newest [size] device files and those in [spans], the Drive photos dated among them and both sides' partners; null when nothing is cut. */
+internal fun quickStartHead(
+    local: List<LocalMediaItem>,
+    cloud: List<CloudPhoto>,
+    sync: SyncStateSnapshot.Rows,
+    size: Int,
+    contentHash: (String) -> String?,
+    spans: List<LongRange> = emptyList(),
+): QuickStartHead? {
+    val cutoff = quickStartCutoff(local, size) ?: return null
+    val headUris = HashSet<String>(size * 2)
+    for (item in local) if (shownInHead(item.dateTaken, cutoff, spans)) headUris += item.uri
+
+    val cloudIds = HashSet<String>()
+    for (photo in cloud) if (shownInHead(photo.captureTimeMs, cutoff, spans)) cloudIds += photo.linkId
+    val cloudByHash: Map<String, CloudPhoto> by lazy(LazyThreadSafetyMode.NONE) {
+        cloud.filter { !it.contentHash.isNullOrEmpty() }.associateBy { it.contentHash!! }
+    }
+    for (row in sync.rows) {
+        if (row.localUri !in headUris) continue
+        val linked = row.cloudFileId
+        if (linked != null) {
+            cloudIds += linked
+        } else if (row.localHash.isNotEmpty()) {
+            contentHash(row.localHash)?.let { cloudByHash[it] }?.let { cloudIds += it.linkId }
+        }
+    }
+    val headCloud = cloud.filter { it.linkId in cloudIds }
+
+    val headHashes = headCloud.mapNotNullTo(HashSet()) { it.contentHash?.takeIf { hash -> hash.isNotEmpty() } }
+    val partners = HashSet<String>()
+    for (row in sync.rows) {
+        if (row.localUri in headUris) continue
+        val linked = row.cloudFileId
+        val pairs = if (linked != null) {
+            linked in cloudIds
+        } else {
+            headHashes.isNotEmpty() && row.localHash.isNotEmpty() && contentHash(row.localHash) in headHashes
+        }
+        if (pairs) partners += row.localUri
+    }
+    val headLocal = local.filter { it.uri in headUris || it.uri in partners }
+    return QuickStartHead(headLocal, headCloud, cutoff)
+}
+
+/** Drive photos a first list of the newest device files may show: none paired to a file outside that list. */
 internal fun cloudForQuickStart(
     cloud: List<CloudPhoto>,
     newest: List<LocalMediaItem>,

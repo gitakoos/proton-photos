@@ -114,6 +114,9 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
     lateinit var accountChoiceRestoreLazy: dagger.Lazy<eu.akoos.photos.data.preferences.AccountChoiceRestore>
 
     @Inject
+    lateinit var startupWorkGateLazy: dagger.Lazy<eu.akoos.photos.util.StartupWorkGate>
+
+    @Inject
     lateinit var localEncryptionLazy: dagger.Lazy<eu.akoos.photos.data.localcrypto.LocalEncryptionCoordinator>
     private val localEncryption: eu.akoos.photos.data.localcrypto.LocalEncryptionCoordinator get() = localEncryptionLazy.get()
 
@@ -154,6 +157,8 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         }
         // First: clears scratch plaintext of an earlier process, then encrypts what an earlier version left plain.
         localEncryption.start()
+        // Its wait for the first timeline frame times out from here, the start of the process.
+        startupWorkGateLazy.get()
         // A metadata write this app makes to a backed-up device photo records the bytes it left on the
         // photo's backup row, so free-up does not take that write for an edit to back up again. One queue
         // records them in the order they landed, so a second write chains on the first.
