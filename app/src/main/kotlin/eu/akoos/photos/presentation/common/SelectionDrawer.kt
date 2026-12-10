@@ -129,6 +129,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import eu.akoos.photos.R
+import eu.akoos.photos.data.image.preferMediaStoreThumbnail
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
 import eu.akoos.photos.presentation.gallery.PhotoCellInputs
@@ -1228,6 +1229,7 @@ private fun SelectionThumb(
                 ImageRequest.Builder(context)
                     .data(imageData)
                     .size(SELECTION_THUMB_PX)
+                    .preferMediaStoreThumbnail()
                     .crossfade(false)
                     .apply {
                         // A vault photo is decoded fresh every time and kept out of both caches, so

@@ -42,6 +42,7 @@ import coil.decode.VideoFrameDecoder
 import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import coil.util.DebugLogger
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import eu.akoos.photos.data.image.HeapReliefValve
+import eu.akoos.photos.data.image.MediaStoreThumbnailFetcher
 import eu.akoos.photos.data.image.UltraHdrDecoder
+import eu.akoos.photos.data.image.shedHalf
 import eu.akoos.photos.data.preferences.CompressionPreferences
 import eu.akoos.photos.data.preferences.LanguagePrefsBoot
 import eu.akoos.photos.data.preferences.SettingsKeys
@@ -225,17 +229,14 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
 
     // OS memory-pressure moments: record a perf sample so a tester's diagnostics capture how close
     // the heap ran to the cap when the system asked the app to trim. Numbers only (see PerfDiagnostics).
-    // From RUNNING_LOW upward (and every background COMPLETE level) also drop the Coil decoded-bitmap
-    // cache: re-decoded from disk on next paint, never a bitmap Compose is currently drawing.
+    // Both Coil loaders trim their own memory caches on these signals, so only the deep-zoom tiles are dropped here.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         eu.akoos.photos.util.PerfDiagnostics.sample("trim:$level")
         @Suppress("DEPRECATION")
         val shedFrom = android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         if (level >= shedFrom) {
-            imageLoader.memoryCache?.clear()
             eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
-            staticImageLoader.memoryCache?.clear()
         }
     }
 
@@ -611,18 +612,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         )
     }
 
-    /**
-     * Foreground-only heap sampler + heap-relief watchdog: while any Activity is started, loop a cheap
-     * [Runtime] read into [PerfDiagnostics] every 4 s (the buffer dedupes steady-state periodic lines,
-     * keeping only peaks / pressure / a ~60 s heartbeat), a short interval so a fast video-decode heap
-     * spike is caught before the cap. After each read, if used heap is at [HEAP_RELIEF_HIGH_RATIO]+ of
-     * the cap the Coil decoded-bitmap cache is dropped (re-decoded from disk on next paint, never a
-     * live-drawn bitmap) to pull the process back from the OOM point. A low/high hysteresis stops it
-     * re-clearing every tick while still high: after a clear it stays armed-off until the heap first
-     * falls below [HEAP_RELIEF_LOW_RATIO]. Cancelled on ON_STOP so nothing samples while backgrounded.
-     * Runs in RELEASE too, since testers run release builds and this is how their copied diagnostics
-     * capture the sustained-scroll heap; the reads are trivial.
-     */
+    /** Every 4 s in the foreground (release builds too) records the heap and sheds image caches near the cap. */
     private fun registerForegroundHeapSampler() {
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : androidx.lifecycle.DefaultLifecycleObserver {
@@ -631,18 +621,23 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
                 override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                     if (samplerJob?.isActive == true) return
                     samplerJob = appScope.launch {
-                        var relievedWhileHigh = false
+                        val valve = HeapReliefValve(high = HEAP_RELIEF_HIGH_RATIO, low = HEAP_RELIEF_LOW_RATIO)
                         while (isActive) {
                             eu.akoos.photos.util.PerfDiagnostics.sample("periodic")
                             val ratio = eu.akoos.photos.util.PerfDiagnostics.heapUsedRatio()
-                            if (ratio >= HEAP_RELIEF_HIGH_RATIO && !relievedWhileHigh) {
-                                imageLoader.memoryCache?.clear()
-                                eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
-                                staticImageLoader.memoryCache?.clear()
-                                eu.akoos.photos.util.PerfDiagnostics.recordHeapRelief()
-                                relievedWhileHigh = true
-                            } else if (ratio < HEAP_RELIEF_LOW_RATIO) {
-                                relievedWhileHigh = false
+                            when (valve.onSample(ratio)) {
+                                HeapReliefValve.Step.HALVE -> {
+                                    imageLoader.memoryCache?.shedHalf()
+                                    eu.akoos.photos.presentation.viewer.trimDeepZoomMemory()
+                                    staticImageLoader.memoryCache?.shedHalf()
+                                    eu.akoos.photos.util.PerfDiagnostics.recordHeapRelief()
+                                }
+                                HeapReliefValve.Step.CLEAR -> {
+                                    imageLoader.memoryCache?.clear()
+                                    staticImageLoader.memoryCache?.clear()
+                                    eu.akoos.photos.util.PerfDiagnostics.recordHeapRelief()
+                                }
+                                HeapReliefValve.Step.NONE -> Unit
                             }
                             delay(HEAP_SAMPLE_INTERVAL_MS)
                         }
@@ -672,6 +667,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         .components {
             // Encrypted hidden photos decode from a decrypting stream; everything else is untouched.
             add(eu.akoos.photos.data.localcrypto.VaultImageFetcher.Factory())
+            add(MediaStoreThumbnailFetcher.Factory())
             // First in line from the API that can attach a gain map at all, and even there it claims
             // a load only when that load opted in and the bytes actually carry one. Every other load
             // falls straight through to the decoders below and decodes identically.
@@ -691,6 +687,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
             }
         }
         .crossfade(true)
+        .apply { if (BuildConfig.DEBUG) logger(DebugLogger()) }
         .memoryCache {
             MemoryCache.Builder(this)
                 .maxSizePercent(0.18)

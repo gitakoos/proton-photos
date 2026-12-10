@@ -78,6 +78,7 @@ import coil.compose.AsyncImagePainter
 import coil.imageLoader
 import coil.request.ImageRequest
 import eu.akoos.photos.R
+import eu.akoos.photos.data.image.preferMediaStoreThumbnail
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.CategorizeItem
 import eu.akoos.photos.presentation.common.LocalVideoThumb
@@ -503,6 +504,7 @@ internal fun PhotoCell(
                     ImageRequest.Builder(context)
                         .data(resolvedImageData)
                         .size(if (isHiddenOnDevice) HIDDEN_THUMB_PX else GRID_THUMB_PX)
+                        .preferMediaStoreThumbnail()
                         .memoryCacheKey(if (isHiddenOnDevice) hiddenThumbKey(stableKey) else stableKey)
                         .crossfade(false)
                         .build()

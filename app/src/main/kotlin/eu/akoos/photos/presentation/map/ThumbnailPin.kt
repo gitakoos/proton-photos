@@ -35,6 +35,7 @@ import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import eu.akoos.photos.data.image.preferMediaStoreThumbnail
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
 
@@ -227,6 +228,7 @@ internal suspend fun loadPinBitmap(
         val request = ImageRequest.Builder(context)
             .data(imageData)
             .size(PIN_THUMB_PX)
+            .preferMediaStoreThumbnail()
             // Software bitmap so it can be composited onto the pin Canvas.
             .allowHardware(false)
             .build()
