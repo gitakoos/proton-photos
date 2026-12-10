@@ -2635,6 +2635,12 @@
     <string name="edit_upload_failed_text_lost">Drive était injoignable et la copie modifiée n\'a pas pu être enregistrée. Ouvrez l\'original et modifiez-le à nouveau.</string>
     <string name="edit_album_add_failed_title">Copie modifiée non ajoutée à l\'album</string>
     <string name="edit_album_add_failed_text">La copie modifiée a été enregistrée, mais n\'a pas pu être ajoutée à l\'album. Ouvrez-la et choisissez Ajouter à l\'album.</string>
+    <string name="changed_copy_replaced_title">Remplacé par votre modification (%1$d)</string>
+    <string name="changed_copy_replaced_text">L\'original est dans la corbeille Proton.</string>
+    <string name="changed_copy_kept_title">Modification enregistrée comme copie (%1$d)</string>
+    <string name="changed_copy_kept_text">L\'original n\'a pas pu être remplacé : les deux sont conservés.</string>
+    <string name="changed_copy_not_uploaded_title">Modification non envoyée (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Le fichier modifié reste sur l\'appareil ; la photo dans Proton est inchangée.</string>
     <string name="upload_status_compressing_percent">Compression %1$d %%</string>
     <string name="sync_worker_notification_compressing">Compression de la vidéo (%1$d %%)</string>
     <string name="compression_badge_hardware">Matériel</string>

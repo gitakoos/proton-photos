@@ -55,6 +55,7 @@ class FreeUpSpaceUseCase @Inject constructor(
     private val uncheckedStore: FreeUpUncheckedStore,
     private val shortCopies: ShortCloudCopyStore = ShortCloudCopyStoreImpl(context),
     private val claimedSizes: DriveCopyClaimedSize? = null,
+    private val changedCopies: eu.akoos.photos.domain.repository.ChangedCopyReplaceStore? = null,
 ) {
     /** What a device copy is, measured against the backup it is about to be deleted on. */
     enum class DeviceCopyCheck {
@@ -374,7 +375,7 @@ class FreeUpSpaceUseCase @Inject constructor(
         try {
             when (verdict) {
                 DeviceCopyCheck.CHANGED ->
-                    syncStateRepo.requeueChangedDeviceCopy(userId, row, sha1, stamp.sizeBytes)
+                    syncStateRepo.requeueChangedDeviceCopy(userId, row, sha1, stamp.sizeBytes, changedCopies, shortIds)
                 DeviceCopyCheck.SHORT_ON_DRIVE -> {
                     if (linkId != null) {
                         shortCopies.add(listOf(linkId))

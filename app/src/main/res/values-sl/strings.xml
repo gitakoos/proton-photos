@@ -2786,6 +2786,12 @@
     <string name="edit_upload_failed_text_lost">Drive ni bil dosegljiv in urejene kopije ni bilo mogoče shraniti. Odprite izvirnik in ga uredite znova.</string>
     <string name="edit_album_add_failed_title">Urejena kopija ni bila dodana v album</string>
     <string name="edit_album_add_failed_text">Urejena kopija je bila shranjena, vendar je ni bilo mogoče dodati v album. Odprite jo in izberite Dodajte v album.</string>
+    <string name="changed_copy_replaced_title">Zamenjano z vašim urejanjem (%1$d)</string>
+    <string name="changed_copy_replaced_text">Izvirnik je v Protonovem košu.</string>
+    <string name="changed_copy_kept_title">Urejanje shranjeno kot kopija (%1$d)</string>
+    <string name="changed_copy_kept_text">Izvirnika ni bilo mogoče zamenjati, zato sta tu oba.</string>
+    <string name="changed_copy_not_uploaded_title">Urejanje ni naloženo (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Spremenjena datoteka ostane v napravi, fotografija v Protonu je nespremenjena.</string>
     <string name="upload_status_compressing_percent">Stiskanje %1$d %%</string>
     <string name="sync_worker_notification_compressing">Stiskanje videoposnetka (%1$d %%)</string>
     <string name="compression_badge_hardware">Strojni</string>

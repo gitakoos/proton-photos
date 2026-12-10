@@ -162,6 +162,7 @@ class UploadPendingUseCase @Inject constructor(
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
     private val shortCopyReplacer: eu.akoos.photos.data.upload.ShortCopyReplacer? = null,
     private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
+    private val changedCopyReplacer: eu.akoos.photos.data.upload.ChangedCopyReplacer? = null,
 ) {
     private val mutex = Mutex()
 
@@ -425,6 +426,7 @@ class UploadPendingUseCase @Inject constructor(
         // A short Drive copy whose whole replacement is already up but could not be moved to the trash
         // then (an album that did not take the whole copy, a failed trash call) is tried again.
         shortCopyReplacer?.retryPending(userId) { uri -> syncStateRepo.getByUri(uri) }
+        changedCopyReplacer?.retryPending(userId) { uri -> syncStateRepo.getByUri(uri) }
 
         // Age-sweep abandoned upload temps. A retryable failure deliberately preserves its resume
         // dir, and a process death can strand any other upload temp; none are otherwise age-swept, so
@@ -1024,6 +1026,25 @@ class UploadPendingUseCase @Inject constructor(
                 Log.d(UPLOAD_TAG, "Skipping ${rawLocalItem.displayName}: already claimed by another pass or no longer local-only")
                 return
             }
+            // A file another app changed goes up in its Drive copy's place, unless that copy cannot take it.
+            val replacer = changedCopyReplacer
+            val plan = replacer?.planFor(userId, state.localUri, rawLocalItem.mimeType)
+            if (replacer != null && plan == eu.akoos.photos.data.upload.ChangedCopyPlan.Refused) {
+                Log.w(UPLOAD_TAG, "Changed file not uploaded: its Drive photo cannot be replaced")
+                withContext(NonCancellable) { replacer.refused(userId, state) }
+                finishedCount.incrementAndGet()
+                return
+            }
+            if (replacer != null && plan == eu.akoos.photos.data.upload.ChangedCopyPlan.Gone) {
+                Log.w(UPLOAD_TAG, "Changed file not uploaded: its Drive photo is no longer on Drive")
+                withContext(NonCancellable) {
+                    releaseUploadClaim(state.localUri, userId)
+                    replacer.gone(state.localUri)
+                }
+                finishedCount.incrementAndGet()
+                return
+            }
+            val replacing = plan as? eu.akoos.photos.data.upload.ChangedCopyPlan.Replace
             // Once claimed, the batch stop never abandons this item: a user stop is honoured only at the
             // upload workers' item boundary (before the claim). Only a cancel of this one photo
             // ([cancelItem]) or an OS stop cancels it mid-pipeline: every native PGP call of the app's own
@@ -1037,7 +1058,7 @@ class UploadPendingUseCase @Inject constructor(
             // (below) so a failed upload never renames a file that has no Drive copy. Strip-on-upload
             // runs against the bytes independently, so a stripped + renamed photo still gets erased.
             var mirrorRenameTarget: String? = null
-            val renamedItem = if (renameToCaptureDate) {
+            val renamedItem = if (renameToCaptureDate && replacing == null) {
                 val newName = uploadRenamedName(rawLocalItem.displayName, rawLocalItem.dateTaken, System.currentTimeMillis())
                 Log.d(UPLOAD_TAG, "Rename-on-upload: '${rawLocalItem.displayName}' → '$newName'")
                 if (mirrorStripToLocal) mirrorRenameTarget = newName
@@ -1082,8 +1103,9 @@ class UploadPendingUseCase @Inject constructor(
             if (exifDateTimeOriginalMs != null && exifDateTimeOriginalMs > 0L) {
                 Log.d(UPLOAD_TAG, "Corrected capture date from EXIF for ${renamedItem.displayName}")
             }
-            val localItem = if (resolvedCaptureTime != renamedItem.dateTaken) {
-                renamedItem.copy(dateTaken = resolvedCaptureTime)
+            val captureTime = replacing?.captureMs?.takeIf { it > 0L && !stripCaptureTime } ?: resolvedCaptureTime
+            val localItem = if (captureTime != renamedItem.dateTaken) {
+                renamedItem.copy(dateTaken = captureTime)
             } else {
                 renamedItem
             }
@@ -1121,7 +1143,9 @@ class UploadPendingUseCase @Inject constructor(
 
             // Another app's backup (or an earlier upload whose row was lost) may already hold this file on
             // Drive under its own name and bytes: the file is linked to that photo instead of sent again.
-            val driveCopy: String? = deviceSha1?.let { driveCopyOf(userId, state.localUri, rawLocalItem.displayName, it) }
+            val driveCopy: String? = deviceSha1?.let {
+                driveCopyOf(userId, state.localUri, replacing?.name ?: rawLocalItem.displayName, it)
+            }
             if (driveCopy != null) mirrorRenameTarget = null
 
             val prepared = if (driveCopy != null) {
@@ -1201,7 +1225,10 @@ class UploadPendingUseCase @Inject constructor(
                 eu.akoos.photos.util.MediaTypes.forUpload(sizedItem.displayName, sizedItem.mimeType),
                 temps.producedMime,
             )
-            val uploadItem = sizedItem.copy(displayName = uploadName, mimeType = uploadMime)
+            val uploadItem = sizedItem.copy(
+                displayName = replacing?.name?.let { eu.akoos.photos.data.upload.replacementName(it, uploadName) } ?: uploadName,
+                mimeType = uploadMime,
+            )
 
             // Throttled progress relay. PhotoUploadService already debounces to ~250 ms per
             // phase, but a single batch can have multiple uploads in flight (UPLOAD_PARALLELISM
@@ -1267,7 +1294,9 @@ class UploadPendingUseCase @Inject constructor(
                     videoDimsOverride = videoDimsOverride,
                 )
                 cloudRepo.uploadFile(
-                    userId, uploadItem, hash, finalUploadUri, xAttrMetadata, onProgressForFile,
+                    userId, uploadItem, hash, finalUploadUri,
+                    if (replacing != null) xAttrMetadata.copy(replacesLinkId = replacing.oldLinkId) else xAttrMetadata,
+                    onProgressForFile,
                 )
             }
             if (driveCopy != null) Log.d(UPLOAD_TAG, "Already on Drive, linked instead of uploaded: $logRef")
@@ -1337,6 +1366,7 @@ class UploadPendingUseCase @Inject constructor(
                 Log.w(UPLOAD_TAG, "Upload of $logRef returned a link recorded as short; the device file stays")
             } else {
                 shortCopyReplacer?.replaced(userId, state.localUri, cloudId)
+                changedCopyReplacer?.replaced(userId, state.localUri, cloudId)
             }
 
             // Mirror the cloud rename onto the on-device file now that the upload is committed (and
@@ -1380,10 +1410,12 @@ class UploadPendingUseCase @Inject constructor(
                     if (verdict == DeleteRecheck.CHANGED && currentHash != null) {
                         withContext(NonCancellable) {
                             try {
-                                syncStateRepo.requeueChangedDeviceCopy(
-                                    userId, syncedState, currentHash,
-                                    deviceFiles.deviceFileLength(state.localUri) ?: syncedState.sizeBytes,
-                                )
+                                val length = deviceFiles.deviceFileLength(state.localUri) ?: syncedState.sizeBytes
+                                if (changedCopyReplacer != null) {
+                                    changedCopyReplacer.requeueAfterUpload(userId, syncedState, currentHash, length)
+                                } else {
+                                    syncStateRepo.requeueChangedDeviceCopy(userId, syncedState, currentHash, length)
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {

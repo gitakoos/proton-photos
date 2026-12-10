@@ -633,6 +633,12 @@ object SettingsKeys {
      *  their whole backup, as delete-after-backup asked. */
     val DELETE_AFTER_WHOLE_BACKUP_URIS = stringSetPreferencesKey("delete_after_whole_backup_uris")
 
+    /** `linkId|sha1|deviceUri` for each Drive copy a changed device file goes up to replace. */
+    val CHANGED_COPY_REPLACES = stringSetPreferencesKey("changed_copy_replaces")
+
+    /** When this account first looked for device files changed in place; only changes after it replace. */
+    val CHANGED_COPY_BASELINE_MS = longPreferencesKey("changed_copy_baseline_ms")
+
     /** Whether the one-time look for the photo editor's short Drive copies ran for this account. Until it
      *  has, free-up checks each such copy itself. */
     fun editorCopiesCheckedKey(userId: String) =

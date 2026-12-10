@@ -41,6 +41,8 @@ data class OwnDeviceWrite(
     val before: String,
     val beforeStamp: DeviceFileStamp?,
     val after: String,
+    // When OwnWriteJournal noted the rewrite began, 0 when it was not noted.
+    val journaledAt: Long = 0L,
 )
 
 /**

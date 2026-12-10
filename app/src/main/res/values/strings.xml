@@ -2664,6 +2664,12 @@
     <string name="edit_upload_failed_text_lost">Drive could not be reached and the edited copy could not be saved. Open the original and edit it again.</string>
     <string name="edit_album_add_failed_title">Edited copy not added to the album</string>
     <string name="edit_album_add_failed_text">The edited copy was saved, but it could not be added to the album. Open it and choose Add to album.</string>
+    <string name="changed_copy_replaced_title">Replaced with your edit (%1$d)</string>
+    <string name="changed_copy_replaced_text">The original is in the Proton trash.</string>
+    <string name="changed_copy_kept_title">Your edit is saved as a copy (%1$d)</string>
+    <string name="changed_copy_kept_text">The original could not be replaced, so both are in the library.</string>
+    <string name="changed_copy_not_uploaded_title">Edit not uploaded (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">The changed file stays on this device and the photo in Proton is unchanged.</string>
     <string name="codec_name_avc" translatable="false">H.264</string>
     <string name="codec_name_hevc" translatable="false">H.265</string>
     <string name="codec_name_av1" translatable="false">AV1</string>

@@ -2548,6 +2548,12 @@
     <string name="edit_upload_failed_text_lost">Drive\'a ulaşılamadı ve düzenlenen kopya kaydedilemedi. Orijinali açıp tekrar düzenle.</string>
     <string name="edit_album_add_failed_title">Düzenlenen kopya albüme eklenmedi</string>
     <string name="edit_album_add_failed_text">Düzenlenen kopya kaydedildi ancak albüme eklenemedi. Kopyayı aç ve Albüme ekle\'yi seç.</string>
+    <string name="changed_copy_replaced_title">Düzenlemenle değiştirildi (%1$d)</string>
+    <string name="changed_copy_replaced_text">Orijinal, Proton çöp kutusunda.</string>
+    <string name="changed_copy_kept_title">Düzenlemen kopya olarak kaydedildi (%1$d)</string>
+    <string name="changed_copy_kept_text">Orijinal değiştirilemedi, bu yüzden ikisi de kitaplıkta.</string>
+    <string name="changed_copy_not_uploaded_title">Düzenleme yüklenmedi (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Değiştirilen dosya bu cihazda kalır, Proton\'daki fotoğraf değişmez.</string>
     <string name="upload_status_compressing_percent">Sıkıştırılıyor %1$d%%</string>
     <string name="sync_worker_notification_compressing">Video sıkıştırılıyor (%1$d%%)</string>
     <string name="compression_badge_hardware">Donanım</string>

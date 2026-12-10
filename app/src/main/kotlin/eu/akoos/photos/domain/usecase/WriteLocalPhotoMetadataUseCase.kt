@@ -188,6 +188,7 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
             } else {
                 null
             }
+            val journaledAt = if (announce) eu.akoos.photos.data.upload.OwnWriteJournal(context).started(uri) else 0L
             val result = pfd.use {
                 Mp4CreationTime.stamp(
                     it.fileDescriptor,
@@ -205,7 +206,7 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
             if (result.stamped) {
                 if (result.before != null && result.after != null) {
                     eu.akoos.photos.data.upload.OwnDeviceWrites.wrote(
-                        eu.akoos.photos.data.upload.OwnDeviceWrite(uri, result.before, beforeStamp, result.after),
+                        eu.akoos.photos.data.upload.OwnDeviceWrite(uri, result.before, beforeStamp, result.after, journaledAt),
                     )
                 }
             } else {

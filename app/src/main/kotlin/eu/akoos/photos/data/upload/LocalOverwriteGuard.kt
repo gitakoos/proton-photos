@@ -89,6 +89,7 @@ class LocalOverwriteGuard(private val context: Context) {
         val dateBefore = if (galleryRow) RewriteCaptureDate.before(context, uri) else null
         val before = if (announce && OwnDeviceWrites.listening) sha1(uri) else null
         val beforeStamp = before?.let { runCatching { DeviceFileStamps.read(context, uri) }.getOrNull() }
+        val journaledAt = if (before != null) OwnWriteJournal(context).started(uri) else 0L
         val result = MirrorOverwriteJournal.guardedMutation(
             stage = {
                 journal.stage(uri) { backup ->
@@ -111,7 +112,7 @@ class LocalOverwriteGuard(private val context: Context) {
         fileLength(parsed)?.let { LocalRewrites.note(uri, it) }
         dateBefore?.let { RewriteCaptureDate.after(context, uri, it) }
         if (before != null) {
-            sha1(uri)?.let { after -> OwnDeviceWrites.wrote(OwnDeviceWrite(uri, before, beforeStamp, after)) }
+            sha1(uri)?.let { after -> OwnDeviceWrites.wrote(OwnDeviceWrite(uri, before, beforeStamp, after, journaledAt)) }
         }
         return result
     }

@@ -114,6 +114,15 @@ object NotificationIds {
     /** The notice that an edited copy was saved but could not be put into the album it was edited from. */
     const val EDIT_ALBUM_ADD_FAILED = 4264
 
+    /** A device file another app changed took its Drive copy's place. */
+    const val CHANGED_COPY_REPLACED = 4265
+
+    /** A changed device file went up as a copy beside its Drive photo, which could not be replaced. */
+    const val CHANGED_COPY_KEPT = 4266
+
+    /** A changed device file was not uploaded: its Drive photo cannot take another's place. */
+    const val CHANGED_COPY_NOT_UPLOADED = 4267
+
     /**
      * Reserved for album downloads, which take one id per run so two concurrent downloads keep
      * separate entries in the shade instead of overwriting each other. No fixed id may fall in here.

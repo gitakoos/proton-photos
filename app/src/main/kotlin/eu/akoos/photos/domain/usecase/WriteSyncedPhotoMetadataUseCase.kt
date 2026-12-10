@@ -299,11 +299,19 @@ class WriteSyncedPhotoMetadataUseCase @Inject constructor(
                 transient = isTransientApiError(e),
             )
         }
-        replaceCloudCopy(
-            userId, cloudPhoto, deviceUri, existing, albumIds, upload.item,
-            uploadUri = Uri.fromFile(upload.file).toString(), xAttr = upload.xAttr, sha1 = upload.sha1,
-            deviceSha1 = upload.deviceSha1, deviceSizeBytes = upload.deviceSizeBytes, onPhase = null, onUploaded = null,
-        )
+        // One replacement of a photo at a time, so a changed device file's own replace never runs beside this one.
+        if (!CloudPhotoReplacement.Claims.tryClaim(cloudPhoto.linkId)) {
+            return@withContext Result.Failed("the photo is being replaced", transient = true)
+        }
+        try {
+            replaceCloudCopy(
+                userId, cloudPhoto, deviceUri, existing, albumIds, upload.item,
+                uploadUri = Uri.fromFile(upload.file).toString(), xAttr = upload.xAttr, sha1 = upload.sha1,
+                deviceSha1 = upload.deviceSha1, deviceSizeBytes = upload.deviceSizeBytes, onPhase = null, onUploaded = null,
+            )
+        } finally {
+            CloudPhotoReplacement.Claims.release(cloudPhoto.linkId)
+        }
     }
 
     /**

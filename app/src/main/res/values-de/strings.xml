@@ -2631,6 +2631,12 @@
     <string name="edit_upload_failed_text_lost">Drive war nicht erreichbar und die bearbeitete Kopie konnte nicht gespeichert werden. Öffne das Original und bearbeite es erneut.</string>
     <string name="edit_album_add_failed_title">Bearbeitete Kopie nicht zum Album hinzugefügt</string>
     <string name="edit_album_add_failed_text">Die bearbeitete Kopie wurde gespeichert, konnte aber nicht zum Album hinzugefügt werden. Öffne sie und wähle Zum Album hinzufügen.</string>
+    <string name="changed_copy_replaced_title">Durch deine Bearbeitung ersetzt (%1$d)</string>
+    <string name="changed_copy_replaced_text">Das Original liegt im Proton-Papierkorb.</string>
+    <string name="changed_copy_kept_title">Bearbeitung als Kopie gespeichert (%1$d)</string>
+    <string name="changed_copy_kept_text">Das Original ließ sich nicht ersetzen, daher sind beide vorhanden.</string>
+    <string name="changed_copy_not_uploaded_title">Bearbeitung nicht hochgeladen (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Die geänderte Datei bleibt auf dem Gerät, das Foto in Proton ist unverändert.</string>
     <string name="upload_status_compressing_percent">Komprimieren %1$d %%</string>
     <string name="sync_worker_notification_compressing">Video wird komprimiert (%1$d %%)</string>
     <string name="compression_badge_hardware">Hardware</string>

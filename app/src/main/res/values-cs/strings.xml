@@ -2792,6 +2792,12 @@
     <string name="edit_upload_failed_text_lost">Drive nebyl dostupný a upravenou kopii se nepodařilo uložit. Otevřete originál a upravte ho znovu.</string>
     <string name="edit_album_add_failed_title">Upravená kopie nebyla přidána do alba</string>
     <string name="edit_album_add_failed_text">Upravená kopie byla uložena, ale nepodařilo se ji přidat do alba. Otevřete ji a zvolte Přidat do alba.</string>
+    <string name="changed_copy_replaced_title">Nahrazeno vaší úpravou (%1$d)</string>
+    <string name="changed_copy_replaced_text">Originál je v koši Proton.</string>
+    <string name="changed_copy_kept_title">Úprava uložena jako kopie (%1$d)</string>
+    <string name="changed_copy_kept_text">Originál nešlo nahradit, takže zůstávají oba.</string>
+    <string name="changed_copy_not_uploaded_title">Úprava nenahrána (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Změněný soubor zůstává v zařízení a fotka v Protonu je beze změny.</string>
     <string name="upload_status_compressing_percent">Komprimace %1$d %%</string>
     <string name="sync_worker_notification_compressing">Komprimace videa (%1$d %%)</string>
     <string name="compression_badge_hardware">Hardwarový</string>

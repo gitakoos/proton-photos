@@ -273,6 +273,30 @@ class FreeUpSpaceSweepTest {
     }
 
     @Test
+    fun `a photo edited in place since its backup is queued to replace its Drive copy`() = runTest {
+        val replaces = InMemoryChangedCopyReplaceStore()
+        val context = mockk<Context>(relaxed = true)
+        every { context.contentResolver } returns resolver
+        val replacing = FreeUpSpaceUseCase(
+            context, repo, cloudRepo, linkDetailHelpers, localRepo, unchecked, shortCopies, claimed, replaces,
+        )
+        val row = eligible(1)
+        coEvery { repo.getSyncedBefore(userId, any()) } returns listOf(row)
+        coEvery { linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, any(), strict = true) } returns
+            mapOf("cloud-1" to linkAt("cloud-1", state = 1))
+        coEvery { localRepo.fileStamp(row.localUri) } returns deviceFile(row.localUri, sizeBytes = 2048L)
+        coEvery { localRepo.sha1(row.localUri) } returns "edited"
+
+        replacing.sweepConfirmed(userId, Long.MAX_VALUE)
+
+        assertEquals(
+            eu.akoos.photos.domain.repository.PendingChangedCopy(row.localUri, "cloud-1", "edited"),
+            replaces.entries[row.localUri],
+        )
+        coVerify { repo.markQueued(row.localUri, QueueSource.MANUAL, any()) }
+    }
+
+    @Test
     fun `a device file that cannot be read is kept and left as it is`() = runTest {
         val row = eligible(1)
         coEvery { repo.getSyncedBefore(userId, any()) } returns listOf(row)

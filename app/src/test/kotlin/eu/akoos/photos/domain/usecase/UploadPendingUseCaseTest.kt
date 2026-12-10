@@ -29,6 +29,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import eu.akoos.photos.domain.entity.Album
+import eu.akoos.photos.domain.entity.CloudPhoto
+import eu.akoos.photos.domain.repository.PendingChangedCopy
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -984,6 +986,93 @@ class UploadPendingUseCaseTest {
         sizeBytes = 10_000_000L,
         bucketName = "Camera",
     )
+
+    // ── A device file another app changed ──
+
+    private val changedStore = InMemoryChangedCopyReplaceStore()
+    private val linkCheck = mockk<CloudLinkCheck>()
+
+    private fun replacingUseCase(): UploadPendingUseCase {
+        val replacer = eu.akoos.photos.data.upload.ChangedCopyReplacer(
+            cloudRepo, syncStateRepo, changedStore, mockk(relaxed = true), linkCheck, mockk(relaxed = true),
+        )
+        return UploadPendingUseCase(
+            syncStateRepo, localRepo, cloudRepo, mockk(relaxed = true), networkObserver,
+            mockk(relaxed = true), uploadAlbumTargetDao, mockk(relaxed = true), mockk(relaxed = true),
+            UploadStructuralStripper(context), UploadCompressionStep(context, UploadStructuralStripper(context), videoCompression), context,
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }),
+            eu.akoos.photos.util.AlbumListEventBus(),
+            changedCopyReplacer = replacer,
+        )
+    }
+
+    private fun changedFileOf(driveFacts: DriveLinkFacts?) {
+        changedStore.entries["uri://1"] = PendingChangedCopy("uri://1", "old", "sha")
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://1", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://1") } returns localItem("uri://1")
+        coEvery { linkCheck.facts(userId, "old") } returns driveFacts
+        coEvery { linkCheck.isLive(userId, "old") } returns true
+        coEvery { cloudRepo.cloudPhotosByLinkIds(userId, listOf("old")) } returns listOf(
+            CloudPhoto("old", "s", "v", 1_600_000_000L, "Trip.jpg", "image/jpeg", 10L, null, "r"),
+        )
+        coEvery { cloudRepo.deleteFiles(userId, listOf("old")) } returns
+            eu.akoos.photos.data.repository.drive.CloudTrashOutcome(setOf("old"), emptySet())
+    }
+
+    private fun liveFacts(tags: Set<Int> = emptySet()) = DriveLinkFacts(true, "image/jpeg", tags, false, 1_600_000_000L)
+
+    @Test
+    fun `a changed file goes up under its Drive name and capture time, marked as replacing its Drive copy`() = runTest {
+        changedFileOf(liveFacts())
+        val sent = slot<LocalMediaItem>()
+        val xAttr = slot<eu.akoos.photos.data.repository.drive.UploadXAttrMetadata>()
+        coEvery { cloudRepo.uploadFile(userId, capture(sent), any(), any(), capture(xAttr), any()) } returns "new"
+
+        replacingUseCase()(userId)
+
+        assertEquals("old", xAttr.captured.replacesLinkId)
+        assertEquals("Trip.jpg", sent.captured.displayName)
+        assertEquals(1_600_000_000_000L, sent.captured.dateTaken)
+        coVerify(exactly = 1) { cloudRepo.deleteFiles(userId, listOf("old")) }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed Live Photo is not uploaded and its file stays on the Drive copy`() = runTest {
+        changedFileOf(liveFacts(tags = setOf(3)))
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify {
+            syncStateRepo.upsert(match { it.cloudFileId == "old" && it.status == SyncStatus.SYNCED && it.backedUpAtMs == null }, userId)
+        }
+        coVerify(exactly = 0) { cloudRepo.deleteFiles(any(), any()) }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed file whose Drive copy is gone counts as removed from Drive`() = runTest {
+        changedFileOf(null)
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify { syncStateRepo.markRemovedFromDrive("uri://1") }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed file already up from a stopped run is linked, not sent again, and replaces its Drive copy`() = runTest {
+        changedFileOf(liveFacts())
+        coEvery { cloudRepo.findUploadedPhoto(userId, "Trip.jpg", any()) } returns "new"
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify { syncStateRepo.upsert(match { it.cloudFileId == "new" && it.status == SyncStatus.SYNCED }, userId) }
+        coVerify(exactly = 1) { cloudRepo.deleteFiles(userId, listOf("old")) }
+    }
 
     private fun skippedAttempt() =
         VideoUploadCompression.Attempt(null, CompressionOutcome.SKIPPED, CompressionSkipReason.ALREADY_EFFICIENT)

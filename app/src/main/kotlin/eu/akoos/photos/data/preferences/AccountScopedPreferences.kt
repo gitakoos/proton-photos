@@ -100,6 +100,8 @@ object AccountScopedPreferences {
             // free-up check if the same account signs in again.
             SettingsKeys.SHORT_CLOUD_COPY_REPLACEMENTS,
             SettingsKeys.DELETE_AFTER_WHOLE_BACKUP_URIS,
+            SettingsKeys.CHANGED_COPY_REPLACES,
+            SettingsKeys.CHANGED_COPY_BASELINE_MS,
             SettingsKeys.OFFLINE_PIN_IDS,
             SettingsKeys.REPLACE_FOLLOWED,
             SettingsKeys.REPLACE_MARKS,

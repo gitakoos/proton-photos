@@ -38,7 +38,29 @@ class CloudLinkCheck @Inject constructor(
         return details[linkId]?.link?.state == LINK_STATE_ACTIVE
     }
 
+    /** What Drive itself holds for [linkId], null when Drive no longer has it. Throws when Drive cannot be asked. */
+    suspend fun facts(userId: UserId, linkId: String): DriveLinkFacts? {
+        val details = linkDetails.batchFetchLinkDetails(userId, cloudRepo.getVolumeId(userId), listOf(linkId), strict = true)
+        val detail = details[linkId] ?: return null
+        return DriveLinkFacts(
+            live = detail.link.state == LINK_STATE_ACTIVE,
+            mimeType = detail.link.mimeType,
+            tags = detail.photo?.tags.orEmpty().toSet(),
+            keepsOthers = !detail.photo?.relatedPhotosLinkIds.isNullOrEmpty(),
+            captureTimeSec = detail.photo?.captureTime ?: 0L,
+        )
+    }
+
     private companion object {
         const val LINK_STATE_ACTIVE = 1
     }
 }
+
+/** A Drive photo as Drive holds it now: [keepsOthers] when photos are kept with it, as a Live Photo's video. */
+data class DriveLinkFacts(
+    val live: Boolean,
+    val mimeType: String?,
+    val tags: Set<Int>,
+    val keepsOthers: Boolean,
+    val captureTimeSec: Long,
+)

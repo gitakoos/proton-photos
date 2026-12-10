@@ -2786,6 +2786,12 @@
     <string name="edit_upload_failed_text_lost">Drive był niedostępny i nie udało się zapisać edytowanej kopii. Otwórz oryginał i edytuj go ponownie.</string>
     <string name="edit_album_add_failed_title">Edytowana kopia nie została dodana do albumu</string>
     <string name="edit_album_add_failed_text">Edytowana kopia została zapisana, ale nie udało się dodać jej do albumu. Otwórz ją i wybierz Dodaj do albumu.</string>
+    <string name="changed_copy_replaced_title">Zastąpiono Twoją edycją (%1$d)</string>
+    <string name="changed_copy_replaced_text">Oryginał jest w koszu Proton.</string>
+    <string name="changed_copy_kept_title">Edycję zapisano jako kopię (%1$d)</string>
+    <string name="changed_copy_kept_text">Nie udało się zastąpić oryginału, więc są oba.</string>
+    <string name="changed_copy_not_uploaded_title">Nie przesłano edycji (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Zmieniony plik zostaje na urządzeniu, a zdjęcie w Proton się nie zmienia.</string>
     <string name="upload_status_compressing_percent">Kompresowanie %1$d%%</string>
     <string name="sync_worker_notification_compressing">Kompresowanie wideo (%1$d%%)</string>
     <string name="compression_badge_hardware">Sprzętowy</string>

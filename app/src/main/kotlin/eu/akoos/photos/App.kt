@@ -165,8 +165,12 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         val ownDeviceWrites = kotlinx.coroutines.channels.Channel<eu.akoos.photos.data.upload.OwnDeviceWrite>(
             kotlinx.coroutines.channels.Channel.UNLIMITED,
         )
+        val ownWriteJournal = eu.akoos.photos.data.upload.OwnWriteJournal(this)
         appScope.launch {
-            for (write in ownDeviceWrites) ownDeviceWriteRecorderLazy.get().record(write)
+            for (write in ownDeviceWrites) {
+                ownDeviceWriteRecorderLazy.get().record(write)
+                ownWriteJournal.done(write.uri, write.journaledAt)
+            }
         }
         eu.akoos.photos.data.upload.OwnDeviceWrites.install { ownDeviceWrites.trySend(it) }
         delegatingFactory.addFactory(workerFactory)

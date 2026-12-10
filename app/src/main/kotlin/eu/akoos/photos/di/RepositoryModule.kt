@@ -74,6 +74,12 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindChangedCopyReplaceStore(
+        impl: eu.akoos.photos.data.preferences.ChangedCopyReplaceStoreImpl,
+    ): eu.akoos.photos.domain.repository.ChangedCopyReplaceStore
+
+    @Binds
+    @Singleton
     abstract fun bindDriveCopyClaimedSize(impl: XAttrClaimedSizeReader): DriveCopyClaimedSize
 
     @Binds
