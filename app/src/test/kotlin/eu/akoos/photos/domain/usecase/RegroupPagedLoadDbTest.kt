@@ -199,7 +199,7 @@ class RegroupPagedLoadDbTest {
             blockedNames.add(blocked)
             val confirmedName = face.manualName?.takeIf { it.isNotBlank() && it !in blocked }
             manualNames.add(confirmedName)
-            samples.add(FaceSample(embedding, face.score, confident, confirmed = confirmedName != null))
+            samples.add(FaceSample(embedding, face.score, confident, confirmed = confirmedName != null, photoKey = face.photoKey))
         }
         return Reference(ids, oldPersonIds, manualNames, blockedNames, samples, photoKeyById, placeableFaces)
     }

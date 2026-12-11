@@ -67,21 +67,21 @@ class FaceClusteringTest {
     @Test
     fun nameable_cluster_rule_matches_the_people_grid_and_the_review_badge() {
         // A named person is never a "to name" suggestion.
-        assertFalse("a named person is not nameable", isNameableCluster("Ada", isOther = false, faceCount = 9))
+        assertFalse("a named person is not nameable", isNameableCluster("Ada", isOther = false, photoCount = 9))
         // The Unsorted leftover bucket is never offered for naming, at any size.
-        assertFalse("the Unsorted bucket is not nameable", isNameableCluster(null, isOther = true, faceCount = 40))
+        assertFalse("the Unsorted bucket is not nameable", isNameableCluster(null, isOther = true, photoCount = 40))
         // A one-off detection stays below the photo-count floor, so it is held back from People.
-        assertFalse("a single-photo cluster is below the floor", isNameableCluster(null, isOther = false, faceCount = 1))
+        assertFalse("a single-photo cluster is below the floor", isNameableCluster(null, isOther = false, photoCount = 1))
         assertTrue(
             "a blank name reads as unnamed, so it stays nameable",
-            isNameableCluster("  ", isOther = false, faceCount = 5),
+            isNameableCluster("  ", isOther = false, photoCount = 5),
         )
         // A recurring unnamed face at or above the floor is surfaced to be named.
         assertTrue(
             "an unnamed cluster at the floor is nameable",
-            isNameableCluster(null, isOther = false, faceCount = MIN_FACES_TO_SHOW_PERSON),
+            isNameableCluster(null, isOther = false, photoCount = MIN_FACES_TO_SHOW_PERSON),
         )
-        assertTrue("a larger unnamed cluster is nameable", isNameableCluster(null, isOther = false, faceCount = 12))
+        assertTrue("a larger unnamed cluster is nameable", isNameableCluster(null, isOther = false, photoCount = 12))
     }
 
     @Test
@@ -643,5 +643,169 @@ class FaceClusteringTest {
         val samples = List(dim) { i -> FaceSample(FloatArray(dim).also { it[i] = 1f }, score = 0.99f) }
         assertTrue(mergeWasSkipped(clusterFaces(samples)))
         assertFalse(mergeWasSkipped(clusterFaces(samples.take(10))))
+    }
+
+    @Test
+    fun four_close_faces_of_one_collage_land_in_four_groups() {
+        val samples = listOf(
+            FaceSample(unit(1f, 0f, 0f), 0.9f, photoKey = "collage"),
+            FaceSample(unit(0.99f, 0.1f, 0f), 0.8f, photoKey = "collage"),
+            FaceSample(unit(0.99f, 0f, 0.1f), 0.7f, photoKey = "collage"),
+            FaceSample(unit(0.98f, 0.1f, 0.1f), 0.6f, photoKey = "collage"),
+        )
+
+        val assignment = clusterFaces(samples)
+
+        assertEquals("one person appears once on a photo, so four faces make four groups", 4, clusterCount(assignment))
+    }
+
+    @Test
+    fun the_same_faces_on_four_photos_still_form_one_group() {
+        val samples = listOf(
+            FaceSample(unit(1f, 0f, 0f), 0.9f, photoKey = "p1"),
+            FaceSample(unit(0.99f, 0.1f, 0f), 0.8f, photoKey = "p2"),
+            FaceSample(unit(0.99f, 0f, 0.1f), 0.7f, photoKey = "p3"),
+            FaceSample(unit(0.98f, 0.1f, 0.1f), 0.6f, photoKey = "p4"),
+        )
+
+        assertEquals(1, clusterCount(clusterFaces(samples)))
+    }
+
+    @Test
+    fun a_face_of_a_photo_already_in_its_best_group_joins_the_next_best() {
+        val first = FaceSample(unit(1f, 0f, 0f), 0.9f, photoKey = "p1")
+        val second = FaceSample(unit(0.5f, 0.866f, 0f), 0.8f, photoKey = "p2")
+        // Cosine about 0.91 to the first group and 0.81 to the second, both over the bar.
+        val onFirstPhoto = FaceSample(unit(0.9f, 0.4f, 0f), 0.5f, photoKey = "p1")
+
+        val assignment = clusterFaces(listOf(first, second, onFirstPhoto))
+
+        assertEquals("the face skips the group holding its photo", assignment[1], assignment[2])
+        assertTrue(assignment[0] != assignment[2])
+    }
+
+    @Test
+    fun a_weak_face_with_no_other_group_over_the_bar_is_left_unsorted() {
+        val first = FaceSample(unit(1f, 0f, 0f), 0.9f, photoKey = "p1")
+        val weakOnFirstPhoto = FaceSample(unit(0.99f, 0.1f, 0f), 0.3f, confident = false, photoKey = "p1")
+
+        val assignment = clusterFaces(listOf(first, weakOnFirstPhoto))
+
+        assertEquals(0, assignment[0])
+        assertEquals("a weak face may not open a group, so it goes to Unsorted", -1, assignment[1])
+    }
+
+    @Test
+    fun the_merge_pass_never_folds_two_groups_holding_faces_of_one_photo() {
+        // The split the merge pass folds back together when every face is on its own photo.
+        val a1 = FaceSample(unit(1f, 0f, 0f), 0.9f, photoKey = "p1")
+        val a2 = FaceSample(unit(0.9f, 0.44f, 0f), 0.7f, photoKey = "p2")
+        val a3 = FaceSample(unit(0.44f, 0.9f, 0f), 0.8f, photoKey = "p1")
+
+        val assignment = clusterFaces(listOf(a1, a2, a3), 0.5f, FACE_CLUSTER_MERGE_THRESHOLD)
+
+        assertEquals("both groups hold a face of p1, so they stay apart", 2, clusterCount(assignment))
+    }
+
+    @Test
+    fun grouping_is_unchanged_when_every_face_is_on_its_own_photo() {
+        val vectors = listOf(
+            unit(1f, 0f, 0f), unit(0.9f, 0.44f, 0f), unit(0.44f, 0.9f, 0f),
+            unit(0f, 1f, 0f), unit(0f, 0.1f, 1f), unit(0.05f, 0f, 1f),
+        )
+        val scores = listOf(0.9f, 0.7f, 0.8f, 0.6f, 0.95f, 0.5f)
+        val withoutPhotos = clusterFaces(vectors.mapIndexed { i, v -> FaceSample(v, scores[i]) }, 0.5f)
+
+        val withOwnPhotos = clusterFaces(vectors.mapIndexed { i, v -> FaceSample(v, scores[i], photoKey = "p$i") }, 0.5f)
+
+        assertArrayEquals(withoutPhotos, withOwnPhotos)
+    }
+
+    @Test
+    fun incremental_placement_never_puts_two_faces_of_one_new_photo_on_one_person() {
+        val anna = unit(1f, 0f, 0f)
+        val bea = unit(0.5f, 0.866f, 0f)
+        val faces = listOf(
+            FaceSample(unit(0.99f, 0.1f, 0f), 0.9f, photoKey = "new"),
+            FaceSample(unit(0.9f, 0.4f, 0f), 0.8f, photoKey = "new"),
+        )
+
+        val assignment = assignIncremental(faces, listOf(anna, bea))
+
+        assertArrayEquals("the first takes Anna, the second the next best", intArrayOf(0, 1), assignment)
+    }
+
+    @Test
+    fun a_face_matched_to_a_person_it_is_marked_as_not_being_holds_nothing_for_its_photo() {
+        val anna = unit(1f, 0f, 0f)
+        val faces = listOf(
+            FaceSample(unit(0.99f, 0.1f, 0f), 0.9f, photoKey = "new"),
+            FaceSample(unit(0.98f, 0.1f, 0.1f), 0.8f, photoKey = "new"),
+        )
+
+        val assignment = assignIncremental(faces, listOf(anna), blockedPerFace = listOf(setOf(0), emptySet()))
+
+        assertArrayEquals("the blocked face reports its match, the other face may still take Anna", intArrayOf(0, 0), assignment)
+    }
+
+    @Test
+    fun incremental_placement_skips_a_person_already_on_the_photo() {
+        val anna = unit(1f, 0f, 0f)
+        val face = FaceSample(unit(0.99f, 0.1f, 0f), 0.9f, photoKey = "p1")
+
+        val assignment = assignIncremental(listOf(face), listOf(anna), holdersByPhoto = mapOf("p1" to setOf(0)))
+
+        assertArrayEquals(intArrayOf(-1), assignment)
+    }
+
+    @Test
+    fun parallel_placement_keeps_two_faces_of_one_photo_apart_across_slices() = kotlinx.coroutines.test.runTest {
+        val dim = 300
+        val centroids = List(dim) { i -> FloatArray(dim).also { it[i] = 1f } }
+        val faces = List(240) { i ->
+            val v = FloatArray(dim).also { it[i % dim] = 1f; it[(i + 1) % dim] = 0.1f }
+            FaceSample(normalize(v), 0.9f, photoKey = "p$i")
+        }.toMutableList()
+        // The last face, in the last slice, is the first face's twin on the first face's photo.
+        faces[239] = FaceSample(faces[0].embedding, 0.9f, photoKey = "p0")
+
+        val parallel = assignIncrementalParallel(faces, centroids)
+
+        assertEquals(0, parallel[0])
+        assertTrue("the twin does not join the person its photo already went to", parallel[239] != 0)
+        assertArrayEquals(assignIncremental(faces, centroids), parallel)
+    }
+
+    @Test
+    fun a_face_is_not_pulled_into_a_named_person_already_on_its_photo() {
+        val v = unit(1f, 0f, 0f)
+        val near = unit(0.9f, 0.436f, 0f)
+        val result = attractToNamedClusters(
+            embeddings = listOf(v, near),
+            scores = floatArrayOf(1f, 1f),
+            assignment = intArrayOf(0, 1),
+            clusterName = mapOf(0 to "Anna", 1 to null),
+            manualName = listOf("Anna", null),
+            threshold = FACE_CLUSTER_THRESHOLD,
+            photoKeys = listOf("p1", "p1"),
+        )
+
+        assertEquals("the face stays in its unnamed group", 1, result[1])
+    }
+
+    @Test
+    fun two_faces_of_one_photo_are_not_both_pulled_into_one_named_person() {
+        val v = unit(1f, 0f, 0f)
+        val result = attractToNamedClusters(
+            embeddings = listOf(v, unit(0.95f, 0.3f, 0f), unit(0.9f, 0.436f, 0f)),
+            scores = floatArrayOf(1f, 0.9f, 0.8f),
+            assignment = intArrayOf(0, 1, 2),
+            clusterName = mapOf(0 to "Anna", 1 to null, 2 to null),
+            manualName = listOf("Anna", null, null),
+            threshold = FACE_CLUSTER_THRESHOLD,
+            photoKeys = listOf("p1", "p2", "p2"),
+        )
+
+        assertArrayEquals(intArrayOf(0, 0, 2), result)
     }
 }

@@ -42,6 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoPairingRow
+import eu.akoos.photos.data.preferences.BackupScope
+import eu.akoos.photos.data.preferences.BackupScopeChanges
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.upload.LocalRewrites
@@ -59,6 +61,8 @@ import eu.akoos.photos.util.SQL_CHUNK_SIZE
 import eu.akoos.photos.data.preferences.ShortCloudCopyStoreImpl
 import eu.akoos.photos.domain.repository.DriveCopyClaimedSize
 import eu.akoos.photos.domain.repository.ShortCloudCopyStore
+import eu.akoos.photos.domain.repository.ChangedCopyReplaceStore
+import eu.akoos.photos.data.upload.OwnWriteJournal
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -80,6 +84,18 @@ private const val CLOUD_READ_RETRIES = 5L
 internal const val DEVICE_CHANGE_HASHES_PER_PASS = 256
 internal const val DEVICE_CHANGE_HASH_BYTES_PER_PASS = 1L shl 30
 
+/** How much later than its backup a file's modified time must be to read as changed at the same size. */
+internal const val DEVICE_CHANGE_MODIFIED_SLACK_MS = 2_000L
+
+/** Most same-size checks kept between passes; past it they are all dropped and later passes hash again. */
+internal const val UNCHANGED_CHECKS_MAX = 20_000
+
+/** Drops the same-size checks of files not in [presentUris] (null when the scan did not see the whole device), and all of them past [max]. */
+internal fun pruneUnchangedChecks(checks: MutableMap<String, String>, presentUris: Set<String>?, max: Int = UNCHANGED_CHECKS_MAX) {
+    if (presentUris != null) checks.keys.retainAll(presentUris)
+    if (checks.size > max) checks.clear()
+}
+
 /**
  * Pairs the device's photos with their cloud copies and records the outcome in sync_state.
  *
@@ -99,8 +115,13 @@ class ReconcileSyncStateUseCase @Inject constructor(
     private val shortCopies: ShortCloudCopyStore = ShortCloudCopyStoreImpl(context),
     private val claimedSizes: DriveCopyClaimedSize? = null,
     private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
+    private val changedCopies: ChangedCopyReplaceStore? = null,
+    private val ownWrites: OwnWriteJournal? = null,
 ) {
     private val gates = ConcurrentHashMap<String, SharedRunGate<Int>>()
+
+    /** `size:modified` of each file the same-size check hashed and found unchanged, so it is read once per change. */
+    private val unchangedAt = ConcurrentHashMap<String, String>()
 
     private val passTurns = Mutex()
 
@@ -126,18 +147,35 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // UPLOADING row, so a claim a dead process left (an interrupted editor upload) is freed here
         // first; the shared gate keeps a live claim made since the start from being taken for one.
         staleClaims.recoverOnce()
+        while (true) {
+            BackupScopeChanges.awaitSettled()
+            try {
+                return reconcilePass(userId)
+            } catch (e: BackupScopeChanged) {
+                Log.i(TAG, "backup folders changed during the pass; starting over on the new choice")
+            }
+        }
+    }
+
+    /** Throws [BackupScopeChanged] when the backup scope is no longer [scope], before a pass writes what it computed for it. */
+    private suspend fun requireScope(scope: BackupScope) {
+        if (BackupScope.of(context.settingsDataStore.data.first()) != scope) throw BackupScopeChanged()
+    }
+
+    private suspend fun reconcilePass(userId: UserId): Int {
         // Read folder filter from settings.
         // null (key absent) = first run, backup nothing; non-null set = backup only listed folders.
         // BACKUP_EVERYTHING short-circuits the folder filter entirely: every MediaStore
         // image/video goes through reconcile, regardless of bucket. That's the "auto-back
         // up like Google Photos" mode, opt-in via Settings.
         val prefs: Preferences = context.settingsDataStore.data.first()
-        val backupEverything = prefs[SettingsKeys.BACKUP_EVERYTHING] ?: false
-        val selectedFolders: Set<String>? = prefs[SettingsKeys.SYNC_FOLDER_NAMES]
+        val scope = BackupScope.of(prefs)
+        val backupEverything = scope.backupEverything
+        val selectedFolders: Set<String>? = scope.selectedFolders
         // Backup-everything carve-outs. Only consulted while [backupEverything] is true;
         // when the per-folder picker is in charge, exclusions don't apply (the user picked
         // an explicit allow-list; we don't second-guess it with a parallel deny-list).
-        val excludedFolders: Set<String> = prefs[SettingsKeys.EXCLUDED_FOLDER_NAMES] ?: emptySet()
+        val excludedFolders: Set<String> = scope.excludedFolders
 
         // Has the cloud library been listed end-to-end at least once? The content-hash recompute
         // below only runs when it has; a missing hash match against a half-walked listing would be
@@ -205,9 +243,10 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
         val recorded = pairAndRecord(
             userId, allLocalItems, localItems + editorRetryItems(userId, allLocalItems, localItems),
-            initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs,
+            initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs, scope,
         )
         clearQueue(userId, recorded.allLocalUris, recorded.inScopeUris, scan.complete, scanStartMs)
+        pruneUnchangedChecks(unchangedAt, recorded.allLocalUris.takeIf { scan.complete })
 
         // This pass paired against a complete cloud listing, so any still-LOCAL_ONLY row is genuinely
         // new and safe for the bulk upload to drain. Flip the gate UNCONDITIONALLY (even with zero
@@ -313,6 +352,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         compressVideosOnUpload: Boolean,
         scanComplete: Boolean,
         scanStartMs: Long,
+        scope: BackupScope,
     ): Recorded {
         // Previously SYNCED entries whose cloud counterpart was deleted → LOCAL_ONLY (still on device,
         // no longer in Drive). The first loop already covers items in selected folders; this catches
@@ -334,11 +374,14 @@ class ReconcileSyncStateUseCase @Inject constructor(
         val allLocalUris: Set<String> = allLocalItems.mapTo(HashSet(allLocalItems.size)) { it.uri }
 
         // Unpacked, so each part can go after its last use below instead of living through every write.
+        val matched = matchLocals(
+            userId, localItems, initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload,
+            allLocalUris, scanComplete, scanStartMs, scope,
+        )
+        requireScope(scope)
         val (total, plainWrites, guardedDemotions, freshAutoFolderUris, pairedSyncedUris, cloudAbsent, goneCandidates, shortPaired, falseNameLinks) =
-            matchLocals(
-                userId, localItems, initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload,
-                allLocalUris, scanComplete, scanStartMs,
-            )
+            matched
+        val changedFiles = matched.changedFiles
         PerfDiagnostics.mark("reconcile:end", localItems.size)
 
         val nowMs = System.currentTimeMillis()
@@ -412,11 +455,21 @@ class ReconcileSyncStateUseCase @Inject constructor(
             Log.w(TAG, "reconcile: ${shortPaired.size} Drive copies shorter than their device file; queued again")
         }
 
+        // A file another app changed goes up again to take its Drive copy's place.
+        for (changed in changedFiles) {
+            syncStateRepo.requeueChangedDeviceCopy(
+                userId, changed.row, changed.sha1, changed.sizeBytes, changedCopies, emptySet(),
+                eu.akoos.photos.domain.entity.QueueSource.AUTO_FOLDER,
+            )
+        }
+        if (changedFiles.isNotEmpty()) Log.w(TAG, "reconcile: ${changedFiles.size} files changed by another app; queued to replace their Drive copy")
+
         // Every in-scope local this pass wrote a row for; the out-of-scope de-queue below spares these.
-        val inScopeUris = HashSet<String>(plainWrites.size + guardedDemotions.size + shortPaired.size)
+        val inScopeUris = HashSet<String>(plainWrites.size + guardedDemotions.size + shortPaired.size + changedFiles.size)
         plainWrites.mapTo(inScopeUris) { it.localUri }
         guardedDemotions.mapTo(inScopeUris) { it.localUri }
         shortPaired.mapTo(inScopeUris) { it.localUri }
+        changedFiles.mapTo(inScopeUris) { it.row.localUri }
         return Recorded(total, allLocalUris, inScopeUris)
     }
 
@@ -443,7 +496,12 @@ class ReconcileSyncStateUseCase @Inject constructor(
         val shortPaired: List<SyncState>,
         /** SYNCED rows linked by name whose device file the bytes showed to be another photo. */
         val falseNameLinks: List<SyncState>,
+        /** Backed-up rows whose device file another app changed, whose Drive copy the change goes up to replace. */
+        val changedFiles: List<ChangedFile>,
     )
+
+    /** A backed-up [row] whose device file now holds [sha1], [sizeBytes] long. */
+    private class ChangedFile(val row: SyncState, val sha1: String, val sizeBytes: Long)
 
     /** Matches each in-scope device file to its cloud copy and computes the row it gets. */
     private suspend fun matchLocals(
@@ -456,6 +514,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         allLocalUris: Set<String>,
         scanComplete: Boolean,
         scanStartMs: Long,
+        scope: BackupScope,
     ): Matched {
         // Cloud DB was already refreshed by the caller (GalleryViewModel.refresh / doSync).
         // Avoid calling refreshCloudPhotosIncremental here: it can replay old "add" events
@@ -491,9 +550,12 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // so they pair with nothing by hash or name; a row paired to one by id is queued to be backed up
         // again. Grows during the pass as more are found.
         val shortIds: MutableSet<String> = HashSet(shortCopies.all())
+        // Drive copies a changed device file goes up to replace: only their own file may pair with them, by id.
+        val heldIds: Set<String> = heldLinkIds()
+        val baselineMs: Long? = changedBaselineMs()
         for (cloud in cloudItems) {
             cloudByLinkId[cloud.linkId] = cloud
-            if (cloud.linkId in shortIds) continue
+            if (cloud.linkId in shortIds || cloud.linkId in heldIds) continue
             val hash = cloud.contentHash
             if (!hash.isNullOrEmpty()) cloudByHash[hash] = cloud
             if (cloud.captureTime > 0) cloudByNameAndDate[NameKey(cloud.displayName, cloud.captureTime)] = cloud
@@ -558,6 +620,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // read of the whole table: only the current chunk's rows are held. Nothing is written until the
         // pairing is done, so every lookup sees the table as the first one did.
         var existingByUri: Map<String, SyncState> = emptyMap()
+        val changedFiles = ArrayList<ChangedFile>()
         // Cloud twins already paired to a local file this install, among the current chunk's twins. The
         // name+date re-pair below rescues only an UNCLAIMED twin, so it can never steal a cloud copy that
         // already belongs to another local. After a reinstall nothing is claimed (the rows were wiped),
@@ -568,6 +631,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
         for ((index, local) in localItems.withIndex()) {
             if (index % readPageRows == 0) {
+                requireScope(scope)
                 val chunk = localItems.subList(index, minOf(index + readPageRows, localItems.size))
                 // This chunk's own rows. A row another account holds on the same uri counts as no row.
                 existingByUri = syncStateRepo.getOwnByUris(userId, chunk.map { it.uri }).associateBy { it.localUri }
@@ -621,7 +685,11 @@ class ReconcileSyncStateUseCase @Inject constructor(
             // left, which outlives a restart), keep the backup stamp, anything else loses it so free-up
             // space never deletes bytes Drive does not hold. Nothing is re-uploaded. A file this pass does
             // not hash keeps its old stored size, so a later pass looks again.
-            val changeCheck = byId != null && existingSync != null && sizeChangedSinceBackup(existingSync, local.sizeBytes)
+            val sizeChanged = byId != null && existingSync != null && sizeChangedSinceBackup(existingSync, local.sizeBytes)
+            val unchangedKey = "${local.sizeBytes}:${local.dateModified}"
+            val modifiedChanged = !sizeChanged && byId != null && existingSync != null &&
+                modifiedSinceBackup(existingSync, local.dateModified, baselineMs) && unchangedAt[local.uri] != unchangedKey
+            val changeCheck = sizeChanged || modifiedChanged
             val hashChangeNow = changeCheck && changeHashes < DEVICE_CHANGE_HASHES_PER_PASS &&
                 (changeHashes == 0 || changeHashBytes + local.sizeBytes <= DEVICE_CHANGE_HASH_BYTES_PER_PASS)
             if (hashChangeNow) {
@@ -635,6 +703,13 @@ class ReconcileSyncStateUseCase @Inject constructor(
                 deviceHash != existingSync?.localHash &&
                 !deviceHash.equals(existingSync?.originalHash, ignoreCase = true) &&
                 cloudRepo.cloudContentHash(deviceHash)?.let { it == byId?.contentHash } != true
+            if (modifiedChanged && deviceHash != null && !deviceChanged) unchangedAt[local.uri] = unchangedKey
+            if (deviceChanged && changedCopies != null && existingSync != null &&
+                replaceableChangedCopy(existingSync, shortIds) && !ownWritePending(local)
+            ) {
+                changedFiles += ChangedFile(existingSync, deviceHash!!, local.sizeBytes)
+                continue
+            }
 
             // Content hash is the AUTHORITATIVE matcher: it compares the actual file bytes (the local
             // bare SHA-1 converted to Drive's HMAC ContentHash), so it pairs the same photo whatever
@@ -760,8 +835,31 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
         return Matched(
             total, plainWrites, guardedDemotions, freshAutoFolderUris, pairedSyncedUris,
-            cloudAbsent.values.toList(), goneCandidates, shortPaired, falseNameLinks,
+            cloudAbsent.values.toList(), goneCandidates, shortPaired, falseNameLinks, changedFiles,
         )
+    }
+
+    private suspend fun heldLinkIds(): Set<String> = try {
+        changedCopies?.heldLinkIds().orEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    /** Null, so no same-size change is looked for, when the moment changes count from cannot be read. */
+    private suspend fun changedBaselineMs(): Long? = try {
+        changedCopies?.baselineMs(System.currentTimeMillis())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Whether this app's own rewrite of [local]'s file may still be unrecorded, so its change is not another app's. */
+    private fun ownWritePending(local: LocalMediaItem): Boolean {
+        val at = ownWrites?.startedAt(local.uri) ?: return false
+        return local.dateModified <= 0L || local.dateModified * 1000L <= at + OwnWriteJournal.WINDOW_MS
     }
 
     /**
@@ -917,6 +1015,8 @@ class ReconcileSyncStateUseCase @Inject constructor(
     }
 }
 
+private class BackupScopeChanged : Exception()
+
 /** A display name with a capture second or a byte size: the name matchers' lookup key. Equal exactly
  *  when both parts are, as a Pair of the two is, without boxing the number. */
 private data class NameKey(val name: String, val value: Long)
@@ -968,11 +1068,16 @@ internal fun unuploadableRetryDue(state: SyncState, local: LocalMediaItem, appUp
         appUpdatedAtMs > setAsideAt
 }
 
-/**
- * Whether [state], a backed-up row, names a device file whose size is no longer the one recorded for it,
- * the one cheap sign that another app rewrote the file in place. Only a row whose stored hash can be
- * compared qualifies; a download or an editor placeholder, which store no hash or no size, never does.
- */
+/** Whether the device file was written after both its backup and [baselineMs]; a null [baselineMs] means no. */
+internal fun modifiedSinceBackup(state: SyncState, deviceModifiedSec: Long, baselineMs: Long?): Boolean {
+    val backedUpAtMs = state.backedUpAtMs ?: return false
+    if (baselineMs == null || deviceModifiedSec <= 0L) return false
+    return state.status == SyncStatus.SYNCED &&
+        state.localHash.isNotEmpty() &&
+        deviceModifiedSec * 1000L > maxOf(backedUpAtMs, baselineMs) + DEVICE_CHANGE_MODIFIED_SLACK_MS
+}
+
+/** Whether a backed-up row with a stored hash names a device file whose size changed, the cheap sign of an in-place rewrite. */
 internal fun sizeChangedSinceBackup(state: SyncState, deviceSizeBytes: Long): Boolean =
     state.status == SyncStatus.SYNCED &&
         state.backedUpAtMs != null &&

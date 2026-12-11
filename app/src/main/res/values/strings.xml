@@ -369,6 +369,27 @@
     <string name="share_preparing">Preparing…</string>
     <string name="share_viewer_sheet_title">Share photo</string>
     <string name="share_send_to_app">Send to another app</string>
+    <string name="share_zip">Send as ZIP</string>
+    <string name="zip_plain">Without a password</string>
+    <string name="zip_plain_desc">Opens with any ZIP app.</string>
+    <string name="zip_locked">With a password</string>
+    <string name="zip_locked_desc">Encrypted with AES-256. Opens with 7-Zip or another app that reads AES-encrypted ZIP files.</string>
+    <string name="zip_password">Password</string>
+    <string name="zip_repeat">Repeat the password</string>
+    <string name="zip_not_stored">The app does not keep the password. Without it the ZIP cannot be opened.</string>
+    <string name="zip_empty">Type a password.</string>
+    <string name="zip_ascii">Use only letters without accents, digits, spaces and common symbols: 7-Zip cannot open a ZIP with any other password.</string>
+    <string name="zip_mismatch">The two passwords do not match.</string>
+    <string name="zip_continue">Continue</string>
+    <string name="zip_progress">Saving to ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Stopped. The unfinished ZIP was deleted.</string>
+    <string name="zip_failed">The ZIP could not be made. Check the free space.</string>
+    <string name="zip_no_space">Not enough free space for the ZIP: it needs about %1$s and %2$s is free.</string>
+    <string name="zip_large">The ZIP will be about %1$s. Some apps cannot send a file this large.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d hidden item was left out</item>
+        <item quantity="other">%d hidden items were left out</item>
+    </plurals>
     <string name="share_with_people">Share with people</string>
     <string name="share_with_people_desc">Add to a shared album</string>
     <string name="share_public_link">Public link</string>
@@ -2664,6 +2685,12 @@
     <string name="edit_upload_failed_text_lost">Drive could not be reached and the edited copy could not be saved. Open the original and edit it again.</string>
     <string name="edit_album_add_failed_title">Edited copy not added to the album</string>
     <string name="edit_album_add_failed_text">The edited copy was saved, but it could not be added to the album. Open it and choose Add to album.</string>
+    <string name="changed_copy_replaced_title">Replaced with your edit (%1$d)</string>
+    <string name="changed_copy_replaced_text">The original is in the Proton trash.</string>
+    <string name="changed_copy_kept_title">Your edit is saved as a copy (%1$d)</string>
+    <string name="changed_copy_kept_text">The original could not be replaced, so both are in the library.</string>
+    <string name="changed_copy_not_uploaded_title">Edit not uploaded (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">The changed file stays on this device and the photo in Proton is unchanged.</string>
     <string name="codec_name_avc" translatable="false">H.264</string>
     <string name="codec_name_hevc" translatable="false">H.265</string>
     <string name="codec_name_av1" translatable="false">AV1</string>
@@ -2734,7 +2761,7 @@
     <string name="whats_new_260_duplicates_title">Duplicate review</string>
     <string name="whats_new_260_duplicates_body">Pinch, drag or double tap to enlarge a copy up to 6x before you decide what to delete. “Delete group” selects every copy of a group at once.</string>
     <string name="whats_new_260_intro_title">Includes earlier test builds</string>
-    <string name="whats_new_260_intro_body">This build also contains everything from test builds 1 to 9. The cards that follow show only what is new since then.</string>
+    <string name="whats_new_260_intro_body">This build also contains everything from test builds 1 to 10. The cards that follow show only what is new since then.</string>
     <string name="whats_new_260_sdk_title">Proton Drive SDK switches</string>
     <string name="whats_new_260_sdk_body">Settings, More settings, Proton Drive SDK has a switch each for favourites and categories, the trash, full quality downloads, uploads, albums, the change feed and albums shared with you. All are off. Turn one on to run that action through Proton\'s own Drive SDK; if it fails, the app does it the usual way.</string>
     <string name="whats_new_260_setas_title">Set as, and pick for other apps</string>
@@ -3140,6 +3167,36 @@
     <string name="whats_new_260_dateorder_body">Month and day labels follow the date order of your language.</string>
     <string name="whats_new_260_translations_title">Translations</string>
     <string name="whats_new_260_translations_body">Each language addresses you the same way everywhere, with translation fixes.</string>
+    <string name="whats_new_260_zipshare_title">Send as ZIP</string>
+    <string name="whats_new_260_zipshare_body">Send several photos and videos as one ZIP file, plain or locked with a password. Hidden photos are never added.</string>
+    <string name="whats_new_260_videotracks_title">Audio tracks and subtitles</string>
+    <string name="whats_new_260_videotracks_body">Choose a video\'s audio track and turn its subtitles on or off, also from a subtitle file saved next to the video, and pick their size.</string>
+    <string name="whats_new_260_faststart_title">Faster start</string>
+    <string name="whats_new_260_faststart_body">The timeline shows at once when the app starts.</string>
+    <string name="whats_new_260_changedcopy_title">Changed photos replace their copy</string>
+    <string name="whats_new_260_changedcopy_body">A backed-up photo that another app changes replaces its Drive copy instead of adding a second one. The old copy goes to the trash and the new one keeps its albums.</string>
+    <string name="whats_new_260_offlinefollow_title">Keep offline follows the photo</string>
+    <string name="whats_new_260_offlinefollow_body">A photo kept offline stays offline when it is edited, given a new date or replaced, also when that happens on another device.</string>
+    <string name="whats_new_260_sharestrip_title">Cleaner shares</string>
+    <string name="whats_new_260_sharestrip_body">Removing metadata when sharing cleans every format, HEIC, PNG, WebP, GIF and RAW included, and shares of several photos from the timeline too. Serial numbers, the owner name and maker notes go as well.</string>
+    <string name="whats_new_260_backuppercent_title">Steady backup percentage</string>
+    <string name="whats_new_260_backuppercent_body">The backup percentage moves steadily through each file instead of stalling and jumping.</string>
+    <string name="whats_new_260_unplayable_title">Unplayable videos say so</string>
+    <string name="whats_new_260_unplayable_body">A video in a format the phone cannot decode shows that it cannot be played here, instead of broken frames.</string>
+    <string name="whats_new_260_phonethumbs_title">Faster phone thumbnails</string>
+    <string name="whats_new_260_phonethumbs_body">Thumbnails of phone photos load faster and stay loaded when you come back to a screen.</string>
+    <string name="whats_new_260_textscan_title">Lighter text reading</string>
+    <string name="whats_new_260_textscan_body">Reading the text on photos for search runs in the background without slowing the rest of the phone.</string>
+    <string name="whats_new_260_quotedmatch_title">More quoted matches</string>
+    <string name="whats_new_260_quotedmatch_body">Quoted searches for text on photos find more matches: overlapping pieces of a line are joined into one.</string>
+    <string name="whats_new_260_facegroups_title">Separate faces in one photo</string>
+    <string name="whats_new_260_facegroups_body">Faces of different people in the same photo no longer end up in one group.</string>
+    <string name="whats_new_260_facecount_title">Right counts for face groups</string>
+    <string name="whats_new_260_facecount_body">Unnamed face groups count only the photos their page shows, without trashed or hidden ones.</string>
+    <string name="whats_new_260_folderundo_title">Safer folder choice</string>
+    <string name="whats_new_260_folderundo_body">Selecting all backup folders and quickly deselecting them again no longer changes the backup state of your library.</string>
+    <string name="whats_new_260_backupnotify_title">Calmer backup notification</string>
+    <string name="whats_new_260_backupnotify_body">During long backups the notification updates only when its content changes, and upload progress is saved less often.</string>
     <string name="viewer_save_to_drive">Save to my Drive</string>
     <string name="viewer_saved_to_drive">Saved to Drive</string>
     <string name="viewer_already_in_drive">Already in Drive</string>
@@ -3266,4 +3323,20 @@
         <item quantity="other">%1$d files skipped: not a photo or video</item>
     </plurals>
     <string name="import_nothing_found">No photos or videos were found there, so nothing was uploaded.</string>
+    <string name="video_tracks">Audio and subtitles</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Subtitles</string>
+    <string name="video_tracks_size">Subtitle size</string>
+    <string name="video_tracks_off">Off</string>
+    <string name="video_tracks_load">Load subtitle file…</string>
+    <string name="video_tracks_small">Small</string>
+    <string name="video_tracks_medium">Medium</string>
+    <string name="video_tracks_large">Large</string>
+    <string name="video_track_failed">Can\'t play this track</string>
+    <string name="video_tracks_in_video">In the video</string>
+    <string name="video_tracks_beside">Next to the video</string>
+    <string name="video_tracks_forced">%1$s (forced)</string>
+    <string name="video_tracks_numbered">Track %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

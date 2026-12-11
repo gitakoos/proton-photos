@@ -98,6 +98,7 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     private val faceIndexingScheduler: eu.akoos.photos.data.face.FaceIndexingScheduler,
     private val semanticIndexingScheduler: eu.akoos.photos.data.semantic.SemanticIndexingScheduler,
     private val firstScanGate: dagger.Lazy<eu.akoos.photos.data.sharedbackup.FirstScanDriveGate>,
+    private val replaceFollower: dagger.Lazy<eu.akoos.photos.data.offline.ReplaceFollower>,
     private val faceDao: eu.akoos.photos.data.db.dao.FaceDao,
     private val personDao: eu.akoos.photos.data.db.dao.PersonDao,
     private val faceScanDao: eu.akoos.photos.data.db.dao.FaceScanDao,
@@ -159,17 +160,28 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>> =
         streamService.observeCloudPhotos(userId)
 
+    override suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        streamService.cloudPhotosCaptured(userId, fromSec, untilSec)
+
+    override suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        streamService.cloudPhotosByLinkIds(userId, linkIds)
+
     override fun observeHiddenAlbumMemberLinkIds(): Flow<Set<String>> =
         albumService.observeHiddenAlbumMemberLinkIds()
 
     override fun observePhotosByLinkIds(linkIds: List<String>): Flow<List<CloudPhoto>> =
         streamService.observePhotosByLinkIds(linkIds)
 
-    override suspend fun refreshCloudPhotos(userId: UserId, force: Boolean): Unit =
+    // Each refresh may bring a pinned photo's trash from another device; its pin follows the replacement in the background.
+    override suspend fun refreshCloudPhotos(userId: UserId, force: Boolean) {
         streamService.refreshCloudPhotos(userId, force)
+        replaceFollower.get().afterRefresh(userId)
+    }
 
-    override suspend fun refreshCloudPhotosIncremental(userId: UserId): Unit =
+    override suspend fun refreshCloudPhotosIncremental(userId: UserId) {
         streamService.refreshCloudPhotosIncremental(userId)
+        replaceFollower.get().afterRefresh(userId)
+    }
 
     override suspend fun loadAlbums(userId: UserId): List<Album> =
         albumService.loadAlbums(userId)

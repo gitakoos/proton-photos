@@ -27,7 +27,7 @@ import android.os.Process
 import java.util.concurrent.ThreadFactory
 
 /**
- * Intra-op thread cap for the ONNX sessions of the background scans (faces, image embeddings). Left
+ * Intra-op thread cap for the ONNX sessions of the background scans (faces, image embeddings, photo text). Left
  * at the Runtime default a session spawns one worker per core and competes with the UI thread and the
  * render thread; two keeps a scan moving while the foreground stays smooth.
  */

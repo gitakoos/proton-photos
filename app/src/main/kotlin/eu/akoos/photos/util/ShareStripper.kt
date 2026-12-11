@@ -25,6 +25,7 @@ package eu.akoos.photos.util
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import eu.akoos.photos.R
 import eu.akoos.photos.data.localcrypto.CacheFiles
 import eu.akoos.photos.data.localcrypto.LocalKeyUnavailableException
 import eu.akoos.photos.data.localcrypto.VaultFiles
@@ -126,18 +127,7 @@ fun shareCopyUri(context: Context, name: String, write: (java.io.OutputStream) -
     }
 }
 
-/**
- * Produces a share-ready content [Uri] whose bytes have [config]'s metadata removed, or null to tell
- * the caller to share the ORIGINAL unchanged. The source is never mutated and no in-place stripper is
- * called: a stripped copy is written, encrypted, into the scratch folder emptied at every start (never the
- * full-size cache) and handed out through the share FileProvider, which decrypts it as the receiver reads,
- * with [displayName] reported as the filename. Copies older than [SHARE_COPY_KEEP_MS] go at the next strip or start.
- *
- * IMAGE runs the EXIF temp-file strip. VIDEO can only shed its location atom, so it acts only when
- * [MetadataStripConfig.stripGps] is set and otherwise returns null. Any failure — an unsupported
- * kind, a null/false strip result, or a thrown exception — returns null so the share falls back to
- * the original bytes rather than being blocked.
- */
+/** An encrypted, stripped share copy of [sourceUri]; null when the original holds nothing to strip; throws [ShareStripBlockedException] otherwise. */
 fun stripForShare(
     context: Context,
     sourceUri: String,
@@ -156,33 +146,53 @@ fun stripForShare(
         VaultFiles.sweepShareCopies(shareDir, System.currentTimeMillis() - SHARE_COPY_KEEP_MS)
         val work = File(shareDir, SHARE_WORK_DIR).apply { mkdirs() }
         val stripped = when (kind) {
-            ShareStripKind.IMAGE -> ExifHelper.stripToTempFile(context, sourceUri, config, work)
-            ShareStripKind.VIDEO ->
-                // The remux always emits an MPEG-4 container, so the copy is named .mp4 regardless of
-                // source. remuxWithoutLocation deletes the partial output on failure, so a false leaves
-                // no orphan here.
-                File.createTempFile(STRIPPED_PREFIX, ".mp4", work).let { out ->
-                    if (VideoMetadataStripper.remuxWithoutLocation(context, sourceUri, out)) out else null
-                }
+            ShareStripKind.IMAGE -> ShareImageStrip.strip(context, sourceUri, displayName, config, work)
+            ShareStripKind.VIDEO -> stripVideoLocation(context, sourceUri, displayName, work)
             ShareStripKind.UNSUPPORTED -> null
         } ?: return null
-        val temp = sealShareCopy(context, stripped, shareDir)
+        val temp = sealShareCopy(context, stripped.file, shareDir)
 
         FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", temp).also {
-            if (!displayName.isNullOrBlank()) ShareFileProvider.putDisplayName(it, displayName)
+            if (!stripped.name.isNullOrBlank()) ShareFileProvider.putDisplayName(it, stripped.name)
         }
-    } catch (_: Exception) {
-        null
+    } catch (e: Exception) {
+        android.util.Log.w("ShareStripper", "share strip failed: ${e.javaClass.simpleName} ${e.message}")
+        throw ShareStripBlockedException(context.getString(R.string.strip_metadata_failed)).apply { initCause(e) }
     }
 }
 
-/**
- * Maps [original] to a stripped share copy per [config], or returns [original] unchanged. A null
- * [config] (share-strip master off) passes the original straight through; otherwise the blocking
- * [stripForShare] runs on [Dispatchers.IO], and its null return (unsupported kind, nothing to
- * remove, or a failure) also falls back to the original. The source is only ever read, never
- * written, so every call-site keeps the original — device file or decrypted cloud temp — intact.
- */
+/** [sourceUri] without its location (remux, else atoms blanked on a copy); null when it has none; throws [ShareStripBlockedException] when it may. */
+internal fun stripVideoLocation(
+    context: Context,
+    sourceUri: String,
+    displayName: String?,
+    work: File,
+    remux: (String, File) -> Boolean = { source, out -> VideoMetadataStripper.remuxWithoutLocation(context, source, out) },
+): ShareCopy? {
+    val remuxed = File.createTempFile(STRIPPED_PREFIX, ".mp4", work)
+    if (remux(sourceUri, remuxed) && Mp4LocationAtoms.readIso6709(remuxed) == null) {
+        return ShareCopy(remuxed, displayName?.let(::mp4Name))
+    }
+    remuxed.delete()
+    val copy = File.createTempFile(STRIPPED_PREFIX, ".mp4", work)
+    val copied = runCatching {
+        context.contentResolver.openInputStream(VaultFiles.readableUri(context, Uri.parse(sourceUri)))!!
+            .use { input -> copy.outputStream().use { input.copyTo(it) } }
+    }.isSuccess
+    if (copied && Mp4LocationAtoms.erase(copy)) return ShareCopy(copy, displayName)
+    val isoMedia = copied && Mp4LocationAtoms.isIsoMedia(copy)
+    copy.delete()
+    val owed = eu.akoos.photos.domain.usecase.videoLocationStripOwed(copied, isoMedia) {
+        PhotoGpsResolver.videoGps(context, sourceUri) != null
+    }
+    if (owed) throw ShareStripBlockedException("video location left")
+    return null
+}
+
+/** [name] with a `.mp4` extension, for a video remuxed into an MP4. */
+internal fun mp4Name(name: String): String = name.substringBeforeLast('.', name) + ".mp4"
+
+/** [stripForShare] on [Dispatchers.IO], [original] when [config] is null or nothing is stripped; a blocked file throws for the caller to leave out. */
 suspend fun stripForShareOrOriginal(
     context: Context,
     original: Uri,

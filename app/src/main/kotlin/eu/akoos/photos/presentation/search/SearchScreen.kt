@@ -1416,6 +1416,16 @@ private fun BoxScope.SearchSelectionLayer(
         offlineTurnsOn(offlinePinnableLinkIds(selectedItems), offlinePinIds)
     }
     val sharing = shareState as? SelectionShareState.Working
+    var showShareChoice by remember { mutableStateOf(false) }
+    if (showShareChoice) {
+        eu.akoos.photos.presentation.common.SelectionShareChoiceSheet(
+            itemCount = selectedItems.size,
+            onDismiss = { showShareChoice = false },
+            onSendToApp = { vm.shareSelected() },
+            onSendAsZip = { vm.sel.shareSelectedAsZip() },
+        )
+    }
+    eu.akoos.photos.presentation.common.ZipShareSheets(vm.sel.zipShare)
     val addLabelsAction = rememberAddLabelsAction(
         items = remember(selectedItems) { selectedItems.toList() },
         onDone = { msg ->
@@ -1433,7 +1443,7 @@ private fun BoxScope.SearchSelectionLayer(
                 working = sharing != null,
                 progress = sharing?.let { if (it.total > 0) it.done.toFloat() / it.total else 0f },
                 enabled = sharing == null,
-                onClick = { vm.shareSelected() },
+                onClick = { if (selectedItems.size >= 2) showShareChoice = true else vm.shareSelected() },
                 slot = PrimarySlot.Share,
             )
         )

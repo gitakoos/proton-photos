@@ -420,6 +420,8 @@ data class LinkCoreDto(
     // different addresses (photo uploaded by one user, renamed by another).
     @SerialName("NameSignatureEmail") val nameSignatureEmail: String? = null,
     @SerialName("State") val state: Int? = null,
+    // When the link went to the trash, epoch seconds; absent or 0 for a link out of the trash.
+    @SerialName("TrashTime") val trashTime: Long? = null,
     // Canonical ContentKeyPacket location for file links — NOT ActiveRevision.ContentKeyPacket.
     @SerialName("FileProperties") val fileProperties: LinkFilePropertiesDto? = null,
     // Kept for non-file links (albums, folders) and backward-compat.
@@ -495,6 +497,8 @@ data class PhotoActiveRevisionDto(
     @SerialName("EncryptedSize") val encryptedSize: Long? = null,
     @SerialName("CreateTime") val createTime: Long? = null,
     @SerialName("IsImported") val isImported: Boolean? = null,
+    // The revision's encrypted extended attributes, where the photos endpoint gives them.
+    @SerialName("XAttr") val xAttr: String? = null,
 )
 
 @Serializable

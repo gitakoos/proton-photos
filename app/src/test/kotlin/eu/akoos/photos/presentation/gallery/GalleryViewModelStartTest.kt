@@ -44,6 +44,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -169,7 +170,6 @@ class GalleryViewModelStartTest {
             sameNamedPeopleMerge = mockk(relaxed = true),
             getGalleryItems = gallery,
             cloudRepo = mockk(relaxed = true),
-            photoStreamService = mockk(relaxed = true),
             thumbnailUrlStore = mockk(relaxed = true),
             localRepo = mockk(relaxed = true),
             accountManager = accounts,
@@ -202,6 +202,10 @@ class GalleryViewModelStartTest {
             folderDelete = mockk(relaxed = true),
             sharedBackup = mockk(relaxed = true),
             labelRepo = labels,
+            startupWorkGate = mockk(relaxed = true),
+            readHold = mockk(relaxed = true),
+            screenCache = mockk(relaxed = true) { every { read(any()) } returns null },
+            appScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
         )
     }
 

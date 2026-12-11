@@ -224,7 +224,7 @@ class UploadStructuralStripper @Inject constructor(
 
     /** The ExifInterface names read back after a HEIF strip, one or more per stripped group. */
     private fun readBackTags(config: MetadataStripConfig): List<String> = buildList {
-        if (config.stripCameraInfo) addAll(listOf(ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_LENS_MODEL))
+        if (config.stripCameraInfo) addAll(listOf(ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_LENS_MODEL, ExifInterface.TAG_BODY_SERIAL_NUMBER, ExifInterface.TAG_MAKER_NOTE))
         if (config.stripTimestamp) addAll(listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED))
         if (config.stripSoftwareInfo) add(ExifInterface.TAG_SOFTWARE)
         if (config.stripAuthorship) addAll(listOf(ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT))

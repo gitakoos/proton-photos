@@ -226,6 +226,16 @@ fun LocationPhotosContent(
             }
         }
     }
+    var showShareChoice by remember { mutableStateOf(false) }
+    if (showShareChoice) {
+        eu.akoos.photos.presentation.common.SelectionShareChoiceSheet(
+            itemCount = selectedItems.size,
+            onDismiss = { showShareChoice = false },
+            onSendToApp = { viewModel.shareSelected() },
+            onSendAsZip = { viewModel.sel.shareSelectedAsZip() },
+        )
+    }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.sel.zipShare)
     // Offline-batch result - the pins apply optimistically, this only reports the outcome.
     val offlineRemovedMsg = stringResource(R.string.offline_removed)
     LaunchedEffect(Unit) {
@@ -570,7 +580,7 @@ fun LocationPhotosContent(
                     working = sharing != null,
                     progress = sharing?.let { if (it.total > 0) it.done.toFloat() / it.total else 0f },
                     enabled = sharing == null,
-                    onClick = { viewModel.shareSelected() },
+                    onClick = { if (selectedItems.size >= 2) showShareChoice = true else viewModel.shareSelected() },
                     slot = PrimarySlot.Share,
                 )
             )

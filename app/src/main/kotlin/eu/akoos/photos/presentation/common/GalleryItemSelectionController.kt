@@ -184,6 +184,13 @@ class GalleryItemSelectionController @AssistedInject constructor(
     val favoriteState: StateFlow<FavoriteActionState> = _favoriteState.asStateFlow()
 
     private val _shareState = MutableStateFlow<SelectionShareState>(SelectionShareState.Idle)
+    val zipShare = ZipShareController(
+        scope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _actionFailure.tryEmit(it) },
+        onStarted = { selection.clear() },
+        extraHiddenLinkIds = { driveRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
     val shareState: StateFlow<SelectionShareState> = _shareState.asStateFlow()
 
     private val _isDeleting = MutableStateFlow(false)
@@ -325,6 +332,18 @@ class GalleryItemSelectionController @AssistedInject constructor(
             // thrown or cancelled. Otherwise Share would stay dead for the rest of the session.
             _shareState.value = SelectionShareState.Idle
         }
+    }
+
+    /** Opens the Send as ZIP choice for the selection; each Drive-only photo is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        if (_shareState.value !is SelectionShareState.Idle) return
+        zipShare.offer(selection.value.map { item -> item.toZipShareItem { cloudShareUri(it) } })
+    }
+
+    private suspend fun cloudShareUri(item: GalleryItem.CloudOnly): Uri {
+        val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+        val file = driveRepo.downloadFullResPhoto(uid, item.cloud)
+        return FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
     }
 
     // ── Add to album ────────────────────────────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.hidden.CopyNotHiddenException
 import eu.akoos.photos.data.hidden.HiddenCloudCarry
 import eu.akoos.photos.data.label.PhotoLabelRepository
+import eu.akoos.photos.data.offline.OfflinePinMover
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -56,7 +57,8 @@ class CarryOverToReplacementTest {
     private val embeddings: ImageEmbeddingDao = mockk(relaxed = true)
     private val texts: PhotoTextDao = mockk(relaxed = true)
     private val hidden: HiddenCloudCarry = mockk(relaxed = true)
-    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings, texts, hidden)
+    private val pins: OfflinePinMover = mockk(relaxed = true)
+    private val carryOver = CarryOverToReplacement(cloud, listing, labels, faces, embeddings, texts, hidden, pins)
 
     private fun listed(linkId: String, tagsCsv: String) = PhotoListingEntity(
         linkId = linkId, shareId = "s", volumeId = "v", userId = "u", captureTime = 1L, displayName = "a.jpg",
@@ -74,6 +76,25 @@ class CarryOverToReplacementTest {
         coVerify { faces.invoke("u", "old", "new", any()) }
         coVerify { embeddings.rekeyPhoto("u", "old", "new") }
         coVerify { texts.rekeyPhotos("u", listOf("old" to "new")) }
+    }
+
+    @Test
+    fun `the offline pin goes to the copy, described as the copy`() = runTest {
+        coEvery { listing.getByLinkId("old") } returns listed("old", "")
+
+        carryOver(userId, "old", "new", copyMimeType = "image/png")
+
+        val copy = listed("old", "").toDomain().copy(linkId = "new", mimeType = "image/png", sizeBytes = 0L)
+        coVerify { pins.moveInBackground(userId, "old", copy) }
+    }
+
+    @Test
+    fun `with neither a row nor the photo held, no pin is moved`() = runTest {
+        coEvery { listing.getByLinkId("old") } returns null
+
+        carryOver(userId, "old", "new")
+
+        coVerify(exactly = 0) { pins.moveInBackground(any(), any(), any()) }
     }
 
     @Test

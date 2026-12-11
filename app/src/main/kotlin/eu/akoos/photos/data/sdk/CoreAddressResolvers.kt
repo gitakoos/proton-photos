@@ -38,14 +38,19 @@ import me.proton.core.user.domain.repository.UserAddressRepository
 import me.proton.drive.sdk.PublicAddressResolver
 import me.proton.drive.sdk.UserAddressResolver
 import me.proton.drive.sdk.entity.Address
+import java.util.concurrent.ConcurrentHashMap
 
 /** Gives the Drive SDK the keys of the addresses other accounts hold, read through the sign-in stack. */
 internal class CorePublicAddressResolver(
     private val userId: UserId,
     private val publicAddressRepository: PublicAddressRepository,
+    private val cache: PublicKeysCache = PublicKeysCache(),
 ) : PublicAddressResolver {
 
-    override suspend fun getAddressPublicKeys(emailAddress: String): List<ByteArray> {
+    override suspend fun getAddressPublicKeys(emailAddress: String): List<ByteArray> =
+        cache.get(userId, emailAddress) { fetch(emailAddress) }
+
+    private suspend fun fetch(emailAddress: String): List<ByteArray> {
         val publicAddressInfo = publicAddressRepository.getPublicAddressInfo(
             sessionUserId = userId,
             email = emailAddress,
@@ -56,6 +61,25 @@ internal class CorePublicAddressResolver(
         }
     }
 }
+
+/** An address's public keys for [ttlMs]: the SDK asks for them on every duplicate check, a few seconds each. */
+internal class PublicKeysCache(
+    private val ttlMs: Long = PUBLIC_KEYS_TTL_MS,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+    private class Entry(val atMs: Long, val keys: List<ByteArray>)
+
+    private val entries = ConcurrentHashMap<Pair<String, String>, Entry>()
+
+    suspend fun get(userId: UserId, emailAddress: String, load: suspend () -> List<ByteArray>): List<ByteArray> {
+        val key = userId.id to emailAddress.lowercase()
+        val now = nowMs()
+        entries[key]?.takeIf { now - it.atMs in 0 until ttlMs }?.let { return it.keys }
+        return load().also { keys -> if (keys.isNotEmpty()) entries[key] = Entry(now, keys) }
+    }
+}
+
+private const val PUBLIC_KEYS_TTL_MS = 10 * 60 * 1000L
 
 /** Gives the Drive SDK the signed-in account's own addresses and their unlocked private keys. */
 internal class CoreUserAddressResolver(

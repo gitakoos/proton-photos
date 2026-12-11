@@ -162,6 +162,7 @@ class UploadPendingUseCase @Inject constructor(
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
     private val shortCopyReplacer: eu.akoos.photos.data.upload.ShortCopyReplacer? = null,
     private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
+    private val changedCopyReplacer: eu.akoos.photos.data.upload.ChangedCopyReplacer? = null,
 ) {
     private val mutex = Mutex()
 
@@ -372,6 +373,13 @@ class UploadPendingUseCase @Inject constructor(
     )
     val progress: SharedFlow<UploadProgress> = _progress.asSharedFlow()
 
+    @Volatile private var batchProgress: UploadBatchProgress? = null
+
+    private fun emitProgress(event: UploadProgress) {
+        val batch = batchProgress?.takeIf { event.uri.isNotEmpty() }
+        _progress.tryEmit(batch?.let { event.copy(batchFraction = it.record(event)) } ?: event)
+    }
+
     /**
      * Returned to the worker so it can distinguish "0 to upload" (success) from "tried N,
      * 0 succeeded" (the latter must not silently mark sync as done when every item failed).
@@ -425,6 +433,7 @@ class UploadPendingUseCase @Inject constructor(
         // A short Drive copy whose whole replacement is already up but could not be moved to the trash
         // then (an album that did not take the whole copy, a failed trash call) is tried again.
         shortCopyReplacer?.retryPending(userId) { uri -> syncStateRepo.getByUri(uri) }
+        changedCopyReplacer?.retryPending(userId) { uri -> syncStateRepo.getByUri(uri) }
 
         // Age-sweep abandoned upload temps. A retryable failure deliberately preserves its resume
         // dir, and a process death can strand any other upload temp; none are otherwise age-swept, so
@@ -513,7 +522,7 @@ class UploadPendingUseCase @Inject constructor(
             !hasExplicitBypass && !hasEditorRetry
         ) {
             Log.d(UPLOAD_TAG, "No backup folders configured, skipping upload")
-            _progress.tryEmit(UploadProgress("", "", UploadStatus.Idle, 0, 0))
+            emitProgress(UploadProgress("", "", UploadStatus.Idle, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
             return@withLock Result(attempted = 0, successCount = 0)
         }
@@ -527,7 +536,7 @@ class UploadPendingUseCase @Inject constructor(
         val wifiOnly = prefs[SettingsKeys.SYNC_WIFI_ONLY] != false
         if (wifiOnly && !hasExplicitBypass && !manualRunRequested.get() && !networkObserver.currentlyOnWifi()) {
             Log.d(UPLOAD_TAG, "Wi-Fi-only on and not on Wi-Fi — skipping auto-sync upload")
-            _progress.tryEmit(UploadProgress("", "", UploadStatus.WaitingForWifi, 0, 0))
+            emitProgress(UploadProgress("", "", UploadStatus.WaitingForWifi, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
             return@withLock Result(attempted = 0, successCount = 0)
         }
@@ -548,7 +557,7 @@ class UploadPendingUseCase @Inject constructor(
         val pairingSettled = prefs[SettingsKeys.pairingSettledKey(userId.id)] ?: false
         if ((!initialListingComplete || !pairingSettled) && !hasExplicitBypass) {
             Log.d(UPLOAD_TAG, "Cloud listing/pairing not settled yet — deferring bulk upload to avoid duplicates")
-            _progress.tryEmit(UploadProgress("", "", UploadStatus.PreparingBackup, 0, 0))
+            emitProgress(UploadProgress("", "", UploadStatus.PreparingBackup, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
             return@withLock Result(attempted = 0, successCount = 0)
         }
@@ -690,7 +699,7 @@ class UploadPendingUseCase @Inject constructor(
 
         if (pending.isEmpty()) {
             Log.d(UPLOAD_TAG, "No pending items to upload")
-            _progress.tryEmit(UploadProgress("", "", UploadStatus.Idle, 0, 0))
+            emitProgress(UploadProgress("", "", UploadStatus.Idle, 0, 0))
             PerfDiagnostics.mark("upload:end", 0)
             return@withLock Result(attempted = 0, successCount = 0)
         }
@@ -705,6 +714,7 @@ class UploadPendingUseCase @Inject constructor(
         // Photos Drive refused as files this batch; struck against once the batch shows uploads work.
         val refusedUris = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val totalCount = pending.size
+        batchProgress = UploadBatchProgress(pending.associate { it.localUri to it.sizeBytes })
 
         // The batch's upload slots. At most UPLOAD_PARALLELISM uploads are on the wire at once, matching the
         // CDN-block parallelism inside PhotoUploadService so a single batch fully uses the pipe without
@@ -772,6 +782,7 @@ class UploadPendingUseCase @Inject constructor(
                 awaitAll(videoPool, photoPool)
             }
         } catch (e: CancellationException) {
+            batchProgress = null
             Log.d(UPLOAD_TAG, "Upload batch cancelled — ${successCount.get()}/$totalCount succeeded before stop")
             // Propagate cancellation so structured concurrency tears down the caller properly.
             throw e
@@ -804,7 +815,8 @@ class UploadPendingUseCase @Inject constructor(
         // StorageFull instead: the rows stay queued and every later trigger will hit the same wall,
         // so this is the only moment anything can say why the backup went quiet.
         val closingStatus = if (storageFullHit.get()) UploadStatus.StorageFull else UploadStatus.Idle
-        _progress.tryEmit(UploadProgress("", "", closingStatus, totalCount, totalCount))
+        batchProgress = null
+        emitProgress(UploadProgress("", "", closingStatus, totalCount, totalCount))
         PerfDiagnostics.mark("upload:end", pending.size)
         // A photo the user cancelled, or one that cannot be backed up as it stands, was not attempted:
         // counting it would read such a batch as all-failed, and the worker would retry it.
@@ -836,6 +848,42 @@ class UploadPendingUseCase @Inject constructor(
         }
     }
 
+    /** Per-file progress, one frame per 250 ms; read and sent bytes kept apart, as the SDK route reports both. */
+    private fun fileProgressRelay(
+        uri: String,
+        displayName: String,
+        finishedCount: AtomicInteger,
+        totalCount: Int,
+    ): (eu.akoos.photos.data.repository.drive.UploadPhase, Long, Long) -> Unit {
+        val lastEmitMs = AtomicLong(0L)
+        val lastStatus = java.util.concurrent.atomic.AtomicReference<UploadStatus?>(null)
+        val prepared = AtomicLong(0L)
+        val sent = AtomicLong(0L)
+        return { phase, doneBytes, totalBytes ->
+            val sending = phase == eu.akoos.photos.data.repository.drive.UploadPhase.Uploading
+            if (sending) sent.accumulateAndGet(doneBytes) { a, b -> maxOf(a, b) }
+            else prepared.accumulateAndGet(doneBytes) { a, b -> maxOf(a, b) }
+            val status = if (sending || sent.get() > 0L) UploadStatus.Uploading else UploadStatus.Encrypting
+            val nowMs = System.currentTimeMillis()
+            val statusChanged = lastStatus.getAndSet(status) != status
+            if (statusChanged || nowMs - lastEmitMs.get() >= 250L) {
+                lastEmitMs.set(nowMs)
+                emitProgress(
+                    UploadProgress(
+                        uri = uri,
+                        displayName = displayName,
+                        status = status,
+                        doneIdx = finishedCount.get(),
+                        totalCount = totalCount,
+                        sizeBytes = totalBytes,
+                        doneBytes = if (status == UploadStatus.Uploading) sent.get() else prepared.get(),
+                        preparedBytes = prepared.get(),
+                    )
+                )
+            }
+        }
+    }
+
     /**
      * Closes the books on one upload [cancelItem] stopped. A cancel that landed after the photo was
      * already committed (the row is backed up) counts as the success it is. Otherwise the photo leaves
@@ -860,7 +908,7 @@ class UploadPendingUseCase @Inject constructor(
             if (localUri !in successUris) {
                 successCount.incrementAndGet()
                 successUris.add(localUri)
-                _progress.tryEmit(
+                emitProgress(
                     UploadProgress(localUri, "", UploadStatus.Done, finishedCount.incrementAndGet(), totalCount),
                 )
             }
@@ -870,7 +918,7 @@ class UploadPendingUseCase @Inject constructor(
         runCatching { syncStateRepo.clearManualQueueFor(localUri) }
             .onFailure { e -> Log.w(UPLOAD_TAG, "clearManualQueueFor after cancel failed: ${e.message}") }
         cancelledCount.incrementAndGet()
-        _progress.tryEmit(
+        emitProgress(
             UploadProgress(localUri, "", UploadStatus.Cancelled, finishedCount.incrementAndGet(), totalCount),
         )
         Log.d(UPLOAD_TAG, "User cancel: upload $ref stopped, the rest of the batch continues")
@@ -1024,6 +1072,25 @@ class UploadPendingUseCase @Inject constructor(
                 Log.d(UPLOAD_TAG, "Skipping ${rawLocalItem.displayName}: already claimed by another pass or no longer local-only")
                 return
             }
+            // A file another app changed goes up in its Drive copy's place, unless that copy cannot take it.
+            val replacer = changedCopyReplacer
+            val plan = replacer?.planFor(userId, state.localUri, rawLocalItem.mimeType)
+            if (replacer != null && plan == eu.akoos.photos.data.upload.ChangedCopyPlan.Refused) {
+                Log.w(UPLOAD_TAG, "Changed file not uploaded: its Drive photo cannot be replaced")
+                withContext(NonCancellable) { replacer.refused(userId, state) }
+                finishedCount.incrementAndGet()
+                return
+            }
+            if (replacer != null && plan == eu.akoos.photos.data.upload.ChangedCopyPlan.Gone) {
+                Log.w(UPLOAD_TAG, "Changed file not uploaded: its Drive photo is no longer on Drive")
+                withContext(NonCancellable) {
+                    releaseUploadClaim(state.localUri, userId)
+                    replacer.gone(state.localUri)
+                }
+                finishedCount.incrementAndGet()
+                return
+            }
+            val replacing = plan as? eu.akoos.photos.data.upload.ChangedCopyPlan.Replace
             // Once claimed, the batch stop never abandons this item: a user stop is honoured only at the
             // upload workers' item boundary (before the claim). Only a cancel of this one photo
             // ([cancelItem]) or an OS stop cancels it mid-pipeline: every native PGP call of the app's own
@@ -1037,7 +1104,7 @@ class UploadPendingUseCase @Inject constructor(
             // (below) so a failed upload never renames a file that has no Drive copy. Strip-on-upload
             // runs against the bytes independently, so a stripped + renamed photo still gets erased.
             var mirrorRenameTarget: String? = null
-            val renamedItem = if (renameToCaptureDate) {
+            val renamedItem = if (renameToCaptureDate && replacing == null) {
                 val newName = uploadRenamedName(rawLocalItem.displayName, rawLocalItem.dateTaken, System.currentTimeMillis())
                 Log.d(UPLOAD_TAG, "Rename-on-upload: '${rawLocalItem.displayName}' → '$newName'")
                 if (mirrorStripToLocal) mirrorRenameTarget = newName
@@ -1082,8 +1149,9 @@ class UploadPendingUseCase @Inject constructor(
             if (exifDateTimeOriginalMs != null && exifDateTimeOriginalMs > 0L) {
                 Log.d(UPLOAD_TAG, "Corrected capture date from EXIF for ${renamedItem.displayName}")
             }
-            val localItem = if (resolvedCaptureTime != renamedItem.dateTaken) {
-                renamedItem.copy(dateTaken = resolvedCaptureTime)
+            val captureTime = replacing?.captureMs?.takeIf { it > 0L && !stripCaptureTime } ?: resolvedCaptureTime
+            val localItem = if (captureTime != renamedItem.dateTaken) {
+                renamedItem.copy(dateTaken = captureTime)
             } else {
                 renamedItem
             }
@@ -1092,7 +1160,7 @@ class UploadPendingUseCase @Inject constructor(
             // The bar's per-file colour shifts to the dimmer "pre-network" tint until the
             // first onProgress(Uploading) callback fires. doneIdx uses the running-finished
             // tally so the bar reflects completions, not phase transitions of any one file.
-            _progress.tryEmit(
+            emitProgress(
                 UploadProgress(
                     uri = state.localUri,
                     displayName = localItem.displayName,
@@ -1121,7 +1189,9 @@ class UploadPendingUseCase @Inject constructor(
 
             // Another app's backup (or an earlier upload whose row was lost) may already hold this file on
             // Drive under its own name and bytes: the file is linked to that photo instead of sent again.
-            val driveCopy: String? = deviceSha1?.let { driveCopyOf(userId, state.localUri, rawLocalItem.displayName, it) }
+            val driveCopy: String? = deviceSha1?.let {
+                driveCopyOf(userId, state.localUri, replacing?.name ?: rawLocalItem.displayName, it)
+            }
             if (driveCopy != null) mirrorRenameTarget = null
 
             val prepared = if (driveCopy != null) {
@@ -1133,7 +1203,7 @@ class UploadPendingUseCase @Inject constructor(
                 bytePreparer.compress(
                     state, localItem, stripOnUpload, stripConfig, compression, strippedUploadUri, temps,
                     totalCount, finishedCount, uploadSlot,
-                ) { _progress.tryEmit(it) }
+                ) { emitProgress(it) }
             }
             val finalUploadUri = prepared?.finalUploadUri ?: state.localUri
             val compressIsMotionPhoto = prepared?.compressIsMotionPhoto ?: false
@@ -1160,7 +1230,7 @@ class UploadPendingUseCase @Inject constructor(
                 // so the claim release is done explicitly.
                 Log.w(UPLOAD_TAG, "Skipping ${localItem.displayName}: content hash unavailable (unreadable source), will retry")
                 withContext(NonCancellable) { releaseUploadClaim(state.localUri, userId) }
-                _progress.tryEmit(
+                emitProgress(
                     UploadProgress(
                         uri = state.localUri,
                         displayName = localItem.displayName,
@@ -1201,50 +1271,12 @@ class UploadPendingUseCase @Inject constructor(
                 eu.akoos.photos.util.MediaTypes.forUpload(sizedItem.displayName, sizedItem.mimeType),
                 temps.producedMime,
             )
-            val uploadItem = sizedItem.copy(displayName = uploadName, mimeType = uploadMime)
+            val uploadItem = sizedItem.copy(
+                displayName = replacing?.name?.let { eu.akoos.photos.data.upload.replacementName(it, uploadName) } ?: uploadName,
+                mimeType = uploadMime,
+            )
 
-            // Throttled progress relay. PhotoUploadService already debounces to ~250 ms per
-            // phase, but a single batch can have multiple uploads in flight (UPLOAD_PARALLELISM
-            // permits), each with its own meter. We re-throttle per-uri here so the SharedFlow
-            // can't be flooded by ~30 callbacks/s × N concurrent uploads. Phase TRANSITIONS
-            // always emit (even if inside the throttle window) so the UI sees the Encrypting →
-            // Uploading switch the moment the first CDN PUT lands.
-            val lastEmitMsByPhase = AtomicLong(0L)
-            // Phase tracked via AtomicReference because PhotoUploadService invokes onProgress
-            // from multiple coroutines: parallel encrypt tasks during the encrypt phase, then
-            // parallel CDN PUTs during the upload phase. The phase boundary itself is sequential
-            // (encrypt awaitAll → 100 % tick → uploads start), but within a phase the lambda
-            // sees concurrent calls and the captured var would otherwise need explicit syncing.
-            val lastPhase = java.util.concurrent.atomic.AtomicReference<
-                eu.akoos.photos.data.repository.drive.UploadPhase?>(null)
-            val onProgressForFile: (
-                eu.akoos.photos.data.repository.drive.UploadPhase,
-                Long,
-                Long,
-            ) -> Unit = { phase, doneBytes, _ ->
-                val nowMs = System.currentTimeMillis()
-                val prev = lastEmitMsByPhase.get()
-                val phaseChanged = lastPhase.getAndSet(phase) != phase
-                if (phaseChanged || nowMs - prev >= 250L) {
-                    lastEmitMsByPhase.set(nowMs)
-                    val statusForUi = when (phase) {
-                        eu.akoos.photos.data.repository.drive.UploadPhase.Encrypting ->
-                            UploadStatus.Encrypting
-                        eu.akoos.photos.data.repository.drive.UploadPhase.Uploading ->
-                            UploadStatus.Uploading
-                    }
-                    _progress.tryEmit(
-                        UploadProgress(
-                            uri = state.localUri,
-                            displayName = localItem.displayName,
-                            status = statusForUi,
-                            doneIdx = finishedCount.get(),
-                            totalCount = totalCount,
-                            doneBytes = doneBytes,
-                        )
-                    )
-                }
-            }
+            val onProgressForFile = fileProgressRelay(state.localUri, localItem.displayName, finishedCount, totalCount)
             // A downscaled video must report the OUTPUT dimensions in the xAttr, not the original
             // source's. Probe the compressed temp once (a video compressedFile is set only on the
             // video-compress path) so a 4K source transcoded to 1080p carries 1920x1080, matching the
@@ -1267,7 +1299,9 @@ class UploadPendingUseCase @Inject constructor(
                     videoDimsOverride = videoDimsOverride,
                 )
                 cloudRepo.uploadFile(
-                    userId, uploadItem, hash, finalUploadUri, xAttrMetadata, onProgressForFile,
+                    userId, uploadItem, hash, finalUploadUri,
+                    if (replacing != null) xAttrMetadata.copy(replacesLinkId = replacing.oldLinkId) else xAttrMetadata,
+                    onProgressForFile,
                 )
             }
             if (driveCopy != null) Log.d(UPLOAD_TAG, "Already on Drive, linked instead of uploaded: $logRef")
@@ -1337,6 +1371,7 @@ class UploadPendingUseCase @Inject constructor(
                 Log.w(UPLOAD_TAG, "Upload of $logRef returned a link recorded as short; the device file stays")
             } else {
                 shortCopyReplacer?.replaced(userId, state.localUri, cloudId)
+                changedCopyReplacer?.replaced(userId, state.localUri, cloudId)
             }
 
             // Mirror the cloud rename onto the on-device file now that the upload is committed (and
@@ -1380,10 +1415,12 @@ class UploadPendingUseCase @Inject constructor(
                     if (verdict == DeleteRecheck.CHANGED && currentHash != null) {
                         withContext(NonCancellable) {
                             try {
-                                syncStateRepo.requeueChangedDeviceCopy(
-                                    userId, syncedState, currentHash,
-                                    deviceFiles.deviceFileLength(state.localUri) ?: syncedState.sizeBytes,
-                                )
+                                val length = deviceFiles.deviceFileLength(state.localUri) ?: syncedState.sizeBytes
+                                if (changedCopyReplacer != null) {
+                                    changedCopyReplacer.requeueAfterUpload(userId, syncedState, currentHash, length)
+                                } else {
+                                    syncStateRepo.requeueChangedDeviceCopy(userId, syncedState, currentHash, length)
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -1446,7 +1483,7 @@ class UploadPendingUseCase @Inject constructor(
             if (compressedSize > 0L) savedBytes.addAndGet((localItem.sizeBytes - compressedSize).coerceAtLeast(0L))
             val doneNow = finishedCount.incrementAndGet()
             Log.d(UPLOAD_TAG, "Upload OK: ${localItem.displayName} → cloudId=$cloudId")
-            _progress.tryEmit(
+            emitProgress(
                 UploadProgress(
                     uri = state.localUri,
                     displayName = localItem.displayName,
@@ -1488,7 +1525,7 @@ class UploadPendingUseCase @Inject constructor(
             // never committed, so it must not stay stuck at UPLOADING. NonCancellable so the reset
             // still lands even if the batch is being torn down around this failure.
             withContext(NonCancellable) { releaseUploadClaim(state.localUri, userId) }
-            _progress.tryEmit(
+            emitProgress(
                 UploadProgress(
                     uri = state.localUri,
                     displayName = state.localUri.substringAfterLast('/'),
@@ -1530,7 +1567,7 @@ class UploadPendingUseCase @Inject constructor(
                 UploadFailureKind.REFUSED -> refusedUris.add(state.localUri)
                 UploadFailureKind.RETRY -> serverRefusalStrikes.remove(state.localUri)
             }
-            _progress.tryEmit(
+            emitProgress(
                 UploadProgress(
                     uri = state.localUri,
                     // localItem may be null at this point; degrade to the URI tail rather

@@ -28,6 +28,7 @@ import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.hidden.HiddenCloudCarry
 import eu.akoos.photos.data.label.PhotoLabelRepository
+import eu.akoos.photos.data.offline.OfflinePinMover
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import kotlinx.coroutines.CancellationException
@@ -39,8 +40,9 @@ private const val TAG = "CarryOverToReplacement"
 /**
  * Hands what a photo holds under its Drive link to the copy that replaces it when a date or place edit
  * uploads a corrected copy and trashes the original: the favourite (a server tag the upload itself does
- * not set), the labels, the face data, the search index and the text read off it, all keyed by the link the copy replaces. Run
- * before the original is trashed, while its listing row still says whether it was a favourite. Each part
+ * not set), the labels, the face data, the search index, the text read off it and the offline pin, all keyed
+ * by the link the copy replaces. Run before the original is trashed, while its listing row still says whether
+ * it was a favourite. The offline pin moves in the background once the copy's original is fetched. Each part
  * stands alone, so one that fails costs that part only and never the edit. The hide is apart, in
  * [hideCopy] and [keepCopyHidden]: one that fails throws, so the original is kept.
  */
@@ -52,13 +54,21 @@ class CarryOverToReplacement @Inject constructor(
     private val imageEmbeddingDao: ImageEmbeddingDao,
     private val photoTextDao: PhotoTextDao,
     private val hiddenCarry: HiddenCloudCarry,
+    private val offlinePins: OfflinePinMover,
 ) {
     /**
      * The favourite is read off the replaced photo's listing row, which still holds it at this point.
      * [original] is only the fallback for a row already gone: a queued edit carries the photo as it was
      * when the edit was asked for, so a heart set after that is on the row and not on [original].
+     * [copyMimeType] is the copy's type when known, for the offline copy a pinned photo's copy gets.
      */
-    suspend operator fun invoke(userId: UserId, oldLinkId: String, newLinkId: String, original: CloudPhoto? = null) {
+    suspend operator fun invoke(
+        userId: UserId,
+        oldLinkId: String,
+        newLinkId: String,
+        original: CloudPhoto? = null,
+        copyMimeType: String? = null,
+    ) {
         if (oldLinkId == newLinkId) return
         val replaced = step("read the original") { photoListingDao.getByLinkId(oldLinkId)?.toDomain() } ?: original
         if (replaced?.isFavoriteOnCloud == true) {
@@ -68,6 +78,10 @@ class CarryOverToReplacement @Inject constructor(
         step("faces") { rekeyPhotoFaces.invoke(userId.id, oldLinkId, newLinkId) }
         step("search index") { imageEmbeddingDao.rekeyPhoto(userId.id, oldLinkId, newLinkId) }
         step("photo text") { photoTextDao.rekeyPhotos(userId.id, listOf(oldLinkId to newLinkId)) }
+        if (replaced != null) {
+            val copy = replaced.copy(linkId = newLinkId, mimeType = copyMimeType ?: replaced.mimeType, sizeBytes = 0L)
+            step("offline pin") { offlinePins.moveInBackground(userId, oldLinkId, copy) }
+        }
     }
 
     /**

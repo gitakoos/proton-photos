@@ -288,6 +288,26 @@ class VideoCompressionPlannerTest {
     }
 
     @Test
+    fun a_second_sound_track_skips_with_the_tracks_reason() {
+        assertEquals(CompressionSkipReason.TRACKS, skipReason(source = clip().copy(audioTracks = 2)))
+    }
+
+    @Test
+    fun a_subtitle_track_skips_with_the_tracks_reason() {
+        assertEquals(CompressionSkipReason.TRACKS, skipReason(source = clip().copy(subtitleTracks = 1)))
+    }
+
+    @Test
+    fun one_sound_track_and_no_subtitles_still_compress() {
+        assertTrue(plan(source = clip().copy(audioTracks = 1, subtitleTracks = 0)) is VideoCompressionPlan.Transcode)
+    }
+
+    @Test
+    fun a_silent_clip_still_compresses() {
+        assertTrue(plan(source = clip().copy(hasAudio = false, audioTracks = 0)) is VideoCompressionPlan.Transcode)
+    }
+
+    @Test
     fun a_hot_phone_or_a_full_disk_vetoes_the_transcode() {
         assertEquals(CompressionSkipReason.THERMAL, skipReason(conditions = CompressionConditions(thermalThrottled = true)))
         assertEquals(CompressionSkipReason.NO_SPACE, skipReason(conditions = CompressionConditions(freeBytes = 10_000_000L)))

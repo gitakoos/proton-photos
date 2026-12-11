@@ -51,11 +51,12 @@ import java.nio.FloatBuffer
  * One session per instance, released by [close]; the instance is not safe for concurrent runs and
  * its owner serialises them.
  */
-internal class OnnxAngleClassifier(modelPath: String) : AutoCloseable {
+internal class OnnxAngleClassifier(modelPath: String, intraOpThreads: Int? = null) : AutoCloseable {
 
     private val environment: OrtEnvironment = OrtEnvironment.getEnvironment()
 
     private val sessionOptions = OrtSession.SessionOptions().apply {
+        intraOpThreads?.let { setIntraOpNumThreads(it) }
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
     }
 

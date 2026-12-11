@@ -88,7 +88,7 @@ class CloudPhotoReplacementTest {
     private fun replacementWith(live: Boolean) = CloudPhotoReplacement(
         context,
         cloud,
-        CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+        CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
     ) { _, _ -> live }
 
     private fun passThrough() = CloudPhotoReplacement.Prepare { working ->
@@ -97,6 +97,13 @@ class CloudPhotoReplacementTest {
             item = LocalMediaItem(Uri.fromFile(working).toString(), photo.captureTimeMs, "IMG_1.png", "image/png", working.length(), null),
             xAttr = UploadXAttrMetadata(),
         )
+    }
+
+    @Test
+    fun `the copy goes up marked as replacing the original`() = runTest {
+        replacement.replace(userId, photo, passThrough())
+
+        assertEquals(listOf("orig"), cloud.uploadedXAttrs.map { it.replacesLinkId })
     }
 
     @Test
@@ -114,7 +121,7 @@ class CloudPhotoReplacementTest {
     fun `a resume whose copy cannot be checked keeps the original and fails for a retry`() = runTest {
         val unreachable = CloudPhotoReplacement(
             context, cloud,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         ) { _, _ -> error("offline") }
 
         val result = unreachable.replace(userId, photo, passThrough(), resumeUploadedLinkId = "copy")
@@ -232,7 +239,7 @@ class CloudPhotoReplacementTest {
         val hidden: HiddenCloudCarry = mockk(relaxed = true)
         val withHidden = CloudPhotoReplacement(
             context, cloud,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), hidden),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), hidden, mockk(relaxed = true)),
         ) { _, _ -> true }
         cloud.failAddPhotosOnce = true
 
@@ -249,7 +256,7 @@ class CloudPhotoReplacementTest {
         coEvery { hidden.carry(any(), any()) } throws CopyNotHiddenException("not hidden")
         val withHidden = CloudPhotoReplacement(
             context, cloud,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), hidden),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), hidden, mockk(relaxed = true)),
         ) { _, _ -> true }
 
         val result = withHidden.replace(userId, photo, passThrough())

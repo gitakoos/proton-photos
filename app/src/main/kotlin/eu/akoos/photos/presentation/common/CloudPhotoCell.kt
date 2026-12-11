@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import eu.akoos.photos.R
+import eu.akoos.photos.data.image.preferMediaStoreThumbnail
 import eu.akoos.photos.presentation.gallery.GRID_THUMB_PX
 import eu.akoos.photos.presentation.gallery.HIDDEN_THUMB_PX
 import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
@@ -197,6 +198,7 @@ fun CloudPhotoCell(
                 ImageRequest.Builder(context)
                     .data(imageModel)
                     .size(if (isHiddenOnDevice) HIDDEN_THUMB_PX else thumbPx)
+                    .preferMediaStoreThumbnail()
                     .memoryCacheKey(if (isHiddenOnDevice) hiddenThumbKey(baseKey) else baseKey)
                     .crossfade(false)
                     .build()

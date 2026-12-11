@@ -31,7 +31,7 @@ package eu.akoos.photos.domain.model
  * thumbnail the same way a timeline cell is; it is null when the person has no resolvable cover.
  * [faceBox] is the cover face region as fractions (0..1) of the cover image so a tile can crop to the
  * face at any resolution, and is null when the cover photo's dimensions are unknown to the caller.
- * [faceCount] is the cached number of faces assigned to the person, the list's ordering key.
+ * [faceCount] is how many photos of the library the person is in (stored count while it loads), the list's ordering key.
  * [isOther] marks the single "Unsorted" bucket of faces the clusterer could not confidently place, so
  * a surface can pin it apart from real people rather than list it as one.
  */

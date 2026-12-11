@@ -189,10 +189,43 @@ private class TestStateReader(private val context: Context, private val req: Str
             }
             out.put("albums", albums)
         }
+        if (intent.getBooleanExtra("syncCounts", false)) {
+            val counts = syncCounts()
+            Log.i(TAG, "$req syncCounts $counts")
+            out.put("syncCounts", counts)
+        }
         val settings = settings()
         Log.i(TAG, "$req settings $settings")
         out.put("settings", settings)
         return out
+    }
+
+    /** sync_state rows grouped by status, queue state and source, with how many keep a cloud link, a backup stamp or a hash. */
+    private fun syncCounts(): JSONArray {
+        val groups = JSONArray()
+        deps.database().query(
+            SimpleSQLiteQuery(
+                "SELECT status, queued, queueSource, COUNT(*), SUM(cloudFileId IS NOT NULL), " +
+                    "SUM(backedUpAtMs IS NOT NULL), SUM(localHash != ''), MIN(lastSyncAttemptMs), MAX(lastSyncAttemptMs) " +
+                    "FROM sync_state GROUP BY status, queued, queueSource ORDER BY status, queued, queueSource",
+            ),
+        ).use { c ->
+            while (c.moveToNext()) {
+                groups.put(
+                    JSONObject()
+                        .put("status", c.getString(0))
+                        .put("queued", c.getInt(1))
+                        .put("source", c.getString(2) ?: JSONObject.NULL)
+                        .put("rows", c.getLong(3))
+                        .put("cloudLink", c.getLong(4))
+                        .put("backedUp", c.getLong(5))
+                        .put("hash", c.getLong(6))
+                        .put("firstAttemptMs", c.getLong(7))
+                        .put("lastAttemptMs", c.getLong(8)),
+                )
+            }
+        }
+        return groups
     }
 
     /** What a pull on the timeline runs before the grid is read again, without starting an upload. */

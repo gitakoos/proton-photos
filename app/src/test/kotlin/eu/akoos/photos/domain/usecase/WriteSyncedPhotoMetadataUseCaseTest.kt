@@ -91,7 +91,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         rewriter = FakeExifRewriter()
         useCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, rewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         )
     }
 
@@ -178,6 +178,19 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         assertEquals(newLinkId, row.cloudFileId)
         assertEquals(expectedSha1, row.localHash)
         assertFalse("the editor queue intent must be cleared once paired", row.queued)
+    }
+
+    @Test
+    fun `a synced correction goes up marked as replacing the original`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        val deviceUri = "content://media/44"
+        registerContent(deviceUri, "edited".toByteArray())
+        sync.seed(syncedRow(deviceUri, "orig", localHash = "old-hash"))
+
+        useCase(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)
+
+        assertEquals(listOf("orig"), cloud.uploadedXAttrs.map { it.replacesLinkId })
     }
 
     @Test
@@ -311,7 +324,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         val hidden: HiddenCloudCarry = mockk(relaxed = true)
         val withHidden = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, rewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden, mockk(relaxed = true)),
         )
         val original = cloudPhoto("orig")
         cloud.add(original)
@@ -333,7 +346,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         coEvery { hidden.carry(any(), any()) } throws CopyNotHiddenException("not hidden")
         val withHidden = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, rewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), hidden, mockk(relaxed = true)),
         )
         val original = cloudPhoto("orig")
         cloud.add(original)
@@ -580,7 +593,7 @@ class WriteSyncedPhotoMetadataUseCaseTest {
         )
         val videoUseCase = WriteSyncedPhotoMetadataUseCase(
             context, cloud, accountManager, sync, videoRewriter,
-            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
+            CarryOverToReplacement(cloud, noListingRow(), mockk(relaxed = true), faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true)),
         )
 
         val result = videoUseCase(original, deviceUri, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)

@@ -99,7 +99,7 @@ internal fun GalleryHeader(
                 0 -> {
                     FilterRail(
                         // What is on screen: the filtered count while any filter narrows the timeline.
-                        totalCount = if (galleryState.contentFilter != ContentFilter() ||
+                        totalCount = if (galleryState.isPartialList) 0 else if (galleryState.contentFilter != ContentFilter() ||
                             galleryState.selectedFilter != GalleryFilter.All
                         ) galleryState.filteredItems.size else galleryState.items.size,
                         contentFilter = galleryState.contentFilter,

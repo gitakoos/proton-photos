@@ -633,6 +633,12 @@ object SettingsKeys {
      *  their whole backup, as delete-after-backup asked. */
     val DELETE_AFTER_WHOLE_BACKUP_URIS = stringSetPreferencesKey("delete_after_whole_backup_uris")
 
+    /** `linkId|sha1|deviceUri` for each Drive copy a changed device file goes up to replace. */
+    val CHANGED_COPY_REPLACES = stringSetPreferencesKey("changed_copy_replaces")
+
+    /** When this account first looked for device files changed in place; only changes after it replace. */
+    val CHANGED_COPY_BASELINE_MS = longPreferencesKey("changed_copy_baseline_ms")
+
     /** Whether the one-time look for the photo editor's short Drive copies ran for this account. Until it
      *  has, free-up checks each such copy itself. */
     fun editorCopiesCheckedKey(userId: String) =
@@ -984,6 +990,14 @@ object SettingsKeys {
      *  with no network and survives a cache clear. */
     val OFFLINE_PIN_IDS = stringSetPreferencesKey("offline_pin_ids")
 
+    /** Replacements made on another device whose offline pin this phone already moved, one `<ms>|<old link>|<new link>`
+     *  each, so a pin follows each replacement once. */
+    val REPLACE_FOLLOWED = stringSetPreferencesKey("replace_followed")
+
+    /** The replaces marks seen on Drive photos, one `<ms>|<replaced link>|<marked link>` each, so a replacement is
+     *  found by its mark whatever name it went up under. */
+    val REPLACE_MARKS = stringSetPreferencesKey("replace_marks")
+
     /**
      * Drive linkIds of photos uploaded by this client, encoded as `linkId|uploadedAtMs`.
      * Persisted so a process restart between upload and the photo stream catching up cannot
@@ -1071,6 +1085,9 @@ object SettingsKeys {
 
     /** The accounts whose people have had their photo counts recounted once from their faces; see FaceIndexingScheduler. */
     val FACE_COUNTS_RECOUNTED = stringSetPreferencesKey("face_counts_recounted")
+
+    /** The accounts whose unnamed groups holding several faces of one photo were taken apart once; see FaceIndexingScheduler. */
+    val FACE_SHARED_PHOTO_GROUPS_SPLIT = stringSetPreferencesKey("face_shared_photo_groups_split")
 
     /** The accounts whose people differing only in the case of their name were folded into one, once. */
     val SAME_NAMED_PEOPLE_MERGED = stringSetPreferencesKey("same_named_people_merged")

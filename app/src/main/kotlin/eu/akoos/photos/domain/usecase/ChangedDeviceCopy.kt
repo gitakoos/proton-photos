@@ -26,6 +26,8 @@ import eu.akoos.photos.domain.entity.QueueSource
 import eu.akoos.photos.domain.entity.SyncState
 import eu.akoos.photos.domain.entity.LinkBasis
 import eu.akoos.photos.domain.entity.SyncStatus
+import eu.akoos.photos.domain.repository.ChangedCopyReplaceStore
+import eu.akoos.photos.domain.repository.PendingChangedCopy
 import eu.akoos.photos.domain.repository.SyncStateRepository
 import me.proton.core.domain.entity.UserId
 
@@ -39,6 +41,7 @@ internal suspend fun SyncStateRepository.requeueChangedDeviceCopy(
     row: SyncState,
     sha1: String,
     sizeBytes: Long,
+    source: String = QueueSource.MANUAL,
 ) {
     upsert(
         row.copy(
@@ -53,5 +56,35 @@ internal suspend fun SyncStateRepository.requeueChangedDeviceCopy(
         ),
         userId,
     )
-    markQueued(row.localUri, QueueSource.MANUAL, System.currentTimeMillis())
+    markQueued(row.localUri, source, System.currentTimeMillis())
+}
+
+/** Whether [row]'s Drive copy may be replaced by its changed device file: its own proven, whole link. */
+internal fun replaceableChangedCopy(row: SyncState, shortLinkIds: Set<String>): Boolean =
+    row.status == SyncStatus.SYNCED &&
+        row.backedUpAtMs != null &&
+        row.linkBasis == LinkBasis.PROVEN &&
+        !row.cloudFileId.isNullOrEmpty() &&
+        row.cloudFileId !in shortLinkIds
+
+/** [requeueChangedDeviceCopy] that first records in [replaces] that the upload takes [row]'s Drive copy's place. */
+internal suspend fun SyncStateRepository.requeueChangedDeviceCopy(
+    userId: UserId,
+    row: SyncState,
+    sha1: String,
+    sizeBytes: Long,
+    replaces: ChangedCopyReplaceStore?,
+    shortLinkIds: Set<String>,
+    source: String = QueueSource.MANUAL,
+) {
+    val oldLinkId = row.cloudFileId
+    val pending = replaces?.pendingFor(row.localUri)
+    if (pending != null) {
+        // A replace still waiting keeps the copy it was recorded for, so that copy is never left behind.
+        val stalled = oldLinkId?.takeIf { it.isNotEmpty() && it != pending.oldLinkId }
+        replaces.add(pending.copy(deviceSha1 = sha1, stalledLinkIds = pending.stalledLinkIds + listOfNotNull(stalled)))
+    } else if (replaces != null && oldLinkId != null && replaceableChangedCopy(row, shortLinkIds)) {
+        replaces.add(PendingChangedCopy(row.localUri, oldLinkId, sha1))
+    }
+    requeueChangedDeviceCopy(userId, row, sha1, sizeBytes, source)
 }

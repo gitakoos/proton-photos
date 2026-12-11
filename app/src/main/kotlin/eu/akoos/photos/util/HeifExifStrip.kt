@@ -61,6 +61,12 @@ object HeifExifStrip {
         0x9209, // Flash
         0xA403, // WhiteBalance
         0xA402, // ExposureMode
+        0xA432, // LensSpecification
+        0xA435, // LensSerialNumber
+        0xA431, // BodySerialNumber
+        0xA430, // CameraOwnerName
+        0xA420, // ImageUniqueID
+        0x927C, // MakerNote
     )
     private val TIMESTAMP_TAGS = setOf(0x0132, 0x9003, 0x9004) // DateTime, DateTimeOriginal, DateTimeDigitized
     private val SOFTWARE_TAGS = setOf(0x0131, 0x9286) // Software, UserComment
@@ -68,7 +74,7 @@ object HeifExifStrip {
 
     // XMP properties holding a copy of each group, which this does not rewrite.
     private val GPS_XMP = listOf("GPSLatitude", "GPSLongitude")
-    private val CAMERA_XMP = listOf("tiff:Make", "tiff:Model", "LensModel", "LensMake")
+    private val CAMERA_XMP = listOf("tiff:Make", "tiff:Model", "LensModel", "LensMake", "SerialNumber", "OwnerName", "LensSpecification", "ImageUniqueID", "aux:Lens")
     private val TIMESTAMP_XMP = listOf("DateTimeOriginal", "DateTimeDigitized", "xmp:CreateDate", "photoshop:DateCreated", "tiff:DateTime")
     private val SOFTWARE_XMP = listOf("xmp:CreatorTool", "tiff:Software")
     private val AUTHORSHIP_XMP = listOf("dc:creator", "dc:rights", "tiff:Artist", "tiff:Copyright")

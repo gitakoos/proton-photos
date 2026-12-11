@@ -72,4 +72,8 @@ data class UploadProgress(
     val compressFraction: Float = 0f,
     val compressCodecMime: String? = null,
     val compressSpeedX: Float? = null,
+    /** Bytes of the current file read and encrypted so far; on the network phase they run ahead of [doneBytes]. */
+    val preparedBytes: Long = 0L,
+    /** The batch's done share 0..1 over every phase of every file, weighted by size; null outside a batch. */
+    val batchFraction: Float? = null,
 )

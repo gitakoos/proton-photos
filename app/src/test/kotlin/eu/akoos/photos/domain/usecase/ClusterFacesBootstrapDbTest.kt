@@ -98,10 +98,10 @@ class ClusterFacesBootstrapDbTest {
             ),
         )
 
-    /** Three identities of six clear faces each (two faces per photo) and four weak faces matching nobody. */
+    /** Three identities of six clear faces each, one face per photo, and four weak faces matching nobody. */
     private suspend fun seedLibrary() {
         for (identity in 0 until 3) {
-            for (i in 0 until 6) face("p$identity-${i / 2}", i % 2, null, axis = identity, nudge = i)
+            for (i in 0 until 6) face("p$identity-$i", 0, null, axis = identity, nudge = i)
         }
         for (i in 0 until 4) face("w$i", 0, null, axis = 300 + i, score = 0.3f)
     }
@@ -139,7 +139,7 @@ class ClusterFacesBootstrapDbTest {
         runBatches(limit = 100)
 
         for (person in db.personDao().allForUser(acct)) {
-            assertEquals(3, person.faceCount)
+            assertEquals(6, person.faceCount)
             val cover = person.coverFaceId
             assertNotNull(cover)
             assertEquals(person.id, db.faceDao().faceById(cover!!)!!.personId)
@@ -198,7 +198,7 @@ class ClusterFacesBootstrapDbTest {
     fun `a group whose faces carry a confirmed name takes that name`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1", "p0-1#0"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0", "p0-2#0"), "Anna")
 
         assertEquals(1, cluster.nameGroupsFromConfirmedFaces(user))
 
@@ -210,8 +210,8 @@ class ClusterFacesBootstrapDbTest {
     fun `the name most of a group's faces carry wins`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1"), "Anna")
-        db.faceDao().labelFacesByIds(listOf("p0-1#0"), "Ben")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-2#0"), "Ben")
 
         cluster.nameGroupsFromConfirmedFaces(user)
 
@@ -223,17 +223,17 @@ class ClusterFacesBootstrapDbTest {
         seedLibrary()
         runBatches(limit = 100)
         val other = personOf("p1-0#0")
-        val group = personOf("p0-1#0")
+        val group = personOf("p0-2#0")
         db.personDao().updateName(other, "Anna")
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0"), "Anna")
 
         assertEquals(0, cluster.nameGroupsFromConfirmedFaces(user))
 
         assertEquals(null, db.personDao().personById(group)!!.displayName)
         // The faces confirmed as Anna join the person holding the name; the rest of their group stays unnamed.
         assertEquals(other, personOf("p0-0#0"))
-        assertEquals(other, personOf("p0-0#1"))
-        assertEquals(group, personOf("p0-2#0"))
+        assertEquals(other, personOf("p0-1#0"))
+        assertEquals(group, personOf("p0-4#0"))
     }
 
     @Test
@@ -242,18 +242,18 @@ class ClusterFacesBootstrapDbTest {
         // faces far from the named person's centroid, which no step named, so they sat outside the person.
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1", "p0-1#0"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0", "p0-2#0"), "Anna")
         cluster.nameGroupsFromConfirmedFaces(user)
         val anna = personOf("p0-0#0")
         val apart = personOf("p2-0#0")
-        val apartFaces = (0 until 6).map { "p2-${it / 2}#${it % 2}" }
+        val apartFaces = (0 until 6).map { "p2-$it#0" }
         db.faceDao().labelFacesByIds(apartFaces, "Anna")
 
         assertEquals(0, cluster.nameGroupsFromConfirmedFaces(user))
 
         apartFaces.forEach { assertEquals(anna, personOf(it)) }
         assertEquals("the emptied group is dropped", null, db.personDao().personById(apart))
-        assertEquals(6, db.personDao().personById(anna)!!.faceCount)
+        assertEquals(12, db.personDao().personById(anna)!!.faceCount)
         val summaries = db.clusterSummaryDao().getAllForUser(acct)
         assertEquals(db.faceDao().assignedFaceCount(acct), summaries.sumOf { it.memberCount })
         assertEquals(12, summaries.single { it.personId == anna }.memberCount)
@@ -265,26 +265,26 @@ class ClusterFacesBootstrapDbTest {
         // back would undo the removal.
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1", "p0-1#0", "p0-1#1"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0", "p0-2#0", "p0-3#0"), "Anna")
         cluster.nameGroupsFromConfirmedFaces(user)
         val anna = personOf("p0-0#0")
-        db.notPersonDao().add(listOf(NotPersonEntity(acct, "Anna", "p0-1#0"), NotPersonEntity(acct, "Anna", "p0-1#1")))
-        db.faceDao().unassignFaces(listOf("p0-1#0"))
+        db.notPersonDao().add(listOf(NotPersonEntity(acct, "Anna", "p0-2#0"), NotPersonEntity(acct, "Anna", "p0-3#0")))
+        db.faceDao().unassignFaces(listOf("p0-2#0"))
         val elsewhere = personOf("p1-0#0")
-        db.faceDao().reassignFacesToPerson(listOf("p0-1#1"), elsewhere)
+        db.faceDao().reassignFacesToPerson(listOf("p0-3#0"), elsewhere)
 
         cluster.nameGroupsFromConfirmedFaces(user)
 
-        assertEquals(null, db.faceDao().faceById("p0-1#0")!!.personId)
-        assertEquals(elsewhere, personOf("p0-1#1"))
-        assertEquals(anna, personOf("p0-0#1"))
+        assertEquals(null, db.faceDao().faceById("p0-2#0")!!.personId)
+        assertEquals(elsewhere, personOf("p0-3#0"))
+        assertEquals(anna, personOf("p0-1#0"))
     }
 
     @Test
     fun `an ungrouped face confirmed under a held name joins its person`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0"), "Anna")
         cluster.nameGroupsFromConfirmedFaces(user)
         val anna = personOf("p0-0#0")
         face("late", 0, null, axis = 400)
@@ -303,7 +303,7 @@ class ClusterFacesBootstrapDbTest {
         runBatches(limit = 100)
         val leftBehind = 9_000L
         db.personDao().upsert(PersonEntity(id = leftBehind, userId = acct, displayName = "Anna", faceCount = 5))
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0"), "Anna")
 
         assertEquals(1, cluster.nameGroupsFromConfirmedFaces(user))
 
@@ -321,14 +321,14 @@ class ClusterFacesBootstrapDbTest {
 
         assertEquals(3, cluster.recountPhotoCounts(user))
 
-        assertEquals(3, db.personDao().personById(group)!!.faceCount)
+        assertEquals(6, db.personDao().personById(group)!!.faceCount)
     }
 
     @Test
     fun `a recount of a named person adds the photos put on the name by hand`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1", "p0-1#0"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0", "p0-2#0"), "Anna")
         cluster.nameGroupsFromConfirmedFaces(user)
         val group = personOf("p0-0#0")
         db.personManualPhotoDao().add(listOf(PersonManualPhotoEntity(acct, "Anna", "hand-1")))
@@ -336,7 +336,7 @@ class ClusterFacesBootstrapDbTest {
 
         cluster.recountPhotoCounts(user)
 
-        assertEquals(4, db.personDao().personById(group)!!.faceCount)
+        assertEquals(7, db.personDao().personById(group)!!.faceCount)
     }
 
     @Test
@@ -355,9 +355,9 @@ class ClusterFacesBootstrapDbTest {
     fun `of two groups carrying the same name the one with more named faces claims it`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1", "p0-1#0"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0", "p0-2#0"), "Anna")
         db.faceDao().labelFacesByIds(listOf("p1-0#0"), "Anna")
-        val smaller = personOf("p1-0#1")
+        val smaller = personOf("p1-1#0")
 
         assertEquals(1, cluster.nameGroupsFromConfirmedFaces(user))
 
@@ -370,7 +370,7 @@ class ClusterFacesBootstrapDbTest {
     fun `a write check that says no names nothing`() = runTest {
         seedLibrary()
         runBatches(limit = 100)
-        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-0#1"), "Anna")
+        db.faceDao().labelFacesByIds(listOf("p0-0#0", "p0-1#0"), "Anna")
 
         assertEquals(0, cluster.nameGroupsFromConfirmedFaces(user) { false })
 

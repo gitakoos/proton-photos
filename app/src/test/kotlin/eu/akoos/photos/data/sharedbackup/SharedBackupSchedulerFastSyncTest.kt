@@ -161,6 +161,7 @@ class SharedBackupSchedulerFastSyncTest {
         signOut = { signOut },
         runner = { runner },
         driveStore = { driveStore },
+        startupWorkGate = mockk(relaxed = true),
         appScope = scope,
     )
 

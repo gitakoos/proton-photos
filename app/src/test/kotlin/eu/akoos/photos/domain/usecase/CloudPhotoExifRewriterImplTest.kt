@@ -327,10 +327,12 @@ class CloudPhotoExifRewriterImplTest {
     }
 
     @Test
-    fun `a removed place kept in a PNG's compressed XMP fails the edit`() {
+    fun `a removed place is taken out of a PNG's compressed XMP`() {
         val file = fileOf(fixtures.pngWithXmp(fixtures.xmp("""exif:GPSLatitude="38,54.402N">"""), compressed = true))
 
-        assertThrows(PlaceLeftInFileException::class.java) { rewrite(file, "image/png", LocationEdit.Clear) }
+        rewrite(file, "image/png", LocationEdit.Clear)
+
+        assertFalse(PlaceLeftovers.holdsPlace(file.readBytes()))
     }
 
     @Test

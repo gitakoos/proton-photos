@@ -72,6 +72,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import eu.akoos.photos.R
+import eu.akoos.photos.data.image.preferMediaStoreThumbnail
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.presentation.common.LocalVideoThumb
 import eu.akoos.photos.presentation.common.SelectionCheckPop
@@ -219,6 +220,7 @@ internal fun PhotoCell(
                     ImageRequest.Builder(context)
                         .data(imageModel)
                         .size(ALBUM_THUMB_PX)
+                        .preferMediaStoreThumbnail()
                         .memoryCacheKey(photo.linkId)
                         .crossfade(false)
                         .build()

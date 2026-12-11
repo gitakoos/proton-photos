@@ -64,6 +64,20 @@ class SdkUploadMetadataTest {
     }
 
     @Test
+    fun `a replacement carries the replaces mark naming the photo it replaces`() {
+        val sections = sdkAdditionalMetadata(1, 1, 0, null, null, null, null, null, null, replacesLinkId = "old\"link")
+
+        assertEquals("old\"link", json(sections, "PhotosForProton").getString("Replaces"))
+        assertEquals(setOf("PhotosForProton", "Media"), sections.keys)
+    }
+
+    @Test
+    fun `an upload that replaces nothing carries no mark`() {
+        assertFalse(sdkAdditionalMetadata(1, 1, 0, null, null, null, null, null, null).containsKey("PhotosForProton"))
+        assertFalse(sdkAdditionalMetadata(1, 1, 0, null, null, null, null, null, null, replacesLinkId = "").containsKey("PhotosForProton"))
+    }
+
+    @Test
     fun `camera carries every known field, the subject rectangle included`() {
         val sections = sdkAdditionalMetadata(
             1, 1, 0, null, null, "2026-10-23T08:00:00Z", "Pixel \"9\"", 6, intArrayOf(10, 20, 30, 40),

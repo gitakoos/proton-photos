@@ -59,17 +59,19 @@ fun computeOnThisDay(
     now: Calendar = Calendar.getInstance(),
 ): List<Pair<Int, List<GalleryItem>>> {
     if (items.isEmpty()) return emptyList()
+    return onThisDaySpans(windowDays, now).mapNotNull { (year, span) ->
+        items.filter { it.captureTimeMs in span }.takeIf { it.isNotEmpty() }?.let { year to it }
+    }
+}
+
+/** Each milestone year with the span of capture times, in ms, [computeOnThisDay] reads for it, newest first. */
+fun onThisDaySpans(windowDays: Int, now: Calendar = Calendar.getInstance()): List<Pair<Int, LongRange>> {
     val days = windowDays.coerceIn(0, ON_THIS_DAY_MAX_WINDOW_DAYS)
     val todayYear = now.get(Calendar.YEAR)
-    val result = ArrayList<Pair<Int, List<GalleryItem>>>(MEMORY_MILESTONE_YEARS.size)
-    for (yearsAgo in MEMORY_MILESTONE_YEARS) {
+    return MEMORY_MILESTONE_YEARS.map { yearsAgo ->
         // From the first moment of the first day to the first moment after the last day.
-        val from = dayStartMs(now, yearsAgo, -days)
-        val until = dayStartMs(now, yearsAgo, days + 1)
-        val window = items.filter { it.captureTimeMs >= from && it.captureTimeMs < until }
-        if (window.isNotEmpty()) result += (todayYear - yearsAgo) to window
+        (todayYear - yearsAgo) to (dayStartMs(now, yearsAgo, -days) until dayStartMs(now, yearsAgo, days + 1))
     }
-    return result
 }
 
 /** The first moment of the local day [dayOffset] days from [yearsAgo] years before [now]. */

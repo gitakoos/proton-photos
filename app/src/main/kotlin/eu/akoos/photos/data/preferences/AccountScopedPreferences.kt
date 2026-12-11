@@ -100,7 +100,11 @@ object AccountScopedPreferences {
             // free-up check if the same account signs in again.
             SettingsKeys.SHORT_CLOUD_COPY_REPLACEMENTS,
             SettingsKeys.DELETE_AFTER_WHOLE_BACKUP_URIS,
+            SettingsKeys.CHANGED_COPY_REPLACES,
+            SettingsKeys.CHANGED_COPY_BASELINE_MS,
             SettingsKeys.OFFLINE_PIN_IDS,
+            SettingsKeys.REPLACE_FOLLOWED,
+            SettingsKeys.REPLACE_MARKS,
             SettingsKeys.RECENT_UPLOAD_IDS,
             // Hide-photos-in-albums is a per-user view preference. Without
             // adding it here, a shared device that signs out → signs back in

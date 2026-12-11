@@ -1918,8 +1918,27 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migrations_registerEveryStepUpToV62() {
-        for (from in 48..61) {
+    fun migrate_v62_to_v63_indexesSyncRowsByDrivePhoto_keepingEveryRow() {
+        db.execSQL(
+            "CREATE TABLE `sync_state` (`localUri` TEXT NOT NULL, `userId` TEXT NOT NULL, `cloudFileId` TEXT, PRIMARY KEY(`localUri`))",
+        )
+        db.execSQL("INSERT INTO sync_state (localUri, userId, cloudFileId) VALUES ('uri-1', 'u', 'link-1')")
+
+        Migrations.MIGRATION_62_63.migrate(db)
+        Migrations.MIGRATION_62_63.migrate(db)
+
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'index_sync_state_cloudFileId'").use { cur ->
+            assertTrue("the index exists", cur.moveToFirst())
+        }
+        db.query("SELECT localUri FROM sync_state WHERE cloudFileId = 'link-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("uri-1", cur.getString(0))
+        }
+    }
+
+    @Test
+    fun migrations_registerEveryStepUpToV63() {
+        for (from in 48..62) {
             assertTrue("$from -> ${from + 1}", Migrations.ALL.any { it.startVersion == from && it.endVersion == from + 1 })
         }
     }

@@ -41,6 +41,8 @@ data class VideoSourceInfo(
     val audioBitrate: Int? = null,
     val hasAudio: Boolean = true,
     val hdrTransfer: HdrTransfer = HdrTransfer.SDR,
+    val audioTracks: Int = if (hasAudio) 1 else 0,
+    val subtitleTracks: Int = 0,
 ) {
     val shortSide: Int get() = minOf(width, height)
     val longSide: Int get() = maxOf(width, height)

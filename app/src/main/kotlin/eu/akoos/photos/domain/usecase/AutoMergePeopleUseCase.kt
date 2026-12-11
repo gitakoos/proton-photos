@@ -50,6 +50,7 @@ internal data class AutoMergePair(val fromClusterId: Long, val toPersonId: Long)
  * already rejected as "not this person". A candidate that is closest to two named people is given to the
  * nearer one, and only unnamed candidates fold, so two names the user kept apart are never silently
  * combined and no fold chains within a pass. Pure: no database, no Android, so the selection is unit-tested.
+ * A candidate sharing a photo ([photoKeysByPerson]) with its nearest named person or that person's closer picks is left out.
  */
 internal fun pickAutoMergePairs(
     centroids: Map<Long, FloatArray>,
@@ -57,6 +58,7 @@ internal fun pickAutoMergePairs(
     otherId: Long,
     rejectedPairs: Set<Pair<Long, Long>>,
     threshold: Float,
+    photoKeysByPerson: Map<Long, Set<String>> = emptyMap(),
 ): List<AutoMergePair> {
     val candidateIds = centroids.keys.filter { it != otherId && it !in namedIds }
     if (candidateIds.isEmpty() || namedIds.isEmpty()) return emptyList()
@@ -73,7 +75,20 @@ internal fun pickAutoMergePairs(
             if (prior == null || s > prior.second) claim[cid] = namedId to s
         }
     }
-    return claim.map { (cid, ns) -> AutoMergePair(cid, ns.first) }
+    val out = ArrayList<AutoMergePair>(claim.size)
+    val byNamed = claim.entries.groupBy({ it.value.first }, { it.key to it.value.second })
+    for (namedId in byNamed.keys) {
+        val held = HashSet(photoKeysByPerson[namedId].orEmpty())
+        val closestFirst = byNamed.getValue(namedId)
+            .sortedWith(compareByDescending<Pair<Long, Float>> { it.second }.thenBy { it.first })
+        for ((cid, _) in closestFirst) {
+            val photos = photoKeysByPerson[cid].orEmpty()
+            if (sharesAny(held, photos)) continue
+            held.addAll(photos)
+            out.add(AutoMergePair(cid, namedId))
+        }
+    }
+    return out
 }
 
 /**
@@ -112,7 +127,9 @@ class AutoMergePeopleUseCase @Inject constructor(
         if (input.centroids.isEmpty()) return@withContext 0
         val otherId = personDao.otherPersonId(account) ?: -1L
 
-        val pairs = pickAutoMergePairs(input.centroids, namedIds, otherId, input.rejectedPairs, AUTO_MERGE_THRESHOLD)
+        val pairs = pickAutoMergePairs(
+            input.centroids, namedIds, otherId, input.rejectedPairs, AUTO_MERGE_THRESHOLD, input.sharedPhotosByPerson,
+        )
         if (pairs.isEmpty()) return@withContext 0
         appDatabase.withTransaction {
             if (!writeAllowed()) return@withTransaction 0
@@ -171,7 +188,11 @@ class AutoMergePeopleUseCase @Inject constructor(
                 if (cid != namedId && cid in centroids) rejectedPairs.add(namedId to cid)
             }
         }
-        return AutoMergeInput(centroids, rejectedPairs)
+        val sharedPhotosByPerson = HashMap<Long, HashSet<String>>()
+        for (pair in faceDao.sharedPhotoKeysByPerson(account)) {
+            sharedPhotosByPerson.getOrPut(pair.personId) { HashSet() }.add(pair.photoKey)
+        }
+        return AutoMergeInput(centroids, rejectedPairs, sharedPhotosByPerson)
     }
 }
 
@@ -179,4 +200,5 @@ class AutoMergePeopleUseCase @Inject constructor(
 internal class AutoMergeInput(
     val centroids: Map<Long, FloatArray>,
     val rejectedPairs: Set<Pair<Long, Long>>,
+    val sharedPhotosByPerson: Map<Long, Set<String>> = emptyMap(),
 )

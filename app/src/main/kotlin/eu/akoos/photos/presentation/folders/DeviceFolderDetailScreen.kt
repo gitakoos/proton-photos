@@ -1321,8 +1321,12 @@ private fun DeviceFolderSelectionSheets(
             showPublicLink = selectedUris.size == 1 && isSignedIn,
             showShareWithPeople = false,
             localUploadEnabled = true,
+            itemCount = selectedUris.size,
             onDismiss = { onDismissPhotoShare() },
             onSendToApp = { onDismissPhotoShare(); viewModel.shareSelected() },
+            onSendAsZip = if (selectedUris.size >= 2) {
+                { onDismissPhotoShare(); viewModel.shareSelectedAsZip() }
+            } else null,
             onShareWithPeople = { onDismissPhotoShare() },
             onManagePublicLink = {
                 onDismissPhotoShare()
@@ -1331,6 +1335,7 @@ private fun DeviceFolderSelectionSheets(
             },
         )
     }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.zipShare)
 
     if (showManageLinkSheet) {
         ManagePublicLinkSheet(

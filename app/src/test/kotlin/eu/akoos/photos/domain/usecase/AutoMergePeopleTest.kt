@@ -84,4 +84,32 @@ class AutoMergePeopleTest {
         // Named, but the only other cluster is the Unsorted bucket (never a candidate).
         assertEquals(emptyList<AutoMergePair>(), pickAutoMergePairs(mapOf(1L to a, 9L to b), setOf(1L), 9L, emptySet(), 0.45f))
     }
+
+    @Test
+    fun `a group sharing a photo with its nearest named person is left for this pass, not given to the next`() {
+        val centroids = mapOf(
+            1L to floatArrayOf(1f, 0f),        // named A
+            2L to floatArrayOf(0.8f, 0.6f),    // named B, also over the threshold for 10
+            10L to floatArrayOf(0.98f, 0.17f), // unnamed, nearest A, but on a photo A is on
+        )
+        val photos = mapOf(1L to setOf("group-photo"), 10L to setOf("group-photo"))
+
+        val pairs = pickAutoMergePairs(centroids, setOf(1L, 2L), -1L, emptySet(), 0.45f, photos)
+
+        assertEquals(emptyList<AutoMergePair>(), pairs)
+    }
+
+    @Test
+    fun `of two groups sharing a photo only the closer folds into the person`() {
+        val centroids = mapOf(
+            1L to floatArrayOf(1f, 0f),        // named A
+            10L to floatArrayOf(0.98f, 0.17f), // unnamed, closest to A
+            11L to floatArrayOf(0.9f, 0.436f), // unnamed, ~A, on the same photo as 10
+        )
+        val photos = mapOf(10L to setOf("p"), 11L to setOf("p"))
+
+        val pairs = pickAutoMergePairs(centroids, setOf(1L), -1L, emptySet(), 0.45f, photos)
+
+        assertEquals(listOf(AutoMergePair(10L, 1L)), pairs)
+    }
 }

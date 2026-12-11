@@ -164,7 +164,19 @@ internal fun isCompleteScan(
     rootsRead: Int,
     repeatsDropped: Boolean,
     rows: Int,
-): Boolean = fullAccess && rootsRead == rootsQueried && !repeatsDropped && rows > 0
+): Boolean = fullAccess && readWhatAccessAllows(rootsQueried, rootsRead, repeatsDropped, rows)
+
+/** Every collection drained, no torn read, some rows: enough to keep as a first picture under the same grants. */
+internal fun readWhatAccessAllows(
+    rootsQueried: Int,
+    rootsRead: Int,
+    repeatsDropped: Boolean,
+    rows: Int,
+): Boolean = rootsRead == rootsQueried && !repeatsDropped && rows > 0
+
+/** Grants and volumes only, no app build, so a kept list outlives an update; its format has its own version. */
+internal fun mediaEnvironmentKey(grants: List<Boolean>, volumes: List<String>): String =
+    grants.joinToString(",") + "|" + volumes.sorted().joinToString(",")
 
 /**
  * Which of [candidates] a direct look by id confirms are gone, for a prune that must not act on a
@@ -410,6 +422,8 @@ class LocalMediaRepositoryImpl @Inject constructor(
     private val localTagDao: LocalTagDao,
     private val localTagScanScheduler: LocalTagScanScheduler,
     @AppScope appScope: CoroutineScope,
+    private val readHold: eu.akoos.photos.util.StartupReadHold,
+    private val screenCache: TimelineScreenCache,
 ) : LocalMediaRepository {
 
     /**
@@ -470,9 +484,6 @@ class LocalMediaRepositoryImpl @Inject constructor(
 
     private val snapshotScope = appScope
 
-    /** The environment a snapshot is kept under: the scan's grants and volumes, plus the build that wrote it. */
-    private fun snapshotEnvironment(environment: String) = environment + "|" + eu.akoos.photos.BuildConfig.VERSION_CODE
-
     /**
      * Keeps a complete scan for the next cold start ([lastKnownMedia]). Written a moment after the scan, so a
      * burst of changes writes once, and only when the list differs from what the file already holds.
@@ -485,7 +496,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
                 val print = items.size to items.hashCode()
                 snapshotLock.withLock {
                     if (snapshotPrint == print) return@withLock
-                    runCatching { DeviceMediaSnapshot.writeFile(snapshotFile, snapshotEnvironment(environment), items) }
+                    runCatching { DeviceMediaSnapshot.writeFile(snapshotFile, environment, items) }
                         .onSuccess { snapshotPrint = print }
                         .onFailure { Log.w(TAG, "device list snapshot not written: ${it.message}") }
                 }
@@ -508,15 +519,22 @@ class LocalMediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun lastKnownMedia(): List<LocalMediaItem>? = withContext(Dispatchers.IO) {
-        if (!checkMediaPermission()) return@withContext null
+        if (!checkMediaPermission()) return@withContext snapshotMiss("access")
+        if (!snapshotFile.isFile) return@withContext snapshotMiss("none")
         // A library this large needs a heap that can hold a second copy of it while the scan runs.
         val maxItems = if (Runtime.getRuntime().maxMemory() >= SNAPSHOT_FULL_HEAP_BYTES) Int.MAX_VALUE else SNAPSHOT_SMALL_HEAP_ITEMS
         val job = coroutineContext[kotlinx.coroutines.Job]
         snapshotLock.withLock {
-            DeviceMediaSnapshot.readFile(snapshotFile, snapshotEnvironment(mediaEnvironment()), maxItems) {
+            DeviceMediaSnapshot.readFile(snapshotFile, mediaEnvironment(), maxItems) {
                 job?.isActive != false
             }
-        }
+        } ?: snapshotMiss("unread")
+    }
+
+    /** Null, marked with why: no media access, no file, or another environment, format or size. */
+    private fun snapshotMiss(reason: String): List<LocalMediaItem>? {
+        eu.akoos.photos.util.PerfDiagnostics.mark("quickstart:snapshot-miss-$reason", 0)
+        return null
     }
 
     /** Asks for a new scan when the access or volumes the last one ran under have changed since. */
@@ -547,9 +565,10 @@ class LocalMediaRepositoryImpl @Inject constructor(
         onReadFailure = { Log.w(TAG, "device media scan failed: ${it.message}") },
         onEvent = { eu.akoos.photos.util.PerfDiagnostics.count("devicescan-$it") },
     ) {
+        readHold.await()
         val environment = mediaEnvironment()
         lastScanEnvironment = environment
-        queryAllMedia().also { if (it.complete) keepSnapshot(environment, it.items) }
+        queryAllMedia { items -> keepSnapshot(environment, items) }
     }
 
 
@@ -568,6 +587,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
         val now = android.os.SystemClock.elapsedRealtime()
         removedUris.update { it + uris.associateWith { now } }
         dropSnapshot()
+        screenCache.drop()
     }
 
     // A re-scan that found the same files is not handed on again, whether or not it saw all of them. A file the
@@ -650,22 +670,19 @@ class LocalMediaRepositoryImpl @Inject constructor(
      * shared list compares this with the value the latest scan ran under and asks for a re-scan when
      * they differ, as a scan of its own would have picked the change up.
      */
+    override fun currentMediaEnvironment(): String = mediaEnvironment()
+
     private fun mediaEnvironment(): String {
         val grants = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
         } else {
             listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        val granted = grants.joinToString(",") {
-            (ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED).toString()
-        }
+        val granted = grants.map { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
         val volumes = runCatching {
-            context.getSystemService(StorageManager::class.java)?.storageVolumes
-                ?.map { "${it.uuid}:${it.state}" }
-                ?.sorted()
-                ?.joinToString(",")
+            context.getSystemService(StorageManager::class.java)?.storageVolumes?.map { "${it.uuid}:${it.state}" }
         }.getOrNull().orEmpty()
-        return "$granted|$volumes"
+        return mediaEnvironmentKey(granted, volumes)
     }
 
     override fun observeTrashedMedia(): Flow<List<LocalMediaItem>> {
@@ -848,7 +865,8 @@ class LocalMediaRepositoryImpl @Inject constructor(
             result.sortedByDescending { it.dateTaken }
         }
 
-    private suspend fun queryAllMedia(): DeviceMediaScan = withContext(Dispatchers.IO) {
+    /** [onReadWhole] gets the list when the read missed nothing its grants let it see. */
+    private suspend fun queryAllMedia(onReadWhole: (List<LocalMediaItem>) -> Unit): DeviceMediaScan = withContext(Dispatchers.IO) {
         coroutineScope {
             val startedAtMs = System.currentTimeMillis()
             if (!checkMediaPermission()) {
@@ -941,6 +959,12 @@ class LocalMediaRepositoryImpl @Inject constructor(
             }
             eu.akoos.photos.util.PerfDiagnostics.mark("devicescan:queried", result.size)
             val repeatsDropped = result.dropRepeatedUris()
+            val readWhole = readWhatAccessAllows(
+                rootsQueried = roots.size,
+                rootsRead = scannedRoots.size,
+                repeatsDropped = repeatsDropped,
+                rows = result.size,
+            )
             val complete = isCompleteScan(
                 fullAccess = fullAccess,
                 rootsQueried = roots.size,
@@ -969,6 +993,7 @@ class LocalMediaRepositoryImpl @Inject constructor(
             // this query reads, so the next scan surfaces accurate type badges instead of caching a
             // dateModified of 0 that never matches the gallery's freshness check.
             localTagScanScheduler.schedule(sorted, tagCache)
+            if (readWhole) onReadWhole(sorted)
             DeviceMediaScan(sorted, complete).also { it.startedAtMs = startedAtMs }
         }
     }

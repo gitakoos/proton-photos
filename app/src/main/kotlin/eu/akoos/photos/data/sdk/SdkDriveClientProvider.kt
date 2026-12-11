@@ -102,6 +102,7 @@ class SdkDriveClientProvider @Inject constructor(
     @BaseProtonApiUrl private val baseApiUrl: HttpUrl,
 ) {
     private val mutex = Mutex()
+    private val publicKeysCache = PublicKeysCache()
     private val clients = mutableMapOf<Pair<UserId, ClientKind>, HeldClient>()
 
     /** The jobs of the calls running right now, one entry per call, so their pending requests stay reachable. */
@@ -202,6 +203,7 @@ class SdkDriveClientProvider @Inject constructor(
                 publicAddressResolver = CorePublicAddressResolver(
                     userId = userId,
                     publicAddressRepository = publicAddressRepository,
+                    cache = publicKeysCache,
                 ),
             )
             val client: ProtonSdkClient = when (kind) {

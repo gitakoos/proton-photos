@@ -62,6 +62,9 @@ class ShareFileProvider : FileProvider() {
         return VaultReadProvider.openDecrypted(context, file)
     }
 
+    override fun getType(uri: Uri): String? =
+        if (uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true) "application/zip" else super.getType(uri)
+
     /** The full-size cache file (`content://<authority>/shared/<name>`) or stripped share copy
      *  (`.../stripped/<name>`) a share uri names, or null. */
     private fun cacheFileOf(uri: Uri): File? {
@@ -131,5 +134,8 @@ class ShareFileProvider : FileProvider() {
             if (displayNames.size >= MAX_ENTRIES) displayNames.clear()
             displayNames[uri.toString()] = name
         }
+
+        /** The name registered for [uri] by [putDisplayName], or null. */
+        fun displayNameOf(uri: Uri): String? = displayNames[uri.toString()]
     }
 }

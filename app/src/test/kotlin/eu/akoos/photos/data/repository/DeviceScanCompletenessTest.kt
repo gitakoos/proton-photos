@@ -84,6 +84,19 @@ class DeviceScanCompletenessTest {
         assertFalse(complete(rows = 0))
     }
 
+    @Test
+    fun `a scan with one media grant that read all it may is kept but proves nothing gone`() {
+        assertTrue(readWhatAccessAllows(rootsQueried = 2, rootsRead = 2, repeatsDropped = false, rows = 10))
+        assertFalse(complete(fullAccess = false))
+    }
+
+    @Test
+    fun `a scan torn or cut short is not kept`() {
+        assertFalse(readWhatAccessAllows(rootsQueried = 2, rootsRead = 1, repeatsDropped = false, rows = 10))
+        assertFalse(readWhatAccessAllows(rootsQueried = 2, rootsRead = 2, repeatsDropped = true, rows = 10))
+        assertFalse(readWhatAccessAllows(rootsQueried = 2, rootsRead = 2, repeatsDropped = false, rows = 0))
+    }
+
     // ── the trashed-aware candidate filter ───────────────────────────────────────────────────────
 
     /** A provider that holds [present] (trash included) and records every lookup it answers. */

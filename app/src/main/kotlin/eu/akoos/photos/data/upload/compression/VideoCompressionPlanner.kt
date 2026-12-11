@@ -141,6 +141,7 @@ object VideoCompressionPlanner {
         source.durationMs < MIN_INPUT_DURATION_MS -> CompressionSkipReason.TOO_SHORT
         source.durationMs > MAX_INPUT_DURATION_MS -> CompressionSkipReason.TOO_LONG
         source.longSide > MAX_INPUT_LONG_EDGE -> CompressionSkipReason.FRAME_TOO_LARGE
+        source.audioTracks > 1 || source.subtitleTracks > 0 -> CompressionSkipReason.TRACKS
         conditions.thermalThrottled -> CompressionSkipReason.THERMAL
         else -> null
     }

@@ -82,6 +82,8 @@ object VideoSourceProbe {
         val audioBitrate: Int? = null,
         val hasAudio: Boolean? = null,
         val hdrTransfer: HdrTransfer? = null,
+        val audioTracks: Int? = null,
+        val subtitleTracks: Int? = null,
     ) {
         /** Everything the planner needs. A missing colour transfer means SDR to Media3 as well. */
         val isComplete: Boolean
@@ -102,6 +104,8 @@ object VideoSourceProbe {
             audioBitrate = primary?.audioBitrate ?: secondary?.audioBitrate,
             hasAudio = primary?.hasAudio ?: secondary?.hasAudio ?: false,
             hdrTransfer = primary?.hdrTransfer ?: secondary?.hdrTransfer ?: HdrTransfer.SDR,
+            audioTracks = primary?.audioTracks ?: secondary?.audioTracks ?: 0,
+            subtitleTracks = primary?.subtitleTracks ?: secondary?.subtitleTracks ?: 0,
         )
     }
 
@@ -127,10 +131,13 @@ object VideoSourceProbe {
                 audioBitrate = audio?.averageBitrate?.takeIf { it > 0 } ?: audio?.bitrate?.takeIf { it > 0 },
                 hasAudio = audio != null,
                 hdrTransfer = video.colorInfo?.colorTransfer?.let(::transferFor),
+                audioTracks = formats.count { MimeTypes.isAudio(it.sampleMimeType) },
+                subtitleTracks = formats.count { isSubtitle(it.sampleMimeType) },
             )
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun probePlatform(context: Context, uri: Uri): Partial {
         val retriever = MediaMetadataRetriever()
         val partial = try {
@@ -158,21 +165,29 @@ object VideoSourceProbe {
         } finally {
             runCatching { retriever.release() }
         }
-        // The retriever doesn't name the codec; the extractor reads it from the track header.
-        return partial.copy(mimeType = runCatching { videoMime(context, uri) }.getOrNull())
+        // The retriever doesn't name the codec or count the tracks; the extractor reads the track headers.
+        val mimes = runCatching { trackMimes(context, uri) }.getOrNull()
+            ?: return partial
+        return partial.copy(
+            mimeType = mimes.firstOrNull { it.startsWith("video/") },
+            audioTracks = mimes.count { MimeTypes.isAudio(it) },
+            subtitleTracks = mimes.count { isSubtitle(it) },
+        )
     }
 
-    private fun videoMime(context: Context, uri: Uri): String? {
+    private fun trackMimes(context: Context, uri: Uri): List<String> {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
             return (0 until extractor.trackCount)
                 .mapNotNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
-                .firstOrNull { it.startsWith("video/") }
         } finally {
             runCatching { extractor.release() }
         }
     }
+
+    @OptIn(UnstableApi::class)
+    private fun isSubtitle(mime: String?): Boolean = MimeTypes.getTrackType(mime) == C.TRACK_TYPE_TEXT
 
     /** Media3 and MediaFormat share the colour-transfer constants. */
     @OptIn(UnstableApi::class)

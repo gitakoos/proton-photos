@@ -26,10 +26,12 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import eu.akoos.photos.data.offline.ReplaceFollowSource
 import eu.akoos.photos.data.preferences.FreeUpUncheckedStoreImpl
 import eu.akoos.photos.data.preferences.ShortCloudCopyStoreImpl
 import eu.akoos.photos.data.repository.XAttrClaimedSizeReader
 import eu.akoos.photos.data.repository.DrivePhotoRepositoryImpl
+import eu.akoos.photos.data.repository.DriveReplaceFollowSource
 import eu.akoos.photos.data.repository.LocalMediaRepositoryImpl
 import eu.akoos.photos.data.repository.SyncStateRepositoryImpl
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
@@ -72,5 +74,15 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindChangedCopyReplaceStore(
+        impl: eu.akoos.photos.data.preferences.ChangedCopyReplaceStoreImpl,
+    ): eu.akoos.photos.domain.repository.ChangedCopyReplaceStore
+
+    @Binds
+    @Singleton
     abstract fun bindDriveCopyClaimedSize(impl: XAttrClaimedSizeReader): DriveCopyClaimedSize
+
+    @Binds
+    @Singleton
+    abstract fun bindReplaceFollowSource(impl: DriveReplaceFollowSource): ReplaceFollowSource
 }

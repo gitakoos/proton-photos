@@ -785,6 +785,7 @@ class SettingsViewModel @Inject constructor(
                             current.copy(
                                 uploadDoneCount = done,
                                 uploadTotalCount = total,
+                                uploadBatchFraction = null,
                                 uploadBytesPerSecond = null,
                                 uploadDeferReason = null,
                             )
@@ -795,6 +796,7 @@ class SettingsViewModel @Inject constructor(
                             current.copy(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
+                                uploadBatchFraction = evt.batchFraction ?: current.uploadBatchFraction,
                                 uploadEvents = current.uploadEvents.filter { it.uri != evt.uri },
                             )
                         }
@@ -854,6 +856,7 @@ class SettingsViewModel @Inject constructor(
                                 displayName = evt.displayName,
                                 status = uiStatus,
                                 sizeBytes = evt.sizeBytes,
+                                doneBytes = evt.doneBytes,
                                 compressFraction = evt.compressFraction,
                                 compressCodecMime = evt.compressCodecMime,
                                 compressSpeedX = evt.compressSpeedX,
@@ -902,6 +905,8 @@ class SettingsViewModel @Inject constructor(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
                                 uploadFailedCount = failedCount,
+                                uploadBatchFraction = evt.batchFraction
+                                    ?: current.uploadBatchFraction.takeUnless { isNewBatch },
                                 uploadEvents = nextEvents,
                                 uploadBytesPerSecond = bps,
                                 uploadDeferReason = null,
@@ -1214,6 +1219,7 @@ class SettingsViewModel @Inject constructor(
      *  don't want to micromanage which buckets sync. Off keeps the existing per-folder
      *  picker behaviour. */
     fun setBackupEverything(enabled: Boolean) {
+        eu.akoos.photos.data.preferences.BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit {
                 it[SettingsKeys.BACKUP_EVERYTHING] = enabled

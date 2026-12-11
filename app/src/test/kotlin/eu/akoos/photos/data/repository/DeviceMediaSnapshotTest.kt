@@ -101,4 +101,62 @@ class DeviceMediaSnapshotTest {
         assertEquals(listOf("snap.bin"), dir.list()!!.toList())
         dir.deleteRecursively()
     }
+
+    @Test
+    fun `the key a snapshot is kept under holds the grants and volumes and nothing of the app build`() {
+        assertEquals(
+            "true,true|1234-ABCD:mounted,primary:mounted",
+            mediaEnvironmentKey(listOf(true, true), listOf("primary:mounted", "1234-ABCD:mounted")),
+        )
+    }
+
+    @Test
+    fun `a snapshot an earlier build kept is read after an update`() {
+        val key = mediaEnvironmentKey(listOf(true, true), listOf("primary:mounted"))
+        val written = bytes(key, items)
+
+        assertEquals(items, DeviceMediaSnapshot.read(ByteArrayInputStream(written), mediaEnvironmentKey(listOf(true, true), listOf("primary:mounted"))))
+    }
+
+    @Test
+    fun `a snapshot kept before a grant was taken back is not read`() {
+        val written = bytes(mediaEnvironmentKey(listOf(true, true), listOf("primary:mounted")), items)
+
+        assertNull(DeviceMediaSnapshot.read(ByteArrayInputStream(written), mediaEnvironmentKey(listOf(true, false), listOf("primary:mounted"))))
+    }
+
+    @Test
+    fun `a snapshot of another format version is not read`() {
+        val written = bytes("env", items)
+        java.nio.ByteBuffer.wrap(written).putInt(4, DeviceMediaSnapshot.VERSION - 1)
+
+        assertNull(DeviceMediaSnapshot.read(ByteArrayInputStream(written), "env"))
+    }
+
+    @Test
+    fun `the stored format is unchanged at this version`() {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes("env", items))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+
+        assertEquals("a change to what DeviceMediaSnapshot writes needs a new VERSION and this pin", 1, DeviceMediaSnapshot.VERSION)
+        assertEquals("a change to what DeviceMediaSnapshot writes needs a new VERSION and this pin", "0c187fca1f5e0e9cfdb172b7da5fa14cf39f5cdf86b30536e5a0856d97797aff", hex)
+    }
+
+    @Test
+    fun `every field of a device item is one the snapshot was written for`() {
+        val fields = LocalMediaItem::class.java.declaredFields
+            .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            .map { it.name }
+            .sorted()
+
+        // dateExpiresSec is set only for trashed files, which no device scan lists, so it is not stored.
+        assertEquals(
+            "a new LocalMediaItem field must be stored by DeviceMediaSnapshot (with a new VERSION) or left out on purpose",
+            listOf(
+                "bucketName", "dateExpiresSec", "dateModified", "dateTaken", "dateTakenIsExplicit", "displayName",
+                "duration", "height", "mimeType", "sizeBytes", "tags", "uri", "userTags", "width",
+            ),
+            fields,
+        )
+    }
 }

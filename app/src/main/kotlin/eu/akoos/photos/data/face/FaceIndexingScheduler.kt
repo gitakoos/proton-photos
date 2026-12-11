@@ -1002,6 +1002,17 @@ class FaceIndexingScheduler @Inject constructor(
                     // put back on the faces before the groups form. A name whose photo this complete read
                     // does not hold goes; an empty read lets none go, since no photo could be checked.
                     val reattached = reattachPendingLabels(userId, passToken, library = items.takeIf { it.isNotEmpty() })
+                    // Once per account, so the placement below puts the faces an older grouping doubled up elsewhere.
+                    runCatching {
+                        fencedGroupingStep(groupingLock, writeFence) { allowed ->
+                            runFaceStepOnce(context.settingsDataStore, SettingsKeys.FACE_SHARED_PHOTO_GROUPS_SPLIT, account, allowed) {
+                                clusterFacesUseCase.splitSharedPhotoGroups(userId, allowed)
+                            }
+                        }
+                    }.onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        Log.w(TAG, "shared-photo group split failed: ${it.message}")
+                    }
                     // A clustering-parameter bump, a label reattach, or a debug build needs the global pass:
                     // it regroups the stored embeddings once with no re-embed, and the new params generation
                     // is recorded only after the pass actually completes (a failed one simply retries next
@@ -3951,11 +3962,20 @@ internal suspend fun recountFaceCountsOnce(
     account: String,
     writeAllowed: () -> Boolean,
     recount: suspend () -> Int?,
+): Boolean = runFaceStepOnce(store, SettingsKeys.FACE_COUNTS_RECOUNTED, account, writeAllowed, recount)
+
+/** Recorded done only after [step] gave a count while [writeAllowed] holds, so a failed or fenced run repeats; false on failure. */
+internal suspend fun runFaceStepOnce(
+    store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>,
+    doneKey: androidx.datastore.preferences.core.Preferences.Key<Set<String>>,
+    account: String,
+    writeAllowed: () -> Boolean,
+    step: suspend () -> Int?,
 ): Boolean {
-    if (account in store.data.first()[SettingsKeys.FACE_COUNTS_RECOUNTED].orEmpty()) return true
-    recount() ?: return false
+    if (account in store.data.first()[doneKey].orEmpty()) return true
+    step() ?: return false
     if (writeAllowed()) {
-        store.edit { it[SettingsKeys.FACE_COUNTS_RECOUNTED] = it[SettingsKeys.FACE_COUNTS_RECOUNTED].orEmpty() + account }
+        store.edit { it[doneKey] = it[doneKey].orEmpty() + account }
     }
     return true
 }

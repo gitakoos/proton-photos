@@ -71,6 +71,31 @@ class EditUploadFailedNotifier @Inject constructor(
         ),
     )
 
+    /** What became of a device file another app changed; the title counts the ones still in the shade. */
+    fun notifyChangedCopy(outcome: eu.akoos.photos.data.upload.ChangedCopyOutcome) {
+        val (id, title, text) = when (outcome) {
+            eu.akoos.photos.data.upload.ChangedCopyOutcome.REPLACED -> Triple(
+                NotificationIds.CHANGED_COPY_REPLACED, R.string.changed_copy_replaced_title, R.string.changed_copy_replaced_text,
+            )
+            eu.akoos.photos.data.upload.ChangedCopyOutcome.KEPT_AS_COPY -> Triple(
+                NotificationIds.CHANGED_COPY_KEPT, R.string.changed_copy_kept_title, R.string.changed_copy_kept_text,
+            )
+            eu.akoos.photos.data.upload.ChangedCopyOutcome.NOT_UPLOADED -> Triple(
+                NotificationIds.CHANGED_COPY_NOT_UPLOADED, R.string.changed_copy_not_uploaded_title,
+                R.string.changed_copy_not_uploaded_text,
+            )
+        }
+        val count = synchronized(changedCounts) {
+            val showing = runCatching {
+                context.getSystemService(NotificationManager::class.java)?.activeNotifications?.any { it.id == id }
+            }.getOrNull() == true
+            ((if (showing) changedCounts[id] ?: 0 else 0) + 1).also { changedCounts[id] = it }
+        }
+        post(id, context.getString(title, count), context.getString(text))
+    }
+
+    private val changedCounts = HashMap<Int, Int>()
+
     private fun post(id: Int, title: String, text: String) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         ensureNotificationChannel(

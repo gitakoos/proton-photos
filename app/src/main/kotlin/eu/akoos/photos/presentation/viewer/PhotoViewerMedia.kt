@@ -74,6 +74,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ClosedCaptionOff
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
@@ -118,6 +120,7 @@ import eu.akoos.photos.R
 import eu.akoos.photos.presentation.common.decoderFallbackRenderersFactory
 import eu.akoos.photos.presentation.common.pillSurface
 import eu.akoos.photos.presentation.common.rememberVideoFilmstripFrames
+import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.FgPrimary
 import androidx.compose.ui.graphics.toArgb
 import eu.akoos.photos.presentation.theme.Bg0
@@ -128,6 +131,7 @@ import eu.akoos.photos.presentation.util.formatVideoTime
 import kotlin.math.roundToInt
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ── Video player ───────────────────────────────────────────────────────────────
 
@@ -147,11 +151,33 @@ private fun displaySizeOf(v: androidx.media3.common.VideoSize): IntSize {
 /** Whether a video page offers its play pill and frame scrubber: never once it shows that the video cannot play. */
 internal fun offersVideoControls(isVideo: Boolean, unplayable: Boolean): Boolean = isVideo && !unplayable
 
-/** True when [tracks] hold a picture no decoder here reads; one beyond the advertised limits still counts as readable. */
-internal fun hasUndecodableVideo(tracks: androidx.media3.common.Tracks): Boolean {
+/** True when [tracks] hold a picture no decoder here reads; beyond the stated limits counts as readable unless its profile is unknown to every decoder. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun hasUndecodableVideo(
+    tracks: androidx.media3.common.Tracks,
+    profileReadable: (androidx.media3.common.Format) -> Boolean = ::someDecoderListsProfile,
+): Boolean {
     val video = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
-    return video.isNotEmpty() && video.none { it.isSupported(/* allowExceedsCapabilities= */ true) }
+    return video.isNotEmpty() && video.none { group ->
+        (0 until group.length).any { i ->
+            when (group.getTrackSupport(i)) {
+                androidx.media3.common.C.FORMAT_HANDLED -> true
+                androidx.media3.common.C.FORMAT_EXCEEDS_CAPABILITIES -> profileReadable(group.getTrackFormat(i))
+                else -> false
+            }
+        }
+    }
 }
+
+/** Whether a decoder here lists the codec profile [format] names (High 4:4:4 decodes to garbage where none does); true when it cannot tell. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun someDecoderListsProfile(format: androidx.media3.common.Format): Boolean = runCatching {
+    val mime = format.sampleMimeType ?: return@runCatching true
+    val profile = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getCodecProfileAndLevel(format)?.first
+        ?: return@runCatching true
+    val decoders = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(mime, false, false)
+    decoders.isEmpty() || decoders.any { d -> d.capabilities?.profileLevels?.any { it.profile == profile } ?: true }
+}.getOrDefault(true)
 
 /** True when a layout gave the video surface a non-empty size it did not have before. */
 internal fun surfaceGainedSize(oldWidth: Int, oldHeight: Int, newWidth: Int, newHeight: Int): Boolean =
@@ -202,16 +228,32 @@ internal fun VideoPlayer(
     pageBackground: Color = Bg0,
     /** Called once when the video fails to play or has a picture no decoder reads; the player then stays stopped. */
     onUnplayable: () -> Unit = {},
+    /** Non-null turns on sound and subtitle track choices and hands over their state; null leaves the tracks as the file sets them. */
+    onTracks: ((VideoTracksState) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val loop = onEnded == null
-    val exoPlayer = remember(uri, reloadKey) {
-        ExoPlayer.Builder(context, decoderFallbackRenderersFactory(context)).build().apply {
-            setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri)))
-            prepare()
+    val withTracks = onTracks != null
+    val (exoPlayer, tracksState) = remember(uri, reloadKey) {
+        val readableUri = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri)
+        val player = ExoPlayer.Builder(context, decoderFallbackRenderersFactory(context)).build()
+        val tracks = if (withTracks) VideoTracksState(context, player, readableUri, uri) else null
+        player.apply {
+            tracks?.initialParameters(this)
+            if (tracks == null) {
+                setMediaItem(MediaItem.fromUri(readableUri))
+                prepare()
+            }
             playWhenReady = autoPlay
             repeatMode = if (loop) ExoPlayer.REPEAT_MODE_ONE else ExoPlayer.REPEAT_MODE_OFF
-        }.also { onPlayerReady(it) }
+        }
+        onPlayerReady(player)
+        tracks?.let { onTracks?.invoke(it) }
+        player to tracks
+    }
+    var frameSize by remember(exoPlayer) { mutableStateOf(IntSize.Zero) }
+    if (tracksState != null) {
+        LaunchedEffect(tracksState) { tracksState.prepareWithFilesBeside() }
     }
     var unplayable by remember(exoPlayer) { mutableStateOf(false) }
     LaunchedEffect(exoPlayer, autoPlay, unplayable) {
@@ -227,13 +269,17 @@ internal fun VideoPlayer(
                 if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
                     currentOnEnded?.invoke()
                 }
+                tracksState?.onDuration()
+            }
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                tracksState?.onCues(cueGroup.cues)
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 markUnplayable()
             }
             // Sound with a black picture is no way to watch a video: stop it and say so.
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                if (hasUndecodableVideo(tracks)) markUnplayable()
+                if (hasUndecodableVideo(tracks)) markUnplayable() else tracksState?.onTracksChanged(tracks)
             }
             private fun markUnplayable() {
                 if (unplayable) return
@@ -246,14 +292,21 @@ internal fun VideoPlayer(
             // Face tags letterbox to the frame, so report its size the moment the decoder knows it
             // (and again if a track change resizes it).
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                onVideoSize(displaySizeOf(videoSize))
+                frameSize = displaySizeOf(videoSize)
+                onVideoSize(frameSize)
             }
         }
         exoPlayer.addListener(listener)
         // A reused player may already know its size, so no fresh callback fires; emit it once now.
-        exoPlayer.videoSize.let { if (it.width > 0 && it.height > 0) onVideoSize(displaySizeOf(it)) }
+        exoPlayer.videoSize.let {
+            if (it.width > 0 && it.height > 0) {
+                frameSize = displaySizeOf(it)
+                onVideoSize(frameSize)
+            }
+        }
         onDispose {
             exoPlayer.removeListener(listener)
+            tracksState?.release()
             exoPlayer.release()
         }
     }
@@ -278,33 +331,36 @@ internal fun VideoPlayer(
     // white-to-black jump and matches the surrounding viewer and the photo path — including the
     // fade to pitch black when the chrome hides.
     val shutterColor = pageBackground.toArgb()
-    AndroidView(
-        factory = { ctx ->
-            (android.view.LayoutInflater.from(ctx)
-                .inflate(R.layout.view_video_player, null) as PlayerView)
-                .apply {
-                    player = exoPlayer
-                    setShutterBackgroundColor(shutterColor)
-                    setBackgroundColor(shutterColor)
-                    videoSurfaceView?.addOnLayoutChangeListener(surfaceFrameRequest)
-                }
-        },
-        update = { view ->
-            view.player = exoPlayer
-            view.setShutterBackgroundColor(shutterColor)
-            view.setBackgroundColor(shutterColor)
-            // Drives FLAG_KEEP_SCREEN_ON on the host window; auto-clears when keepOn goes false.
-            view.keepScreenOn = keepOn
-            // Pinch-zoom: transform the PlayerView directly (its SurfaceView surface would ignore a
-            // Compose graphicsLayer). The View's default pivot is its centre, matching the still image's
-            // center-pivot scale/offset, so face-tag and text overlays keep lining up with the frame.
-            view.scaleX = scale
-            view.scaleY = scale
-            view.translationX = offset.x
-            view.translationY = offset.y
-        },
-        modifier = modifier,
-    )
+    Box(modifier) {
+        AndroidView(
+            factory = { ctx ->
+                (android.view.LayoutInflater.from(ctx)
+                    .inflate(R.layout.view_video_player, null) as PlayerView)
+                    .apply {
+                        player = exoPlayer
+                        setShutterBackgroundColor(shutterColor)
+                        setBackgroundColor(shutterColor)
+                        videoSurfaceView?.addOnLayoutChangeListener(surfaceFrameRequest)
+                        // The subtitle layer below draws them instead, unscaled by a pinch-zoom.
+                        if (withTracks) subtitleView?.visibility = android.view.View.GONE
+                    }
+            },
+            update = { view ->
+                view.player = exoPlayer
+                view.setShutterBackgroundColor(shutterColor)
+                view.setBackgroundColor(shutterColor)
+                // Drives FLAG_KEEP_SCREEN_ON on the host window; auto-clears when keepOn goes false.
+                view.keepScreenOn = keepOn
+                // A SurfaceView ignores a graphicsLayer; the View's centre pivot matches the still image's zoom.
+                view.scaleX = scale
+                view.scaleY = scale
+                view.translationX = offset.x
+                view.translationY = offset.y
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (tracksState != null) VideoSubtitleLayer(tracksState, frameSize, Modifier.fillMaxSize())
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -318,7 +374,17 @@ internal fun VideoControlPill(
     onScrubbingChange: (Boolean) -> Unit = {},
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The playing video's sound and subtitle tracks; null leaves the tracks button out. */
+    tracks: VideoTracksState? = null,
 ) {
+    var showTracks by remember(tracks) { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pickSubtitleFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { picked ->
+        val target = tracks
+        if (picked != null && target != null) scope.launch { target.loadPicked(picked) }
+    }
     var isPlaying  by remember { mutableStateOf(false) }
     var isMuted    by remember { mutableStateOf(false) }
     var currentMs  by remember { mutableLongStateOf(0L) }
@@ -437,6 +503,20 @@ internal fun VideoControlPill(
             color = FgPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
         )
 
+        if (tracks != null && tracks.showsButton) {
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable { showTracks = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (tracks.subtitlesOn) Icons.Default.ClosedCaption else Icons.Default.ClosedCaptionOff,
+                    stringResource(R.string.video_tracks),
+                    tint = if (tracks.subtitlesOn) Accent else FgPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
         Box(
             modifier = Modifier.size(28.dp).clip(CircleShape).clickable {
                 isMuted = !isMuted
@@ -451,6 +531,13 @@ internal fun VideoControlPill(
                 modifier = Modifier.size(18.dp),
             )
         }
+    }
+    if (showTracks && tracks != null && !tracks.released) {
+        VideoTracksSheet(
+            state = tracks,
+            onLoadFile = { pickSubtitleFile.launch(arrayOf("*/*")) },
+            onDismiss = { showTracks = false },
+        )
     }
 }
 

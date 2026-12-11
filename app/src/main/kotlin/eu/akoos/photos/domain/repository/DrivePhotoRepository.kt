@@ -23,6 +23,7 @@
 package eu.akoos.photos.domain.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumChild
@@ -40,6 +41,14 @@ interface DrivePhotoRepository {
     suspend fun getVolumeId(userId: UserId): String
     suspend fun getShareId(userId: UserId, volumeId: String): String
     fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>>
+
+    /** [observeCloudPhotos]'s photos captured from [fromSec] until before [untilSec], read on their own. */
+    suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        observeCloudPhotos(userId).first().filter { it.captureTime >= fromSec && it.captureTime < untilSec }
+
+    /** [observeCloudPhotos]'s photos among [linkIds], read on their own. */
+    suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        observeCloudPhotos(userId).first().filter { it.linkId in linkIds }
     /** Cloud photo linkIds in any client-side hidden album, so listings can drop them everywhere. */
     fun observeHiddenAlbumMemberLinkIds(): Flow<Set<String>>
     fun observePhotosByLinkIds(linkIds: List<String>): Flow<List<CloudPhoto>>

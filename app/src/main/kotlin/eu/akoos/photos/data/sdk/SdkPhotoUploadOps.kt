@@ -26,6 +26,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.crypto.REPLACES_MARK_KEY
+import eu.akoos.photos.data.crypto.REPLACES_MARK_SECTION
 import eu.akoos.photos.data.db.entity.isUsableGpsFix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -75,6 +77,8 @@ class SdkPhotoUpload(
     val thumbnails: Map<ThumbnailType, ByteArray>,
     val sha1: ByteArray,
     val onProgress: ((doneBytes: Long, totalBytes: Long) -> Unit)?,
+    /** The bytes of [uploadUri] the SDK has read to encrypt so far. */
+    val onRead: ((readBytes: Long, totalBytes: Long) -> Unit)? = null,
     /**
      * The photos with this name and content already on Drive before the upload ([SdkPhotoUploadOps.findUploaded]),
      * or null when that lookup failed. A failed upload compares them with the ones after it before it drops its
@@ -146,7 +150,7 @@ class SdkPhotoUploadOps @Inject constructor(
                         ?: throw SdkUploadException("the file cannot be opened")
                     // Counted and hashed on the way through: Drive is told the SHA-1 of the bytes the SDK
                     // read, and the caller compares them with the ones it recorded.
-                    eu.akoos.photos.data.repository.drive.Sha1CountingInputStream(input).use { stream ->
+                    eu.akoos.photos.data.repository.drive.Sha1CountingInputStream(input, upload.onRead?.let { report -> { read -> report(read, upload.fileSize) } }).use { stream ->
                         val controller = uploader.uploadFromStream(
                             coroutineScope = this,
                             channel = Channels.newChannel(stream),
@@ -473,7 +477,8 @@ internal fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) { i 
 /**
  * The metadata sections the app's own upload writes into a photo's extended attributes, for the SDK to
  * commit beside the Common section it builds itself: Media always (display width and height, duration in
- * seconds), Location only for a usable GPS fix, Camera only when something is known. Same keys and values.
+ * seconds), Location only for a usable GPS fix, Camera only when something is known, and the replaces mark
+ * only for a photo uploaded to take another's place. Same keys and values.
  */
 internal fun sdkAdditionalMetadata(
     width: Int,
@@ -485,6 +490,7 @@ internal fun sdkAdditionalMetadata(
     cameraDevice: String?,
     cameraOrientation: Int?,
     subjectCoordinates: IntArray?,
+    replacesLinkId: String? = null,
 ): Map<String, ByteArray> {
     val sections = LinkedHashMap<String, ByteArray>()
     val media = JSONObject().put("Width", width).put("Height", height)
@@ -503,6 +509,9 @@ internal fun sdkAdditionalMetadata(
             camera.put("SubjectCoordinates", JSONObject().put("Top", it[0]).put("Left", it[1]).put("Bottom", it[2]).put("Right", it[3]))
         }
         sections["Camera"] = camera.toString().toByteArray()
+    }
+    if (!replacesLinkId.isNullOrEmpty()) {
+        sections[REPLACES_MARK_SECTION] = JSONObject().put(REPLACES_MARK_KEY, replacesLinkId).toString().toByteArray()
     }
     return sections
 }

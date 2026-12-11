@@ -89,6 +89,8 @@ sealed interface OcrModelPreparation {
 class OnnxTextRecognizer(
     context: Context,
     private val runDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Runtime threads per session; null keeps the Runtime default of one per core. */
+    private val intraOpThreads: Int? = null,
 ) : TextRecognizer {
 
     private val appContext = context.applicationContext
@@ -270,7 +272,7 @@ class OnnxTextRecognizer(
         val path = files.path(OcrModelAssets.DETECTION)
         detector?.let { if (detectorPath == path) return it }
         detector?.close()
-        return OnnxTextDetector(path).also {
+        return OnnxTextDetector(path, intraOpThreads).also {
             detector = it
             detectorPath = path
         }
@@ -285,8 +287,8 @@ class OnnxTextRecognizer(
 
         classifier?.close()
         reader?.close()
-        classifier = OnnxAngleClassifier(classifierPath)
-        reader = OnnxTextReader(readerPath, files.file(OcrModelAssets.DICTIONARY))
+        classifier = OnnxAngleClassifier(classifierPath, intraOpThreads)
+        reader = OnnxTextReader(readerPath, files.file(OcrModelAssets.DICTIONARY), intraOpThreads)
         readerPaths = paths
     }
 

@@ -358,6 +358,13 @@ class AlbumDetailViewModel @Inject constructor(
     /** One-shot system-share intents emitted to the screen, which launches the chooser. */
     private val _shareIntent = MutableSharedFlow<Intent>(replay = 0, extraBufferCapacity = 1)
     val shareIntent: SharedFlow<Intent> = _shareIntent.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { msg -> _uiState.update { it.copy(error = msg) } },
+        onStarted = { _uiState.update { it.copy(selectedPhotos = emptySet()) } },
+        extraHiddenLinkIds = { driveRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
 
     /** One-shot offline pin/un-pin outcome: a positive count was pinned, a negative count removed. */
     private val _offlineResult = MutableSharedFlow<Int>(replay = 0, extraBufferCapacity = 1)
@@ -2117,6 +2124,27 @@ class AlbumDetailViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /** Opens the Send as ZIP choice for the selected photos; one with no copy on the phone is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        val state = _uiState.value
+        if (state.shareState !is AlbumShareState.Idle) return
+        val items = state.photos.filter { it.linkId in state.selectedPhotos }.map { photo ->
+            val local = state.localUriByLinkId[photo.linkId]
+            eu.akoos.photos.util.ZipShareItem(
+                photo.displayName, photo.mimeType, photo.captureTimeMs, photo.sizeBytes, local, photo.linkId,
+            ) {
+                if (local != null) {
+                    Uri.parse(local)
+                } else {
+                    val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+                    val file = driveRepo.downloadFullResPhoto(uid, photo)
+                    androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
+                }
+            }
+        }
+        zipShare.offer(items)
     }
 
     // ── Public link for the single selected photo — delegated to the shared [PublicLinkController]

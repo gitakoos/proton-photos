@@ -74,8 +74,9 @@ class ObservePeopleCoversDbTest {
         photo: String,
         personId: Long,
         box: FloatArray = floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f),
+        index: Int = 0,
     ) = FaceEntity(
-        id = "$photo#0", userId = acct, photoKey = photo,
+        id = "$photo#$index", userId = acct, photoKey = photo,
         left = box[0], top = box[1], right = box[2], bottom = box[3], landmarks = "",
         embedding = ByteArray(4), personId = personId, score = 0.9f,
     )
@@ -221,6 +222,74 @@ class ObservePeopleCoversDbTest {
             assertEquals(livePhotoCount(keys, feed), counts[id])
         }
     }
+    @Test
+    fun `an unnamed group with four faces on one photo counts one photo`() = runTest {
+        db.faceDao().upsert(face("collage", 1L, index = 0))
+        db.faceDao().upsert(face("collage", 1L, index = 1))
+        db.faceDao().upsert(face("collage", 1L, index = 2))
+        db.faceDao().upsert(face("collage", 1L, index = 3))
+        db.personDao().upsert(PersonEntity(id = 1L, userId = acct, coverFaceId = "collage#0", faceCount = 4))
+
+        val shown = summaries(listOf(item("collage"), item("x"))).single()
+
+        assertEquals(1, shown.faceCount)
+    }
+
+    @Test
+    fun `an unnamed group counts only its photos in the library, as its page shows`() = runTest {
+        db.faceDao().upsert(face("a", 1L))
+        db.faceDao().upsert(face("linkT", 1L))
+        db.faceDao().upsert(face("b", 1L))
+        db.personDao().upsert(PersonEntity(id = 1L, userId = acct, coverFaceId = "a#0", faceCount = 3))
+
+        val shown = summaries(listOf(item("a"), item("b"))).single()
+
+        assertEquals(2, shown.faceCount)
+    }
+
+    @Test
+    fun `the Unsorted bucket counts its photos in the library`() = runTest {
+        db.faceDao().upsert(face("a", 9L))
+        db.faceDao().upsert(face("gone", 9L))
+        db.personDao().upsert(PersonEntity(id = 9L, userId = acct, coverFaceId = "a#0", faceCount = 2, isOther = true))
+
+        val shown = summaries(listOf(item("a"))).single()
+
+        assertEquals(1, shown.faceCount)
+    }
+
+    @Test
+    fun `the stored count stands while the library is loading`() = runTest {
+        db.faceDao().upsert(face("a", 1L))
+        db.personDao().upsert(PersonEntity(id = 1L, userId = acct, coverFaceId = "a#0", faceCount = 3))
+
+        val shown = summaries(emptyList()).single()
+
+        assertEquals(3, shown.faceCount)
+    }
+
+    @Test
+    fun `an unnamed group under the floor is not counted again`() {
+        val single = PersonEntity(id = 1L, userId = acct, faceCount = 1)
+
+        assertEquals(null, countedLive(single))
+        assertEquals(2L to null, countedLive(single.copy(id = 2L, faceCount = 2)))
+        assertEquals(3L to null, countedLive(single.copy(id = 3L, isOther = true)))
+        assertEquals(4L to "Anna", countedLive(single.copy(id = 4L, displayName = "Anna")))
+        assertEquals(null, countedLive(single.copy(id = 5L, displayName = " ")))
+    }
+
+    @Test
+    fun `unnamed people are counted from the same reads as named ones`() {
+        val feed = setOf("linkA", "linkB")
+        val people = listOf(1L to "Anna", 2L to null)
+        // Person 2 is unnamed: the photo added by hand to a name never counts for it.
+        val faceKeys = listOf(1L to "linkA", 2L to "linkA", 2L to "linkA", 2L to "linkB", 2L to "linkT")
+        val manualKeys = listOf("Anna" to "linkB")
+
+        assertEquals(mapOf(1L to 2, 2L to 2), livePhotoCounts(people, faceKeys, manualKeys, feed))
+    }
+
     @Test
     fun `a named person with no face shows a photo added to it by hand, whole, and goes once none is in the library`() = runTest {
         db.personDao().upsert(PersonEntity(id = 7L, userId = acct, displayName = "Teszt58", faceCount = 2))

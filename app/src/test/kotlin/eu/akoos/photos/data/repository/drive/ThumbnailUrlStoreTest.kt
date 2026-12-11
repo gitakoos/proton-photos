@@ -206,6 +206,47 @@ class ThumbnailUrlStoreTest {
         assertTrue(store.urls.value.isEmpty())
     }
 
+    @Test
+    fun `a disk seed paints cached thumbnails without the database`() = runTest {
+        val onDisk = tmp.newFile("thumb_A.jpg").apply { writeBytes(byteArrayOf(1)) }
+        tmp.newFile("thumb_B.jpg")
+        val store = store()
+        val published = publishesOf(store)
+
+        store.seedFromDisk(listOf("A", "B", "C"), tmp.root)
+
+        assertEquals(fileUrl(onDisk), store.urls.value["A"])
+        assertNull("an empty file is not a thumbnail", store.urls.value["B"])
+        assertNull("nothing cached, nothing to point at", store.urls.value["C"])
+        assertEquals("the whole disk seed is one publish", 1, published.size)
+    }
+
+    @Test
+    fun `a disk seed never overrides a live decrypt`() = runTest {
+        tmp.newFile("thumb_A.jpg").writeBytes(byteArrayOf(1))
+        val store = store()
+        store.put("A", url("A"))
+
+        store.seedFromDisk(listOf("A"), tmp.root)
+
+        assertEquals(url("A"), store.urls.value["A"])
+    }
+
+    @Test
+    fun `the database seed after a disk seed changes nothing`() = runTest {
+        val onDisk = tmp.newFile("thumb_A.jpg").apply { writeBytes(byteArrayOf(1)) }
+        coEvery { dao.getThumbnailUrlSeed(user.id) } returns listOf(ThumbnailUrlSeed("A", fileUrl(onDisk)))
+        val store = store()
+        store.seedFromDisk(listOf("A"), tmp.root)
+        settle()
+        val published = publishesOf(store)
+
+        store.seed(user)
+
+        assertEquals(fileUrl(onDisk), store.urls.value["A"])
+        assertTrue(published.isEmpty())
+    }
+
     // endregion
 
     // region remove and clear

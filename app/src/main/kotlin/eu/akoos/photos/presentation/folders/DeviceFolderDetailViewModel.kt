@@ -86,6 +86,7 @@ import eu.akoos.photos.presentation.common.favoriteTurnsOn
 import eu.akoos.photos.presentation.common.StripOutcome
 import eu.akoos.photos.presentation.common.message
 import eu.akoos.photos.presentation.common.stripOutcome
+import eu.akoos.photos.presentation.common.shareOutcome
 import android.provider.MediaStore
 import android.os.Build
 import kotlinx.coroutines.withContext
@@ -104,6 +105,7 @@ import eu.akoos.photos.presentation.common.SelectionState
 import eu.akoos.photos.presentation.common.UndoController
 import eu.akoos.photos.presentation.common.buildDeleteUndoAction
 import eu.akoos.photos.presentation.common.buildHideUndoAction
+import eu.akoos.photos.presentation.common.toZipShareItem
 import eu.akoos.photos.presentation.common.withFavoriteSettled
 import eu.akoos.photos.presentation.viewer.PublicLinkState
 import eu.akoos.photos.R
@@ -528,6 +530,12 @@ class DeviceFolderDetailViewModel @Inject constructor(
     /** One-shot system-share intents emitted to the screen, which launches the chooser. */
     private val _shareIntent = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 1)
     val shareIntent: SharedFlow<android.content.Intent> = _shareIntent.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _favoriteFailure.tryEmit(it) },
+        onStarted = { selection.clear() },
+    )
 
     /** Why a hide refused to start, for the screen's snackbar. A hide that cannot fit on the volume,
      *  or cannot record what it is about to delete, has to say so rather than end in silence. */
@@ -933,6 +941,13 @@ class DeviceFolderDetailViewModel @Inject constructor(
         selection.clear()
     }
 
+    /** Opens the Send as ZIP choice for the selected device photos; vaulted ones stay out, as they do for Send to another app. */
+    fun shareSelectedAsZip() {
+        val uriSet = selectedDeviceUris().toSet()
+        val items = _items.value.filter { localUriOf(it) in uriSet }
+        zipShare.offer(items.map { item -> item.toZipShareItem { error("no device copy") } })
+    }
+
     /** Share specific device photos (by local uri) to other apps — used by the per-cell long-press menu. */
     fun shareUris(uris: List<String>) {
         if (uris.isEmpty()) return
@@ -945,11 +960,16 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val parsed = items.mapNotNull { item ->
                 val local = localUriOf(item) ?: return@mapNotNull null
                 val (mime, name) = eu.akoos.photos.util.ShareIntentBuilder.shareMimeAndName(item)
-                stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig)
+                runCatching { stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig) }
+                    .onFailure { android.util.Log.w("DeviceFolderVM", "share resolve failed: ${it.message}") }
+                    .getOrNull()
             }
-            if (parsed.isEmpty()) return@launch
-            val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
-            _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            if (parsed.isNotEmpty()) {
+                val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
+                _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            }
+            shareOutcome(shared = parsed.size, failed = items.size - parsed.size).message()
+                ?.let { _favoriteFailure.tryEmit(it.resolve(context)) }
         }
     }
 

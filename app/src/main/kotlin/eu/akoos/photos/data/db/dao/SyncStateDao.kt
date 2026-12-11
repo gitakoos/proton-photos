@@ -79,6 +79,17 @@ interface SyncStateDao {
     @Query("SELECT localUri, cloudFileId, localHash, status, queued, linkBasis FROM sync_state WHERE userId = :userId")
     suspend fun getAllLite(userId: String): List<SyncStateLite>
 
+    /** Callers pass at most `SQL_CHUNK_SIZE` uris. */
+    @Query("SELECT localUri, cloudFileId, localHash, status, queued, linkBasis FROM sync_state WHERE userId = :userId AND localUri IN (:localUris)")
+    suspend fun getLiteByUris(userId: String, localUris: List<String>): List<SyncStateLite>
+
+    /** Callers pass at most `SQL_CHUNK_SIZE` ids. */
+    @Query("SELECT localUri, cloudFileId, localHash, status, queued, linkBasis FROM sync_state WHERE userId = :userId AND cloudFileId IN (:cloudFileIds)")
+    suspend fun getLiteByCloudIds(userId: String, cloudFileIds: List<String>): List<SyncStateLite>
+
+    @Query("SELECT localUri, cloudFileId, localHash, status, queued, linkBasis FROM sync_state WHERE userId = :userId AND status = 'HIDDEN'")
+    suspend fun getHiddenLite(userId: String): List<SyncStateLite>
+
     /** [userId]'s queued rows plus the rows of [localUris], every column, through the same userId index as
      *  [observeAll] so they come in the same order. [localUris] must fit the SQL host-variable limit. */
     @Transaction
