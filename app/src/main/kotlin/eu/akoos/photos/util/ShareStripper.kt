@@ -162,10 +162,16 @@ fun stripForShare(
 }
 
 /** [sourceUri] without its location (remux, else atoms blanked on a copy); null when it has none; throws [ShareStripBlockedException] when it may. */
-internal fun stripVideoLocation(context: Context, sourceUri: String, displayName: String?, work: File): ShareCopy? {
+internal fun stripVideoLocation(
+    context: Context,
+    sourceUri: String,
+    displayName: String?,
+    work: File,
+    remux: (String, File) -> Boolean = { source, out -> VideoMetadataStripper.remuxWithoutLocation(context, source, out) },
+): ShareCopy? {
     val remuxed = File.createTempFile(STRIPPED_PREFIX, ".mp4", work)
-    if (VideoMetadataStripper.remuxWithoutLocation(context, sourceUri, remuxed) && Mp4LocationAtoms.readIso6709(remuxed) == null) {
-        return ShareCopy(remuxed, displayName)
+    if (remux(sourceUri, remuxed) && Mp4LocationAtoms.readIso6709(remuxed) == null) {
+        return ShareCopy(remuxed, displayName?.let(::mp4Name))
     }
     remuxed.delete()
     val copy = File.createTempFile(STRIPPED_PREFIX, ".mp4", work)
@@ -182,6 +188,9 @@ internal fun stripVideoLocation(context: Context, sourceUri: String, displayName
     if (owed) throw ShareStripBlockedException("video location left")
     return null
 }
+
+/** [name] with a `.mp4` extension, for a video remuxed into an MP4. */
+internal fun mp4Name(name: String): String = name.substringBeforeLast('.', name) + ".mp4"
 
 /** [stripForShare] on [Dispatchers.IO], [original] when [config] is null or nothing is stripped; a blocked file throws for the caller to leave out. */
 suspend fun stripForShareOrOriginal(

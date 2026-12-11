@@ -170,7 +170,6 @@ class GalleryViewModelStartTest {
             sameNamedPeopleMerge = mockk(relaxed = true),
             getGalleryItems = gallery,
             cloudRepo = mockk(relaxed = true),
-            photoStreamService = mockk(relaxed = true),
             thumbnailUrlStore = mockk(relaxed = true),
             localRepo = mockk(relaxed = true),
             accountManager = accounts,

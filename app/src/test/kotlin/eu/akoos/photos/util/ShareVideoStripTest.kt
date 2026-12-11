@@ -62,6 +62,16 @@ class ShareVideoStripTest {
     }
 
     @Test
+    fun `a remuxed video is named as an MP4`() {
+        val copy = stripVideoLocation(context, source(fixtures.movieWithLoci()), "VID.MOV", work, remux = { _, out ->
+            out.writeBytes(ByteArray(16))
+            true
+        })!!
+
+        assertEquals("VID.mp4", copy.name)
+    }
+
+    @Test
     fun `a video with a 3GPP loci location is shared without it`() {
         val copy = stripVideoLocation(context, source(fixtures.movieWithLoci()), "VID.mp4", work)!!
 

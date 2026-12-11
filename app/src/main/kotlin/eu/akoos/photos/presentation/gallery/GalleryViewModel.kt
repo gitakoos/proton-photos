@@ -100,7 +100,6 @@ import eu.akoos.photos.data.repository.SyncStateSnapshot
 import eu.akoos.photos.data.repository.TimelineScreen
 import eu.akoos.photos.data.repository.TimelineScreenCache
 import eu.akoos.photos.data.repository.timelineScreenKey
-import eu.akoos.photos.data.repository.drive.PhotoStreamService
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
@@ -336,7 +335,6 @@ class GalleryViewModel @Inject constructor(
     private val sameNamedPeopleMerge: eu.akoos.photos.domain.usecase.SameNamedPeopleMerge,
     private val getGalleryItems: GetGalleryItemsUseCase,
     private val cloudRepo: DrivePhotoRepository,
-    private val photoStreamService: PhotoStreamService,
     private val thumbnailUrlStore: eu.akoos.photos.data.repository.drive.ThumbnailUrlStore,
     private val localRepo: LocalMediaRepository,
     private val accountManager: AccountManager,
@@ -624,13 +622,16 @@ class GalleryViewModel @Inject constructor(
 
     private val screenCacheTried = java.util.concurrent.atomic.AtomicBoolean(false)
     private var screenWrite: Job? = null
-    @Volatile private var pendingScreen: Pair<me.proton.core.domain.entity.UserId?, TimelineScreen>? = null
+    private val screenWriter = LatestScreenWriter<KeptScreen>(
+        keyOf = { screenKey(it.userId) },
+        write = { key, kept -> screenCache.write(key, kept.screen) },
+    )
     @Volatile private var keptScreenItems: List<GalleryItem>? = null
 
     /** Writes the waiting screen when the app leaves the foreground, before the process may go. */
     private val screenFlushOnStop = object : androidx.lifecycle.DefaultLifecycleObserver {
         override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
-            if (pendingScreen == null) return
+            if (!screenWriter.hasPending) return
             screenWrite?.cancel()
             screenWrite = appScope.launch(Dispatchers.IO) { writePendingScreen() }
         }
@@ -1134,11 +1135,16 @@ class GalleryViewModel @Inject constructor(
                 is GalleryItem.LocalOnly -> null
             }
         }
-        pendingScreen = userId to TimelineScreen(
-            head,
-            onThisDay,
-            sources.hiddenCloudLinkIds.filterTo(HashSet()) { it in links },
-            sources.cloudInAlbum.filterTo(HashSet()) { it in links },
+        screenWriter.offer(
+            KeptScreen(
+                userId,
+                TimelineScreen(
+                    head,
+                    onThisDay,
+                    sources.hiddenCloudLinkIds.filterTo(HashSet()) { it in links },
+                    sources.cloudInAlbum.filterTo(HashSet()) { it in links },
+                ),
+            ),
         )
         if (screenLostAny(keptScreenItems, head)) {
             screenWrite?.cancel()
@@ -1151,12 +1157,10 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
+    private class KeptScreen(val userId: me.proton.core.domain.entity.UserId?, val screen: TimelineScreen)
+
     private suspend fun writePendingScreen() {
-        val (userId, screen) = pendingScreen ?: return
-        val key = screenKey(userId) ?: return
-        screenCache.write(key, screen)
-        if (pendingScreen?.second === screen) pendingScreen = null
-        keptScreenItems = screen.items
+        screenWriter.flush()?.let { keptScreenItems = it.screen.items }
     }
 
     private fun observeGallery() {
@@ -1444,10 +1448,9 @@ class GalleryViewModel @Inject constructor(
     }
 
     private fun syncOnLaunch() {
-        // The timeline is on screen at release, so the launch refresh drops its gentle pacing; doSync joins that walk.
+        // doSync joins the launch refresh walk, which runs at full pace from the release.
         viewModelScope.launch {
             startupWorkGate.awaitRelease()
-            photoStreamService.setGentleSync(false)
             accountManager.getPrimaryUserId().filterNotNull().distinctUntilChanged().collectLatest { userId ->
                 doSync(userId)
             }

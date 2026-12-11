@@ -66,6 +66,16 @@ class StartupWorkGate internal constructor(
 
     suspend fun awaitRelease() = released.await()
 
+    /** Turns [hold] on until the release, and off at the release or when the caller stops waiting. */
+    suspend fun holdUntilRelease(hold: (Boolean) -> Unit) {
+        hold(true)
+        try {
+            awaitRelease()
+        } finally {
+            hold(false)
+        }
+    }
+
     /** Without the settle after the frame. */
     suspend fun awaitFirstFrame() = frameOrTimeout.await()
 }

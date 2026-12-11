@@ -175,6 +175,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
         eu.akoos.photos.data.upload.OwnDeviceWrites.install { ownDeviceWrites.trySend(it) }
         delegatingFactory.addFactory(workerFactory)
         sweepMlSyncScratch(processStartMs)
+        appScope.launch { runCatching { eu.akoos.photos.presentation.viewer.sweepVideoSubtitleCopies(this@App, before = processStartMs) } }
         // Watches the data behind the automatic Drive saves and plans their next check, which a force stop drops.
         autoSaveCoordinator.start()
         // Watches the data the shared backup keeps on Drive and runs a round at start while it is on.

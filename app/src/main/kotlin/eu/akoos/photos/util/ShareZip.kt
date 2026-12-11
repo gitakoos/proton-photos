@@ -216,7 +216,8 @@ private suspend fun addItem(
     val original = item.resolve()
     val shared = strip(original, item)
     try {
-        val name = uniqueEntryName(taken, zipEntryName(item.name))
+        val sharedName = if (shared != original) ShareFileProvider.displayNameOf(shared) else null
+        val name = uniqueEntryName(taken, zipEntryName(sharedName ?: item.name))
         // A stripped date must not come back through the entry's own time stamp.
         val stamp = if (stripConfig?.stripTimestamp == true || item.capturedMs <= 0L) nowMs else item.capturedMs
         withContext(Dispatchers.IO) {

@@ -134,5 +134,8 @@ class ShareFileProvider : FileProvider() {
             if (displayNames.size >= MAX_ENTRIES) displayNames.clear()
             displayNames[uri.toString()] = name
         }
+
+        /** The name registered for [uri] by [putDisplayName], or null. */
+        fun displayNameOf(uri: Uri): String? = displayNames[uri.toString()]
     }
 }

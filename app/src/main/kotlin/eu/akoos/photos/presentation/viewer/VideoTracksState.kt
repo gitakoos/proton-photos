@@ -58,9 +58,19 @@ import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val MAX_SUBTITLE_BYTES = 4L * 1024 * 1024
+private const val SUBTITLE_COPIES_DIR = "video-subtitles"
+
+/** Deletes the subtitle copies an earlier process left, those last written before [before]. */
+fun sweepVideoSubtitleCopies(context: Context, before: Long) {
+    for (f in File(context.cacheDir, SUBTITLE_COPIES_DIR).listFiles().orEmpty()) {
+        if (f.isFile && f.lastModified() < before) runCatching { f.delete() }
+    }
+}
 
 /** Track choices for one video player: the lists, what is chosen and remembered, and the subtitle files it reads. */
 @Stable
@@ -72,8 +82,11 @@ internal class VideoTracksState(
 ) {
     private val store = VideoTrackPrefsStore.of(context)
     private val startPrefs = VideoTrackPrefsStore.read(store)
-    private val copies = File(context.cacheDir, "video-subtitles")
+    private val copies = File(context.cacheDir, SUBTITLE_COPIES_DIR)
     private var userChoice: TrackChoice? = null
+    private val closed = AtomicBoolean(false)
+    // Every copy is tracked here as it is written, since a reader cancelled mid-read never gets it back.
+    private val written: MutableSet<File> = ConcurrentHashMap.newKeySet()
 
     var prefs by mutableStateOf(startPrefs)
         private set
@@ -179,7 +192,12 @@ internal class VideoTracksState(
 
     fun release() {
         released = true
-        files.forEach { runCatching { File(it.path).delete() } }
+        closed.set(true)
+        deleteWritten()
+    }
+
+    private fun deleteWritten() {
+        written.toList().forEach { if (written.remove(it)) runCatching { it.delete() } }
     }
 
     private fun current(): TrackChoice = userChoice ?: TrackChoice(list.selectedAudio?.key, list.selectedSubtitle?.key)
@@ -228,6 +246,11 @@ internal class VideoTracksState(
         copies.mkdirs()
         val copy = File(copies, "$key.${name.substringAfterLast('.')}")
         copy.writeText(text, Charsets.UTF_8)
+        written += copy
+        if (closed.get()) {
+            deleteWritten()
+            return null
+        }
         return SubtitleFile(key, name, picked, language, forced, mime, copy.absolutePath)
     }
 

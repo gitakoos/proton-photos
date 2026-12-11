@@ -87,6 +87,15 @@ internal const val DEVICE_CHANGE_HASH_BYTES_PER_PASS = 1L shl 30
 /** How much later than its backup a file's modified time must be to read as changed at the same size. */
 internal const val DEVICE_CHANGE_MODIFIED_SLACK_MS = 2_000L
 
+/** Most same-size checks kept between passes; past it they are all dropped and later passes hash again. */
+internal const val UNCHANGED_CHECKS_MAX = 20_000
+
+/** Drops the same-size checks of files not in [presentUris] (null when the scan did not see the whole device), and all of them past [max]. */
+internal fun pruneUnchangedChecks(checks: MutableMap<String, String>, presentUris: Set<String>?, max: Int = UNCHANGED_CHECKS_MAX) {
+    if (presentUris != null) checks.keys.retainAll(presentUris)
+    if (checks.size > max) checks.clear()
+}
+
 /**
  * Pairs the device's photos with their cloud copies and records the outcome in sync_state.
  *
@@ -237,6 +246,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
             initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs, scope,
         )
         clearQueue(userId, recorded.allLocalUris, recorded.inScopeUris, scan.complete, scanStartMs)
+        pruneUnchangedChecks(unchangedAt, recorded.allLocalUris.takeIf { scan.complete })
 
         // This pass paired against a complete cloud listing, so any still-LOCAL_ONLY row is genuinely
         // new and safe for the bulk upload to drain. Flip the gate UNCONDITIONALLY (even with zero
@@ -1058,11 +1068,6 @@ internal fun unuploadableRetryDue(state: SyncState, local: LocalMediaItem, appUp
         appUpdatedAtMs > setAsideAt
 }
 
-/**
- * Whether [state], a backed-up row, names a device file whose size is no longer the one recorded for it,
- * the one cheap sign that another app rewrote the file in place. Only a row whose stored hash can be
- * compared qualifies; a download or an editor placeholder, which store no hash or no size, never does.
- */
 /** Whether the device file was written after both its backup and [baselineMs]; a null [baselineMs] means no. */
 internal fun modifiedSinceBackup(state: SyncState, deviceModifiedSec: Long, baselineMs: Long?): Boolean {
     val backedUpAtMs = state.backedUpAtMs ?: return false
@@ -1072,6 +1077,7 @@ internal fun modifiedSinceBackup(state: SyncState, deviceModifiedSec: Long, base
         deviceModifiedSec * 1000L > maxOf(backedUpAtMs, baselineMs) + DEVICE_CHANGE_MODIFIED_SLACK_MS
 }
 
+/** Whether a backed-up row with a stored hash names a device file whose size changed, the cheap sign of an in-place rewrite. */
 internal fun sizeChangedSinceBackup(state: SyncState, deviceSizeBytes: Long): Boolean =
     state.status == SyncStatus.SYNCED &&
         state.backedUpAtMs != null &&

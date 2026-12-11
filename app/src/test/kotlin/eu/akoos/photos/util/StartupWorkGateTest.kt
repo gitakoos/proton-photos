@@ -55,6 +55,32 @@ class StartupWorkGateTest {
     }
 
     @Test
+    fun `a hold is on until the release and off after it`() = runTest {
+        val gate = StartupWorkGate(backgroundScope, timeoutMs = 10_000L, settleMs = 2_000L)
+        val holds = mutableListOf<Boolean>()
+        backgroundScope.launch { gate.holdUntilRelease { holds += it } }
+        testScheduler.runCurrent()
+        assertEquals(listOf(true), holds)
+
+        settle()
+
+        assertEquals(listOf(true, false), holds)
+    }
+
+    @Test
+    fun `a hold is let go when its waiter is cancelled before the release`() = runTest {
+        val gate = StartupWorkGate(backgroundScope, timeoutMs = 10_000L, settleMs = 2_000L)
+        val holds = mutableListOf<Boolean>()
+        val waiter = backgroundScope.launch { gate.holdUntilRelease { holds += it } }
+        testScheduler.runCurrent()
+
+        waiter.cancel()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(true, false), holds)
+    }
+
+    @Test
     fun `the work is released at the timeout when no frame comes`() = runTest {
         val gate = StartupWorkGate(backgroundScope, timeoutMs = 10_000L, settleMs = 2_000L)
         var releasedAt = -1L

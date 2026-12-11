@@ -499,10 +499,9 @@ class MainHostActivity : AppCompatActivity() {
             }
         }
 
-        // Gentle until GalleryViewModel lifts it at the same release the launch refresh waits for.
-        photoStreamService.setGentleSync(true)
         lifecycleScope.launch {
-            startupWorkGate.awaitRelease()
+            // Gentle while the first screen loads; the release lifts it on every start screen.
+            startupWorkGate.holdUntilRelease(photoStreamService::setGentleSync)
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             val prefs = settingsDataStore.data.first()
             val autoSync = prefs[SettingsKeys.AUTO_SYNC] != false

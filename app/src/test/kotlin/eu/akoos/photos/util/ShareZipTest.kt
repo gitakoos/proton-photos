@@ -164,6 +164,50 @@ class ShareZipTest {
         assertTrue(!copy.exists())
     }
 
+    private fun strippedCopy(file: String, reportedName: String): Uri {
+        val copy = File(shareDir.apply { mkdirs() }, file).apply { writeBytes(photo) }
+        return Uri.fromFile(copy).also {
+            ShareFileProvider.putDisplayName(it, reportedName)
+        }
+    }
+
+    @Test
+    fun `an entry takes the name of the converted share copy`() {
+        val items = listOf(deviceItem("IMG_1.HEIC"), deviceItem("clip.MOV"))
+        val copies = mapOf("IMG_1.HEIC" to strippedCopy("IMG_1_1.jpg", "IMG_1.jpg"), "clip.MOV" to strippedCopy("clip_1.mp4", "clip.mp4"))
+
+        runBlocking {
+            writeShareZip(context, items, null, emptySet(), null, onProgress = {}, strip = { _, item -> copies.getValue(item.name) }, nowMs = now, shareUri = fileUri)
+        }
+
+        assertEquals(listOf("IMG_1.jpg", "clip.mp4"), zipEntries())
+    }
+
+    @Test
+    fun `a converted name that meets an existing entry is numbered`() {
+        val items = listOf(deviceItem("IMG_1.jpg"), deviceItem("IMG_1.HEIC"))
+        val copy = strippedCopy("IMG_1_2.jpg", "IMG_1.jpg")
+
+        runBlocking {
+            writeShareZip(context, items, null, emptySet(), null, onProgress = {}, strip = { uri, item ->
+                if (item.name == "IMG_1.HEIC") copy else uri
+            }, nowMs = now, shareUri = fileUri)
+        }
+
+        assertEquals(listOf("IMG_1.jpg", "IMG_1 (2).jpg"), zipEntries())
+    }
+
+    @Test
+    fun `a converted name with a folder in it stays one top entry`() {
+        val copy = strippedCopy("x_1.jpg", "trip/x.jpg")
+
+        runBlocking {
+            writeShareZip(context, listOf(deviceItem("x.heic")), null, emptySet(), null, onProgress = {}, strip = { _, _ -> copy }, nowMs = now, shareUri = fileUri)
+        }
+
+        assertEquals(listOf("trip_x.jpg"), zipEntries())
+    }
+
     @Test
     fun `the previous share ZIP is deleted by the next one`() {
         File(shareDir.apply { mkdirs() }, "Photos_2025-01-01.zip").writeBytes(byteArrayOf(1))
