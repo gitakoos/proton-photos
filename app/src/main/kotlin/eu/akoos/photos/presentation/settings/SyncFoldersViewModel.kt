@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import eu.akoos.photos.data.preferences.AlbumMirrorFolders
+import eu.akoos.photos.data.preferences.BackupScopeChanges
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.albumMirrorFolders
 import eu.akoos.photos.data.preferences.putAlbumMirrorFolders
@@ -208,6 +209,7 @@ class SyncFoldersViewModel @Inject constructor(
         selectedNames = (selectedNames ?: emptySet()) - folderName
         mirror = mirror.copy(optedIn = mirror.optedIn - folderName, optedOut = mirror.optedOut - folderName)
         _uiState.update { s -> s.copy(folders = s.folders.filter { it.name != folderName }) }
+        BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { prefs ->
                 prefs[SettingsKeys.MANUAL_LOCAL_FOLDER_NAMES] = manualNames
@@ -260,6 +262,7 @@ class SyncFoldersViewModel @Inject constructor(
     }
 
     private fun persistSelection(names: Set<String>) {
+        BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.SYNC_FOLDER_NAMES] = names }
             // Arming the background triggers is gated on a folder actually being selected, so the

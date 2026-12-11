@@ -1219,6 +1219,7 @@ class SettingsViewModel @Inject constructor(
      *  don't want to micromanage which buckets sync. Off keeps the existing per-folder
      *  picker behaviour. */
     fun setBackupEverything(enabled: Boolean) {
+        eu.akoos.photos.data.preferences.BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit {
                 it[SettingsKeys.BACKUP_EVERYTHING] = enabled

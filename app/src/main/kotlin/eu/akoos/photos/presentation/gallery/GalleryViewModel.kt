@@ -20,7 +20,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
 
 package eu.akoos.photos.presentation.gallery
 
@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -1546,16 +1547,14 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Observe folder-selection changes. When the user configures backup folders and comes back,
-     * immediately trigger a reconcile+upload without requiring an app restart.
-     */
+    /** Runs a reconcile and upload once a changed backup folder choice has settled, without an app restart. */
     private fun observeFolderSettings() {
         viewModelScope.launch {
             context.settingsDataStore.data
                 .map { it[SettingsKeys.SYNC_FOLDER_NAMES] }
                 .distinctUntilChanged()
                 .drop(1) // skip the initial emission already handled by syncOnLaunch
+                .debounce(eu.akoos.photos.data.preferences.BackupScopeChanges.SETTLE_MS)
                 .collect { folders ->
                     val userId = accountManager.getPrimaryUserId().first() ?: return@collect
                     if (folders != null && folders.isNotEmpty()) {

@@ -176,6 +176,7 @@ class ExcludedFoldersViewModel @Inject constructor(
     }
 
     private fun persist(names: Set<String>) {
+        eu.akoos.photos.data.preferences.BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.EXCLUDED_FOLDER_NAMES] = names }
             // Kick a fresh reconcile so any LOCAL_ONLY rows that just landed in the

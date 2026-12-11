@@ -1406,6 +1406,46 @@ class ReconcileSyncStateUseCaseTest {
         assertEquals(LinkBasis.NAME, row.linkBasis)
         assertEquals(1, merger().merge(listOf(stamped), listOf(photo), listOf(row)).size)
     }
+
+    // ─── a backup folder choice that changes while a pass runs ────
+
+    @Test
+    fun `a pass whose folders are deselected while it runs starts over and queues nothing`() = runTest {
+        val local = localItem("uri://1")
+        var scans = 0
+        coEvery { localRepo.freshScan() } answers {
+            // Select all was undone after this pass read the folders.
+            if (++scans == 1) every { mockPrefsRef[SettingsKeys.SYNC_FOLDER_NAMES] } returns emptySet()
+            completeScan(listOf(local))
+        }
+        coEvery { listingDao.getOwnStreamPairingRows(userId.id) } returns pairingRows(emptyList())
+        every { syncStateRepo.observeAll(userId) } returns flowOf(emptyList())
+        val written = mutableListOf<SyncState>()
+        coEvery { syncStateRepo.upsertAll(any(), userId) } answers { written += firstArg<List<SyncState>>() }
+
+        useCase(userId).toList()
+
+        assertEquals(2, scans)
+        assertTrue(written.none { it.localUri == "uri://1" })
+        coVerify(exactly = 0) { syncStateRepo.markQueued("uri://1", any(), any()) }
+    }
+
+    @Test
+    fun `deselecting every folder leaves a backed-up row's link and stamp alone`() = runTest {
+        every { mockPrefsRef[SettingsKeys.SYNC_FOLDER_NAMES] } returns emptySet()
+        val local = localItem("uri://1")
+        val backedUp = syncState("uri://1", cloudId = "link1", localHash = "sha1").copy(backedUpAtMs = 5_000L)
+        coEvery { localRepo.freshScan() } returns completeScan(listOf(local))
+        coEvery { listingDao.getOwnStreamPairingRows(userId.id) } returns pairingRows(listOf(cloudPhoto("link1")))
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(backedUp))
+
+        useCase(userId).toList()
+
+        coVerify(exactly = 0) { syncStateRepo.demoteToLocalIfCloudIdMatches(any(), any()) }
+        coVerify(exactly = 0) { syncStateRepo.updateDomainColumnsIfNotSyncedWithCloud(any(), any()) }
+        coVerify(exactly = 0) { syncStateRepo.upsert(match { it.localUri == "uri://1" }, any()) }
+        coVerify(exactly = 0) { syncStateRepo.unlinkNameLink(any(), any(), any()) }
+    }
 }
 
 /** When the unuploadable rows in these tests were set aside: after the app's install time. */

@@ -42,6 +42,8 @@ import kotlinx.coroutines.sync.withLock
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoPairingRow
+import eu.akoos.photos.data.preferences.BackupScope
+import eu.akoos.photos.data.preferences.BackupScopeChanges
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.upload.LocalRewrites
@@ -136,18 +138,35 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // UPLOADING row, so a claim a dead process left (an interrupted editor upload) is freed here
         // first; the shared gate keeps a live claim made since the start from being taken for one.
         staleClaims.recoverOnce()
+        while (true) {
+            BackupScopeChanges.awaitSettled()
+            try {
+                return reconcilePass(userId)
+            } catch (e: BackupScopeChanged) {
+                Log.i(TAG, "backup folders changed during the pass; starting over on the new choice")
+            }
+        }
+    }
+
+    /** Throws [BackupScopeChanged] when the backup scope is no longer [scope], before a pass writes what it computed for it. */
+    private suspend fun requireScope(scope: BackupScope) {
+        if (BackupScope.of(context.settingsDataStore.data.first()) != scope) throw BackupScopeChanged()
+    }
+
+    private suspend fun reconcilePass(userId: UserId): Int {
         // Read folder filter from settings.
         // null (key absent) = first run, backup nothing; non-null set = backup only listed folders.
         // BACKUP_EVERYTHING short-circuits the folder filter entirely: every MediaStore
         // image/video goes through reconcile, regardless of bucket. That's the "auto-back
         // up like Google Photos" mode, opt-in via Settings.
         val prefs: Preferences = context.settingsDataStore.data.first()
-        val backupEverything = prefs[SettingsKeys.BACKUP_EVERYTHING] ?: false
-        val selectedFolders: Set<String>? = prefs[SettingsKeys.SYNC_FOLDER_NAMES]
+        val scope = BackupScope.of(prefs)
+        val backupEverything = scope.backupEverything
+        val selectedFolders: Set<String>? = scope.selectedFolders
         // Backup-everything carve-outs. Only consulted while [backupEverything] is true;
         // when the per-folder picker is in charge, exclusions don't apply (the user picked
         // an explicit allow-list; we don't second-guess it with a parallel deny-list).
-        val excludedFolders: Set<String> = prefs[SettingsKeys.EXCLUDED_FOLDER_NAMES] ?: emptySet()
+        val excludedFolders: Set<String> = scope.excludedFolders
 
         // Has the cloud library been listed end-to-end at least once? The content-hash recompute
         // below only runs when it has; a missing hash match against a half-walked listing would be
@@ -215,7 +234,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
         val recorded = pairAndRecord(
             userId, allLocalItems, localItems + editorRetryItems(userId, allLocalItems, localItems),
-            initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs,
+            initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload, scan.complete, scanStartMs, scope,
         )
         clearQueue(userId, recorded.allLocalUris, recorded.inScopeUris, scan.complete, scanStartMs)
 
@@ -323,6 +342,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         compressVideosOnUpload: Boolean,
         scanComplete: Boolean,
         scanStartMs: Long,
+        scope: BackupScope,
     ): Recorded {
         // Previously SYNCED entries whose cloud counterpart was deleted → LOCAL_ONLY (still on device,
         // no longer in Drive). The first loop already covers items in selected folders; this catches
@@ -346,8 +366,9 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // Unpacked, so each part can go after its last use below instead of living through every write.
         val matched = matchLocals(
             userId, localItems, initialListingComplete, stripOnUpload, compressOnUpload, compressVideosOnUpload,
-            allLocalUris, scanComplete, scanStartMs,
+            allLocalUris, scanComplete, scanStartMs, scope,
         )
+        requireScope(scope)
         val (total, plainWrites, guardedDemotions, freshAutoFolderUris, pairedSyncedUris, cloudAbsent, goneCandidates, shortPaired, falseNameLinks) =
             matched
         val changedFiles = matched.changedFiles
@@ -483,6 +504,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         allLocalUris: Set<String>,
         scanComplete: Boolean,
         scanStartMs: Long,
+        scope: BackupScope,
     ): Matched {
         // Cloud DB was already refreshed by the caller (GalleryViewModel.refresh / doSync).
         // Avoid calling refreshCloudPhotosIncremental here: it can replay old "add" events
@@ -599,6 +621,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
 
         for ((index, local) in localItems.withIndex()) {
             if (index % readPageRows == 0) {
+                requireScope(scope)
                 val chunk = localItems.subList(index, minOf(index + readPageRows, localItems.size))
                 // This chunk's own rows. A row another account holds on the same uri counts as no row.
                 existingByUri = syncStateRepo.getOwnByUris(userId, chunk.map { it.uri }).associateBy { it.localUri }
@@ -981,6 +1004,8 @@ class ReconcileSyncStateUseCase @Inject constructor(
         }
     }
 }
+
+private class BackupScopeChanged : Exception()
 
 /** A display name with a capture second or a byte size: the name matchers' lookup key. Equal exactly
  *  when both parts are, as a Pair of the two is, without boxing the number. */
