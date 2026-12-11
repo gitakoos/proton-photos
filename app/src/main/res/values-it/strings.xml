@@ -98,6 +98,27 @@
     <string name="share_preparing">Preparazione…</string>
     <string name="share_viewer_sheet_title">Condividi foto</string>
     <string name="share_send_to_app">Invia a un\'altra app</string>
+    <string name="share_zip">Invia come ZIP</string>
+    <string name="zip_plain">Senza password</string>
+    <string name="zip_plain_desc">Si apre con qualsiasi app per ZIP.</string>
+    <string name="zip_locked">Con password</string>
+    <string name="zip_locked_desc">Cifrato con AES-256. Si apre con 7-Zip o con un\'altra app che legge i file ZIP cifrati con AES.</string>
+    <string name="zip_password">Password</string>
+    <string name="zip_repeat">Ripeti la password</string>
+    <string name="zip_not_stored">L\'app non conserva la password. Senza di essa lo ZIP non si può aprire.</string>
+    <string name="zip_empty">Scrivi una password.</string>
+    <string name="zip_ascii">Usa solo lettere senza accenti, cifre, spazi e simboli comuni: con un\'altra password 7-Zip non può aprire lo ZIP.</string>
+    <string name="zip_mismatch">Le due password non coincidono.</string>
+    <string name="zip_continue">Continua</string>
+    <string name="zip_progress">Salvataggio in ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Interrotto. Lo ZIP incompleto è stato eliminato.</string>
+    <string name="zip_failed">Impossibile creare lo ZIP. Controlla lo spazio libero.</string>
+    <string name="zip_no_space">Spazio libero insufficiente per lo ZIP: servono circa %1$s e ne sono liberi %2$s.</string>
+    <string name="zip_large">Lo ZIP sarà di circa %1$s. Alcune app non possono inviare un file così grande.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d elemento nascosto è stato escluso</item>
+        <item quantity="other">%d elementi nascosti sono stati esclusi</item>
+    </plurals>
     <string name="share_with_people">Condividi con persone</string>
     <string name="share_with_people_desc">Aggiungi a un album condiviso</string>
     <string name="share_public_link">Link pubblico</string>

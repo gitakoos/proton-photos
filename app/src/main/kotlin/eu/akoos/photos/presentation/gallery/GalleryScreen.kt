@@ -1796,6 +1796,7 @@ fun GalleryScreen(
             showPublicLink = shareSingleSelected && state.isSignedIn,
             showShareWithPeople = state.isSignedIn,
             localUploadEnabled = true,
+            itemCount = state.selectedItems.size,
             onDismiss = { showShareSheet = false },
             onSendToApp = {
                 showShareSheet = false
@@ -1813,8 +1814,12 @@ fun GalleryScreen(
                 viewModel.loadPublicLink()
                 showManageLinkSheet = true
             },
+            onSendAsZip = if (state.selectedItems.size >= 2) {
+                { showShareSheet = false; viewModel.shareSelectedAsZip() }
+            } else null,
         )
     }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.zipShare)
 
     // ── Manage public link sheet (single cloud photo) ─────────────────────────
     if (showManageLinkSheet) {

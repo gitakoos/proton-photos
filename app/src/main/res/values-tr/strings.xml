@@ -348,6 +348,27 @@
     <string name="share_preparing">Hazırlanıyor…</string>
     <string name="share_viewer_sheet_title">Fotoğrafı paylaş</string>
     <string name="share_send_to_app">Başka bir uygulamaya gönder</string>
+    <string name="share_zip">ZIP olarak gönder</string>
+    <string name="zip_plain">Parolasız</string>
+    <string name="zip_plain_desc">Her ZIP uygulamasıyla açılır.</string>
+    <string name="zip_locked">Parolalı</string>
+    <string name="zip_locked_desc">AES-256 ile şifrelenir. 7-Zip ya da AES ile şifrelenmiş ZIP dosyalarını okuyan başka bir uygulamayla açılır.</string>
+    <string name="zip_password">Parola</string>
+    <string name="zip_repeat">Parolayı tekrar yaz</string>
+    <string name="zip_not_stored">Uygulama parolayı saklamaz. Parola olmadan ZIP açılamaz.</string>
+    <string name="zip_empty">Bir parola yaz.</string>
+    <string name="zip_ascii">Yalnızca aksansız harfler, rakamlar, boşluklar ve yaygın simgeler kullan: başka bir parolayla 7-Zip ZIP dosyasını açamaz.</string>
+    <string name="zip_mismatch">İki parola eşleşmiyor.</string>
+    <string name="zip_continue">Devam</string>
+    <string name="zip_progress">ZIP\'e kaydediliyor %1$d/%2$d…</string>
+    <string name="zip_cancelled">Durduruldu. Yarım kalan ZIP silindi.</string>
+    <string name="zip_failed">ZIP oluşturulamadı. Boş alanı kontrol et.</string>
+    <string name="zip_no_space">ZIP için yeterli boş alan yok: yaklaşık %1$s gerekiyor, %2$s boş.</string>
+    <string name="zip_large">ZIP yaklaşık %1$s olacak. Bazı uygulamalar bu kadar büyük bir dosyayı gönderemez.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d gizli öğe dışarıda bırakıldı</item>
+        <item quantity="other">%d gizli öğe dışarıda bırakıldı</item>
+    </plurals>
     <string name="share_with_people">Kişilerle paylaş</string>
     <string name="share_with_people_desc">Paylaşılan bir albüme ekle</string>
     <string name="share_public_link">Herkese açık bağlantı</string>

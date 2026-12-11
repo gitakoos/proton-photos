@@ -222,6 +222,7 @@ fun PersonDetailScreen(
     var showCreateAlbumInline by remember { mutableStateOf(false) }
     var showAddToPersonSheet by remember { mutableStateOf(false) }
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showShareChoice by remember { mutableStateOf(false) }
 
     // Curation can empty a person: its last photos moved to someone else, removed, or marked not a
     // person, and the Unsorted bucket empties the same way once every face is placed. An emptied grid
@@ -262,7 +263,7 @@ fun PersonDetailScreen(
                 working = sharing != null,
                 progress = sharing?.let { if (it.total > 0) it.done.toFloat() / it.total else 0f },
                 enabled = sharing == null,
-                onClick = { viewModel.shareSelected() },
+                onClick = { if (selection.size >= 2) showShareChoice = true else viewModel.shareSelected() },
                 slot = PrimarySlot.Share,
             ),
         )
@@ -353,6 +354,15 @@ fun PersonDetailScreen(
             }
         }
     }
+    if (showShareChoice) {
+        eu.akoos.photos.presentation.common.SelectionShareChoiceSheet(
+            itemCount = selectedItems.size,
+            onDismiss = { showShareChoice = false },
+            onSendToApp = { viewModel.shareSelected() },
+            onSendAsZip = { viewModel.sel.shareSelectedAsZip() },
+        )
+    }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.sel.zipShare)
     // An action that did not do all it said says so; the message already reads for the user.
     LaunchedEffect(Unit) {
         viewModel.actionFailure.collect {

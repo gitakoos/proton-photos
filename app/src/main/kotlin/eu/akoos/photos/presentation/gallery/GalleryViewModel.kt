@@ -34,6 +34,7 @@ import eu.akoos.photos.presentation.common.buildDeleteUndoAction
 import eu.akoos.photos.presentation.common.buildHideUndoAction
 import eu.akoos.photos.presentation.common.message
 import eu.akoos.photos.presentation.common.stripOutcome
+import eu.akoos.photos.presentation.common.toZipShareItem
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -409,6 +410,13 @@ class GalleryViewModel @Inject constructor(
      *  (the hearts do), so only a refused write emits here. */
     private val _favoriteFailure = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 1)
     val favoriteFailure: SharedFlow<String> = _favoriteFailure.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _favoriteFailure.tryEmit(it) },
+        onStarted = { clearSelection() },
+        extraHiddenLinkIds = { cloudRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
 
     /** Existing device folders the "Move to folder" picker offers as targets, grouped from the local
      *  photos already in the feed (device-only + synced), most-populated first, one row per bucket.
@@ -2689,6 +2697,19 @@ class GalleryViewModel @Inject constructor(
                 selectedItems = emptySet(),
             ) }
         }
+    }
+
+    /** Opens the Send as ZIP choice for the selection; each Drive-only photo is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        if (_uiState.value.multiShareState is MultiShareState.Working) return
+        val items = _uiState.value.selectedItems.map { item ->
+            item.toZipShareItem { cloud ->
+                val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+                val file = cloudRepo.downloadFullResPhoto(uid, cloud.cloud)
+                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
+            }
+        }
+        zipShare.offer(items)
     }
 
     /**

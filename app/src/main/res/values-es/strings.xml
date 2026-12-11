@@ -98,6 +98,27 @@
     <string name="share_preparing">Preparando…</string>
     <string name="share_viewer_sheet_title">Compartir foto</string>
     <string name="share_send_to_app">Compartir con otra app</string>
+    <string name="share_zip">Enviar como ZIP</string>
+    <string name="zip_plain">Sin contraseña</string>
+    <string name="zip_plain_desc">Se abre con cualquier app de ZIP.</string>
+    <string name="zip_locked">Con contraseña</string>
+    <string name="zip_locked_desc">Cifrado con AES-256. Se abre con 7-Zip o con otra app que lea archivos ZIP cifrados con AES.</string>
+    <string name="zip_password">Contraseña</string>
+    <string name="zip_repeat">Repite la contraseña</string>
+    <string name="zip_not_stored">La app no guarda la contraseña. Sin ella el ZIP no se puede abrir.</string>
+    <string name="zip_empty">Escribe una contraseña.</string>
+    <string name="zip_ascii">Usa solo letras sin tildes, números, espacios y símbolos comunes: con otra contraseña 7-Zip no puede abrir el ZIP.</string>
+    <string name="zip_mismatch">Las contraseñas no coinciden.</string>
+    <string name="zip_continue">Continuar</string>
+    <string name="zip_progress">Guardando en ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Detenido. El ZIP sin terminar se eliminó.</string>
+    <string name="zip_failed">No se pudo crear el ZIP. Revisa el espacio libre.</string>
+    <string name="zip_no_space">No hay espacio libre suficiente para el ZIP: necesita unos %1$s y hay %2$s libres.</string>
+    <string name="zip_large">El ZIP ocupará unos %1$s. Algunas apps no pueden enviar un archivo tan grande.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">Se omitió %d elemento oculto</item>
+        <item quantity="other">Se omitieron %d elementos ocultos</item>
+    </plurals>
     <string name="share_with_people">Compartir con personas</string>
     <string name="share_with_people_desc">Añadir a un álbum compartido</string>
     <string name="share_public_link">Enlace público</string>

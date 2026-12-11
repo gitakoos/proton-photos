@@ -147,6 +147,27 @@
     <string name="share_preparing">Voorbereiden…</string>
     <string name="share_viewer_sheet_title">Foto delen</string>
     <string name="share_send_to_app">Naar andere app sturen</string>
+    <string name="share_zip">Verzenden als ZIP</string>
+    <string name="zip_plain">Zonder wachtwoord</string>
+    <string name="zip_plain_desc">Opent met elke ZIP-app.</string>
+    <string name="zip_locked">Met wachtwoord</string>
+    <string name="zip_locked_desc">Versleuteld met AES-256. Opent met 7-Zip of een andere app die met AES versleutelde ZIP-bestanden leest.</string>
+    <string name="zip_password">Wachtwoord</string>
+    <string name="zip_repeat">Herhaal het wachtwoord</string>
+    <string name="zip_not_stored">De app bewaart het wachtwoord niet. Zonder wachtwoord gaat de ZIP niet open.</string>
+    <string name="zip_empty">Typ een wachtwoord.</string>
+    <string name="zip_ascii">Gebruik alleen letters zonder accenten, cijfers, spaties en gangbare tekens: met een ander wachtwoord kan 7-Zip de ZIP niet openen.</string>
+    <string name="zip_mismatch">De twee wachtwoorden komen niet overeen.</string>
+    <string name="zip_continue">Doorgaan</string>
+    <string name="zip_progress">Opslaan als ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Gestopt. De onvoltooide ZIP is verwijderd.</string>
+    <string name="zip_failed">De ZIP kon niet worden gemaakt. Controleer de vrije ruimte.</string>
+    <string name="zip_no_space">Niet genoeg vrije ruimte voor de ZIP: er is ongeveer %1$s nodig en %2$s is vrij.</string>
+    <string name="zip_large">De ZIP wordt ongeveer %1$s. Sommige apps kunnen zo\'n groot bestand niet verzenden.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d verborgen item is weggelaten</item>
+        <item quantity="other">%d verborgen items zijn weggelaten</item>
+    </plurals>
     <string name="share_with_people">Met mensen delen</string>
     <string name="share_with_people_desc">Aan een gedeeld album toevoegen</string>
     <string name="share_public_link">Openbare link</string>

@@ -118,6 +118,27 @@
     <string name="share_preparing">Előkészítés…</string>
     <string name="share_viewer_sheet_title">Fotó megosztása</string>
     <string name="share_send_to_app">Megosztás más alkalmazással</string>
+    <string name="share_zip">Küldés ZIP-ként</string>
+    <string name="zip_plain">Jelszó nélkül</string>
+    <string name="zip_plain_desc">Bármelyik ZIP-kezelő megnyitja.</string>
+    <string name="zip_locked">Jelszóval</string>
+    <string name="zip_locked_desc">AES-256 titkosítással. A 7-Zip vagy más, AES-titkosított ZIP-et olvasó program nyitja meg.</string>
+    <string name="zip_password">Jelszó</string>
+    <string name="zip_repeat">Jelszó még egyszer</string>
+    <string name="zip_not_stored">Az app nem őrzi meg a jelszót. Nélküle a ZIP nem nyitható meg.</string>
+    <string name="zip_empty">Írj be egy jelszót.</string>
+    <string name="zip_ascii">Csak ékezet nélküli betűt, számot, szóközt és gyakori jelet használj: más jelszóval a 7-Zip nem nyitja meg a ZIP-et.</string>
+    <string name="zip_mismatch">A két jelszó nem egyezik.</string>
+    <string name="zip_continue">Tovább</string>
+    <string name="zip_progress">Mentés ZIP-be %1$d/%2$d…</string>
+    <string name="zip_cancelled">Leállítva. A félkész ZIP törölve.</string>
+    <string name="zip_failed">A ZIP-et nem sikerült elkészíteni. Nézd meg a szabad helyet.</string>
+    <string name="zip_no_space">Nincs elég szabad hely a ZIP-hez: kb. %1$s kell, és %2$s szabad.</string>
+    <string name="zip_large">A ZIP kb. %1$s lesz. Néhány app ekkora fájlt nem tud elküldeni.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d rejtett elem kimaradt</item>
+        <item quantity="other">%d rejtett elem kimaradt</item>
+    </plurals>
     <string name="share_with_people">Megosztás másokkal</string>
     <string name="share_with_people_desc">Hozzáadás megosztott albumhoz</string>
     <string name="share_public_link">Nyilvános link</string>

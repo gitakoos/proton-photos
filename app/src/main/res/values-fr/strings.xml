@@ -98,6 +98,27 @@
     <string name="share_preparing">Préparation…</string>
     <string name="share_viewer_sheet_title">Partager la photo</string>
     <string name="share_send_to_app">Partager avec une autre application</string>
+    <string name="share_zip">Envoyer en ZIP</string>
+    <string name="zip_plain">Sans mot de passe</string>
+    <string name="zip_plain_desc">S\'ouvre avec n\'importe quelle app ZIP.</string>
+    <string name="zip_locked">Avec mot de passe</string>
+    <string name="zip_locked_desc">Chiffré en AES-256. S\'ouvre avec 7-Zip ou une autre app qui lit les fichiers ZIP chiffrés en AES.</string>
+    <string name="zip_password">Mot de passe</string>
+    <string name="zip_repeat">Répétez le mot de passe</string>
+    <string name="zip_not_stored">L\'app ne garde pas le mot de passe. Sans lui, le ZIP ne peut pas être ouvert.</string>
+    <string name="zip_empty">Saisissez un mot de passe.</string>
+    <string name="zip_ascii">Utilisez seulement des lettres sans accents, des chiffres, des espaces et des symboles courants : avec un autre mot de passe, 7-Zip ne peut pas ouvrir le ZIP.</string>
+    <string name="zip_mismatch">Les deux mots de passe ne correspondent pas.</string>
+    <string name="zip_continue">Continuer</string>
+    <string name="zip_progress">Enregistrement en ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Arrêté. Le ZIP inachevé a été supprimé.</string>
+    <string name="zip_failed">Le ZIP n\'a pas pu être créé. Vérifiez l\'espace libre.</string>
+    <string name="zip_no_space">Pas assez d\'espace libre pour le ZIP : il faut environ %1$s et %2$s sont libres.</string>
+    <string name="zip_large">Le ZIP fera environ %1$s. Certaines apps ne peuvent pas envoyer un fichier aussi gros.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d élément masqué a été laissé de côté</item>
+        <item quantity="other">%d éléments masqués ont été laissés de côté</item>
+    </plurals>
     <string name="share_with_people">Partager avec des personnes</string>
     <string name="share_with_people_desc">Ajouter à un album partagé</string>
     <string name="share_public_link">Lien public</string>

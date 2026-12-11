@@ -1755,6 +1755,7 @@ private fun AlbumSelectionSheets(
             // moves bytes the guest can already see and grants nobody access to the album.
             showPublicLink = state.selectedCount == 1 && !state.isSharedWithMe,
             showShareWithPeople = false,
+            itemCount = state.selectedCount,
             onDismiss = { onDismissPhotoShare() },
             onSendToApp = {
                 onDismissPhotoShare()
@@ -1767,8 +1768,12 @@ private fun AlbumSelectionSheets(
                 viewModel.loadPublicLink()
                 showManageLinkSheet = true
             },
+            onSendAsZip = if (state.selectedCount >= 2) {
+                { onDismissPhotoShare(); viewModel.shareSelectedAsZip() }
+            } else null,
         )
     }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.zipShare)
 
     if (showManageLinkSheet) {
         ManagePublicLinkSheet(

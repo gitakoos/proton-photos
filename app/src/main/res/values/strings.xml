@@ -369,6 +369,27 @@
     <string name="share_preparing">Preparing…</string>
     <string name="share_viewer_sheet_title">Share photo</string>
     <string name="share_send_to_app">Send to another app</string>
+    <string name="share_zip">Send as ZIP</string>
+    <string name="zip_plain">Without a password</string>
+    <string name="zip_plain_desc">Opens with any ZIP app.</string>
+    <string name="zip_locked">With a password</string>
+    <string name="zip_locked_desc">Encrypted with AES-256. Opens with 7-Zip or another app that reads AES-encrypted ZIP files.</string>
+    <string name="zip_password">Password</string>
+    <string name="zip_repeat">Repeat the password</string>
+    <string name="zip_not_stored">The app does not keep the password. Without it the ZIP cannot be opened.</string>
+    <string name="zip_empty">Type a password.</string>
+    <string name="zip_ascii">Use only letters without accents, digits, spaces and common symbols: 7-Zip cannot open a ZIP with any other password.</string>
+    <string name="zip_mismatch">The two passwords do not match.</string>
+    <string name="zip_continue">Continue</string>
+    <string name="zip_progress">Saving to ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Stopped. The unfinished ZIP was deleted.</string>
+    <string name="zip_failed">The ZIP could not be made. Check the free space.</string>
+    <string name="zip_no_space">Not enough free space for the ZIP: it needs about %1$s and %2$s is free.</string>
+    <string name="zip_large">The ZIP will be about %1$s. Some apps cannot send a file this large.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d hidden item was left out</item>
+        <item quantity="other">%d hidden items were left out</item>
+    </plurals>
     <string name="share_with_people">Share with people</string>
     <string name="share_with_people_desc">Add to a shared album</string>
     <string name="share_public_link">Public link</string>
