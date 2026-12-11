@@ -322,6 +322,15 @@ enum class UploadEventStatus {
     val inFlight: Boolean get() = this == Uploading || this == Compressing || this == Encrypting
 }
 
+/** The batch's done share: finished files plus the sent part of each file uploading now. */
+internal fun uploadBatchFraction(done: Int, total: Int, events: List<UploadEvent>): Float {
+    if (total <= 0) return 0f
+    val moving = events.sumOf { e ->
+        if (e.status == UploadEventStatus.Uploading && e.sizeBytes > 0L) (e.doneBytes.toDouble() / e.sizeBytes).coerceIn(0.0, 1.0) else 0.0
+    }
+    return ((done + moving) / total).toFloat().coerceIn(0f, 1f)
+}
+
 /**
  * Which Copy text model drawer the AI settings panel is showing, if any. [Download] asks to fetch the
  * model when the feature is switched on without it on disk; [Remove] asks whether to delete it when the

@@ -854,6 +854,7 @@ class SettingsViewModel @Inject constructor(
                                 displayName = evt.displayName,
                                 status = uiStatus,
                                 sizeBytes = evt.sizeBytes,
+                                doneBytes = evt.doneBytes,
                                 compressFraction = evt.compressFraction,
                                 compressCodecMime = evt.compressCodecMime,
                                 compressSpeedX = evt.compressSpeedX,

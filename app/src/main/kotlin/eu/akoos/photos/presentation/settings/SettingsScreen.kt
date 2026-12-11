@@ -2637,7 +2637,7 @@ internal fun SyncProgressPanel(
     initiallyExpanded: Boolean = false,
 ) {
     val colors = AppColors.current
-    val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fraction = uploadBatchFraction(done, total, events)
     val pct = (fraction * 100).toInt()
     val animFraction by animateFloatAsState(
         targetValue = fraction,

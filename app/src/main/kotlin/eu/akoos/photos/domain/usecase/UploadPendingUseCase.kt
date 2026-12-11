@@ -1248,7 +1248,7 @@ class UploadPendingUseCase @Inject constructor(
                 eu.akoos.photos.data.repository.drive.UploadPhase,
                 Long,
                 Long,
-            ) -> Unit = { phase, doneBytes, _ ->
+            ) -> Unit = { phase, doneBytes, totalBytes ->
                 val nowMs = System.currentTimeMillis()
                 val prev = lastEmitMsByPhase.get()
                 val phaseChanged = lastPhase.getAndSet(phase) != phase
@@ -1267,6 +1267,7 @@ class UploadPendingUseCase @Inject constructor(
                             status = statusForUi,
                             doneIdx = finishedCount.get(),
                             totalCount = totalCount,
+                            sizeBytes = totalBytes,
                             doneBytes = doneBytes,
                         )
                     )
