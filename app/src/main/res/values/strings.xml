@@ -1218,6 +1218,8 @@
     <string name="settings_amoled_black">Pure black (AMOLED)</string>
     <string name="settings_liquid_glass">Liquid glass</string>
     <string name="settings_liquid_glass_desc">Menus, page headers, drawers and the photo viewer\'s controls blur what is under them. Still in progress, not on every screen yet</string>
+    <string name="settings_seasonal_logo">Seasonal logo</string>
+    <string name="settings_seasonal_logo_desc">Show a festive app logo inside the app during holidays</string>
     <string name="settings_tint_cloud">Accent-tinted cloud badges</string>
 
     <!-- Language -->
@@ -3228,6 +3230,7 @@
     <string name="app_icon_black">Black</string>
     <string name="app_icon_white">White</string>
     <string name="app_icon_silver">Silver</string>
+    <string name="app_icon_santa">Christmas</string>
     <string name="app_icon_label_clock">Clock</string>
     <string name="app_icon_label_calculator">Calculator</string>
     <string name="app_icon_label_notes">Notes</string>

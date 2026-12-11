@@ -81,8 +81,8 @@ class AppIconManagerTest {
     }
 
     @Test
-    fun there_are_sixteen_icons_three_of_them_disguises() {
-        assertEquals(16, AppIcon.entries.size)
+    fun there_are_seventeen_icons_three_of_them_disguises() {
+        assertEquals(17, AppIcon.entries.size)
         assertEquals(listOf(AppIcon.CLOCK, AppIcon.CALCULATOR, AppIcon.NOTES), AppIcon.disguises)
         assertEquals(AppIcon.entries.size, AppIcon.entries.map { it.aliasName }.toSet().size)
     }

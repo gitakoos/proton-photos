@@ -1132,6 +1132,7 @@ class SettingsViewModel @Inject constructor(
                     palette = ThemePalette.fromKey(migratedPrefs[SettingsKeys.THEME_PALETTE]),
                     amoledBlack = migratedPrefs[SettingsKeys.AMOLED_BLACK] ?: false,
                     liquidGlass = migratedPrefs[SettingsKeys.LIQUID_GLASS] ?: false,
+                    seasonalLogo = migratedPrefs[SettingsKeys.SEASONAL_LOGO] ?: true,
                     tintCloudWithAccent = migratedPrefs[SettingsKeys.TINT_CLOUD_WITH_ACCENT] ?: false,
                     gifAutoplayGrid = migratedPrefs[SettingsKeys.GIF_AUTOPLAY_GRID] ?: false,
                     gifAutoplayCovers = migratedPrefs[SettingsKeys.GIF_AUTOPLAY_COVERS] ?: false,
@@ -1406,6 +1407,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.LIQUID_GLASS] = enabled }
             _uiState.update { it.copy(liquidGlass = enabled) }
+        }
+    }
+
+    fun setSeasonalLogo(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.SEASONAL_LOGO] = enabled }
+            _uiState.update { it.copy(seasonalLogo = enabled) }
         }
     }
 

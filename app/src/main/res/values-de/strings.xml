@@ -592,6 +592,8 @@
     <string name="settings_amoled_black">Reines Schwarz (AMOLED)</string>
     <string name="settings_liquid_glass">Liquid Glass</string>
     <string name="settings_liquid_glass_desc">Menüs, Seitenköpfe, Leisten und die Bedienelemente der Fotoansicht zeichnen den Inhalt darunter weich. Noch in Arbeit, noch nicht auf jedem Bildschirm</string>
+    <string name="settings_seasonal_logo">Saisonales Logo</string>
+    <string name="settings_seasonal_logo_desc">Zeigt an Feiertagen ein festliches App-Logo in der App</string>
     <string name="settings_tint_cloud">Cloud-Symbole in Akzentfarbe</string>
     <string name="settings_gif_autoplay_grid">GIFs in Rastern abspielen</string>
     <string name="settings_gif_autoplay_covers">GIF-Albumcover abspielen</string>
@@ -3191,6 +3193,7 @@
     <string name="app_icon_black">Schwarz</string>
     <string name="app_icon_white">Weiß</string>
     <string name="app_icon_silver">Silber</string>
+    <string name="app_icon_santa">Weihnachten</string>
     <string name="app_icon_label_clock">Uhr</string>
     <string name="app_icon_label_calculator">Rechner</string>
     <string name="app_icon_label_notes">Notizen</string>

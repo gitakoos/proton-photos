@@ -596,6 +596,8 @@
     <string name="settings_amoled_black">Negro puro (AMOLED)</string>
     <string name="settings_liquid_glass">Cristal líquido</string>
     <string name="settings_liquid_glass_desc">Los menús, las cabeceras, los paneles y los controles del visor desenfocan lo que hay debajo. Todavía en desarrollo, aún no está en todas las pantallas</string>
+    <string name="settings_seasonal_logo">Logotipo de temporada</string>
+    <string name="settings_seasonal_logo_desc">Muestra un logotipo festivo dentro de la aplicación durante las fiestas</string>
     <string name="settings_tint_cloud">Insignias de nube con color de acento</string>
     <string name="settings_gif_autoplay_grid">Reproducir GIF en las cuadrículas</string>
     <string name="settings_gif_autoplay_covers">Reproducir portadas de álbum GIF</string>
@@ -3238,6 +3240,7 @@
     <string name="app_icon_black">Negro</string>
     <string name="app_icon_white">Blanco</string>
     <string name="app_icon_silver">Plata</string>
+    <string name="app_icon_santa">Navidad</string>
     <string name="app_icon_label_clock">Reloj</string>
     <string name="app_icon_label_calculator">Calculadora</string>
     <string name="app_icon_label_notes">Notas</string>

@@ -787,6 +787,8 @@
     <string name="settings_amoled_black">Czysta czerń (AMOLED)</string>
     <string name="settings_liquid_glass">Płynne szkło</string>
     <string name="settings_liquid_glass_desc">Menu, nagłówki, panele i przyciski przeglądarki zdjęć rozmywają to, co jest pod nimi. Wciąż w przygotowaniu, jeszcze nie na każdym ekranie</string>
+    <string name="settings_seasonal_logo">Logo sezonowe</string>
+    <string name="settings_seasonal_logo_desc">Pokazuje świąteczne logo w aplikacji w okresie świąt</string>
     <string name="settings_tint_cloud">Odznaki chmury w kolorze akcentu</string>
     <string name="settings_gif_autoplay_grid">Odtwarzaj GIF-y w siatkach</string>
     <string name="settings_gif_autoplay_covers">Odtwarzaj okładki albumów GIF</string>
@@ -3348,6 +3350,7 @@
     <string name="app_icon_black">Czarny</string>
     <string name="app_icon_white">Biały</string>
     <string name="app_icon_silver">Srebrny</string>
+    <string name="app_icon_santa">Święta</string>
     <string name="app_icon_label_clock">Zegar</string>
     <string name="app_icon_label_calculator">Kalkulator</string>
     <string name="app_icon_label_notes">Notatki</string>

@@ -237,6 +237,9 @@ object SettingsKeys {
      *  default, and only offered on Android 12 and newer. */
     val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
 
+    /** The festive app logo inside the app during a holiday season. Absent means on. */
+    val SEASONAL_LOGO = booleanPreferencesKey("seasonal_logo")
+
     /** When true, the green "backed up" cloud badges are tinted with the palette accent colour instead of
      *  the fixed green. Off by default, so the badges stay green unless the user turns it on. */
     val TINT_CLOUD_WITH_ACCENT = booleanPreferencesKey("tint_cloud_with_accent")

@@ -615,6 +615,8 @@
     <string name="settings_amoled_black">Tiszta fekete (AMOLED)</string>
     <string name="settings_liquid_glass">Liquid glass</string>
     <string name="settings_liquid_glass_desc">A menük, az oldalfejlécek, a lenyíló lapok és a fotónézegető gombjai elmossák a mögöttük lévő tartalmat. Még fejlesztés alatt, nem minden képernyőn működik</string>
+    <string name="settings_seasonal_logo">Ünnepi logó</string>
+    <string name="settings_seasonal_logo_desc">Ünnepek idején ünnepi logó jelenik meg az alkalmazásban</string>
     <string name="settings_tint_cloud">Felhő jelvények a paletta színével</string>
     <string name="settings_gif_autoplay_grid">GIF-ek lejátszása a rácsokban</string>
     <string name="settings_gif_autoplay_covers">GIF album borítók lejátszása</string>
@@ -3190,6 +3192,7 @@
     <string name="app_icon_black">Fekete</string>
     <string name="app_icon_white">Fehér</string>
     <string name="app_icon_silver">Ezüst</string>
+    <string name="app_icon_santa">Karácsony</string>
     <string name="app_icon_label_clock">Óra</string>
     <string name="app_icon_label_calculator">Számológép</string>
     <string name="app_icon_label_notes">Jegyzetek</string>

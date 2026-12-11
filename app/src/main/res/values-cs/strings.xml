@@ -787,6 +787,8 @@
     <string name="settings_amoled_black">Čistá černá (AMOLED)</string>
     <string name="settings_liquid_glass">Tekuté sklo</string>
     <string name="settings_liquid_glass_desc">Nabídky, záhlaví, panely a ovládací prvky prohlížeče rozmazávají to, co je pod nimi. Stále se na tom pracuje, zatím není na každé obrazovce</string>
+    <string name="settings_seasonal_logo">Sezónní logo</string>
+    <string name="settings_seasonal_logo_desc">Během svátků zobrazuje v aplikaci sváteční logo</string>
     <string name="settings_tint_cloud">Odznaky cloudu v barvě akcentu</string>
     <string name="settings_gif_autoplay_grid">Přehrávat GIFy v mřížkách</string>
     <string name="settings_gif_autoplay_covers">Přehrávat GIF obaly alb</string>
@@ -3354,6 +3356,7 @@
     <string name="app_icon_black">Černá</string>
     <string name="app_icon_white">Bílá</string>
     <string name="app_icon_silver">Stříbrná</string>
+    <string name="app_icon_santa">Vánoce</string>
     <string name="app_icon_label_clock">Hodiny</string>
     <string name="app_icon_label_calculator">Kalkulačka</string>
     <string name="app_icon_label_notes">Poznámky</string>

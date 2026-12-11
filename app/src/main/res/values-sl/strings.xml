@@ -788,6 +788,8 @@
     <string name="settings_amoled_black">Čisto črna (AMOLED)</string>
     <string name="settings_liquid_glass">Tekoče steklo</string>
     <string name="settings_liquid_glass_desc">Meniji, glave strani, plošče in kontrolniki pregledovalnika zameglijo, kar je pod njimi. Še v razvoju, še ni na vsakem zaslonu</string>
+    <string name="settings_seasonal_logo">Sezonski logotip</string>
+    <string name="settings_seasonal_logo_desc">Med prazniki v aplikaciji prikaže praznični logotip</string>
     <string name="settings_tint_cloud">Oznake oblaka v poudarni barvi</string>
     <string name="settings_gif_autoplay_grid">Predvajajte GIF-e v mrežah</string>
     <string name="settings_gif_autoplay_covers">Predvajajte GIF ovitke albumov</string>
@@ -3348,6 +3350,7 @@
     <string name="app_icon_black">Črna</string>
     <string name="app_icon_white">Bela</string>
     <string name="app_icon_silver">Srebrna</string>
+    <string name="app_icon_santa">Božič</string>
     <string name="app_icon_label_clock">Ura</string>
     <string name="app_icon_label_calculator">Računalo</string>
     <string name="app_icon_label_notes">Zapiski</string>

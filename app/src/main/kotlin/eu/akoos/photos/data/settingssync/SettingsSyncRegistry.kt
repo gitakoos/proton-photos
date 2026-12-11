@@ -232,6 +232,7 @@ internal object SettingsSyncRegistry {
         word("appearance.theme", SettingsScope.SHARED, SettingsKeys.THEME_MODE, THEMES),
         word("appearance.palette", SettingsScope.SHARED, SettingsKeys.THEME_PALETTE, PALETTES),
         bool("appearance.amoled", SettingsScope.SHARED, SettingsKeys.AMOLED_BLACK),
+        bool("appearance.seasonalLogo", SettingsScope.SHARED, SettingsKeys.SEASONAL_LOGO),
         bool("albums.hidePhotosInAlbums", SettingsScope.SHARED, SettingsKeys.HIDE_PHOTOS_IN_ALBUMS),
         ordinalWord("albums.sortMode", SettingsScope.SHARED, SettingsKeys.ALBUMS_SORT_MODE, ALBUM_SORT_WORDS),
         orderedIds("albums.order", SettingsScope.SHARED, SettingsKeys.ALBUMS_CUSTOM_ORDER),

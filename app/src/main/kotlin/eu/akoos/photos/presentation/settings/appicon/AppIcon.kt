@@ -60,7 +60,8 @@ enum class AppIcon(
     ROSE("rose", "eu.akoos.photos.IconRose", R.string.app_name, R.string.palette_rose, R.mipmap.ic_launcher_rose, Group.Variant),
     MINT("mint", "eu.akoos.photos.IconMint", R.string.app_name, R.string.palette_mint, R.mipmap.ic_launcher_mint, Group.Variant),
     GOLD("gold", "eu.akoos.photos.IconGold", R.string.app_name, R.string.palette_gold, R.mipmap.ic_launcher_gold, Group.Variant),
-    RUBY("ruby", "eu.akoos.photos.IconRuby", R.string.app_name, R.string.palette_ruby, R.mipmap.ic_launcher_ruby, Group.Variant);
+    RUBY("ruby", "eu.akoos.photos.IconRuby", R.string.app_name, R.string.palette_ruby, R.mipmap.ic_launcher_ruby, Group.Variant),
+    SANTA("santa", "eu.akoos.photos.IconSanta", R.string.app_name, R.string.app_icon_santa, R.mipmap.ic_launcher_santa, Group.Variant);
 
     enum class Group { Disguise, Variant }
 

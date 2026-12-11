@@ -254,6 +254,16 @@ fun ThemeSettingsScreen(
             )
         }
 
+        Spacer(Modifier.height(20.dp))
+        SettingsCard {
+            ToggleRow(
+                label = stringResource(R.string.settings_seasonal_logo),
+                description = stringResource(R.string.settings_seasonal_logo_desc),
+                checked = state.seasonalLogo,
+                onCheckedChange = { viewModel.setSeasonalLogo(it) },
+            )
+        }
+
         // Frosted pills blur a layer of the screen, which Android 11 and older cannot do.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             Spacer(Modifier.height(20.dp))

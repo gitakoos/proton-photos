@@ -61,6 +61,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkManager
 import dagger.hilt.android.AndroidEntryPoint
 import eu.akoos.photos.presentation.common.LocalLiquidGlass
+import eu.akoos.photos.presentation.common.LocalSeasonalLogo
 import eu.akoos.photos.presentation.common.LocalRootGlass
 import eu.akoos.photos.presentation.common.glassSource
 import eu.akoos.photos.presentation.common.rememberGlassBackdrop
@@ -550,6 +551,11 @@ class MainHostActivity : AppCompatActivity() {
             }
             val liquidGlass by liquidGlassFlow.collectAsState(initial = false)
 
+            val seasonalLogoFlow = remember {
+                settingsDataStore.data.map { it[SettingsKeys.SEASONAL_LOGO] != false }
+            }
+            val seasonalLogo by seasonalLogoFlow.collectAsState(initial = true)
+
             // Tint the green "backed up" cloud badges with the palette accent - DataStore-backed, live.
             val tintCloudFlow = remember {
                 settingsDataStore.data.map { it[SettingsKeys.TINT_CLOUD_WITH_ACCENT] == true }
@@ -614,6 +620,7 @@ class MainHostActivity : AppCompatActivity() {
                       LocalStaticImageLoader provides staticImageLoader,
                       LocalIs24Hour provides is24Hour,
                       LocalLiquidGlass provides liquidGlass,
+                      LocalSeasonalLogo provides seasonalLogo,
                   ) {
                     val forceUpdateFlow = remember {
                         settingsDataStore.data.map { it[FORCE_UPDATE_REQUIRED] == true }
