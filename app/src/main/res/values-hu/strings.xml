@@ -1296,6 +1296,12 @@
     <string name="drive_backup_turn_on_title">Bekapcsolod a mentést a Proton Drive-ra?</string>
     <string name="drive_backup_turn_on_msg">Egy másik telefonon ehhez Photos for Proton 2.6.0 vagy újabb kell, a gépen pedig Photos for Proton desktop 1.3.0 vagy újabb. Egy régebbi verzió békén hagyja, amit ez a telefon ment, és a saját adatait úgy tartja meg, ahogy vannak.</string>
     <string name="drive_backup_turn_on">Bekapcsolás</string>
+    <string name="drive_backup_prompt_title">Bekapcsolod a mentést a Proton Drive-ra?</string>
+    <string name="drive_backup_prompt_faces">Az arccsoportok és a nevek</string>
+    <string name="drive_backup_prompt_search">A keresési index és a fotókon talált szöveg</string>
+    <string name="drive_backup_prompt_rest">A címkék, a rejtett elemek és a beállítások</string>
+    <string name="drive_backup_prompt_note">Titkosítva, csak a saját Drive-odon. A Beállításokban kikapcsolhatod.</string>
+    <string name="drive_backup_prompt_not_now">Most nem</string>
     <string name="drive_copies_row">Mentések a Drive-on</string>
     <string name="drive_copies_row_desc">Melyik eszköz mit és mikor mentett</string>
     <string name="drive_copies_this_device">Ez a telefon</string>

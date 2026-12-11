@@ -133,6 +133,8 @@ import eu.akoos.photos.presentation.gifmaker.GifMakerScreen
 import eu.akoos.photos.presentation.metadata.MetadataEditorScreen
 import eu.akoos.photos.presentation.onboarding.OnboardingScreen
 import eu.akoos.photos.presentation.settings.AboutScreen
+import eu.akoos.photos.presentation.settings.DriveBackupPrompt
+import eu.akoos.photos.presentation.settings.DriveBackupPromptViewModel
 import eu.akoos.photos.presentation.whatsnew.ThankYouDialog
 import eu.akoos.photos.presentation.whatsnew.ThankYouViewModel
 import eu.akoos.photos.presentation.settings.AccountScreen
@@ -452,6 +454,8 @@ fun NavGraph(
     // screen's hidden preview trigger, so either place can raise the dialog rendered here at the root.
     val thankYouVm: ThankYouViewModel = hiltViewModel()
     val thanksVisible by thankYouVm.visible.collectAsStateWithLifecycle()
+    val driveBackupPromptVm: DriveBackupPromptViewModel = hiltViewModel()
+    val driveBackupPromptItems by driveBackupPromptVm.items.collectAsStateWithLifecycle()
     // A dialog raised on its own opens above the app lock, so the thank-you waits for the unlock.
     val appLock = LocalAppLock.current
     // Which map the entry points open: false (default) = the modern world map, true = the classic OSM map.
@@ -808,7 +812,12 @@ fun NavGraph(
             // the button, the arrow and its own BackHandler, so every exit settles the gate. Without
             // that handler a system back popped this composable here instead, leaving the version
             // unseen and the screen due again on the next launch.
-            WhatsNewScreen(onDone = { navController.popBackStack() })
+            WhatsNewScreen(
+                onDone = {
+                    navController.popBackStack()
+                    driveBackupPromptVm.afterWhatsNew()
+                },
+            )
         }
 
         composable(Screen.WhatsNewHistory.route) {
@@ -2438,6 +2447,10 @@ fun NavGraph(
                     runCatching { navContext.startActivity(intent) }
                 },
             )
+        }
+
+        driveBackupPromptItems?.let { items ->
+            if (!appLock.isLocked) DriveBackupPrompt(items, onAnswer = driveBackupPromptVm::answer)
         }
 
         // One app-wide undo bar: any screen's reversible action shows here, over whatever route is

@@ -1273,6 +1273,12 @@
     <string name="drive_backup_turn_on_title">Sicherung auf Proton Drive einschalten?</string>
     <string name="drive_backup_turn_on_msg">Auf einem anderen Telefon braucht das Photos for Proton 2.6.0 oder neuer und auf einem Computer Photos for Proton desktop 1.3.0 oder neuer. Eine ältere Version lässt in Ruhe, was dieses Telefon sichert, und behält ihre eigenen Daten, wie sie sind.</string>
     <string name="drive_backup_turn_on">Einschalten</string>
+    <string name="drive_backup_prompt_title">Auf Proton Drive sichern?</string>
+    <string name="drive_backup_prompt_faces">Gesichtsgruppen und Namen</string>
+    <string name="drive_backup_prompt_search">Der Suchindex und der Text auf Fotos</string>
+    <string name="drive_backup_prompt_rest">Labels, ausgeblendete Elemente und Einstellungen</string>
+    <string name="drive_backup_prompt_note">Verschlüsselt und nur auf deinem eigenen Drive. In den Einstellungen kannst du es ausschalten.</string>
+    <string name="drive_backup_prompt_not_now">Nicht jetzt</string>
     <string name="drive_copies_row">Sicherungen auf Drive</string>
     <string name="drive_copies_row_desc">Welches Gerät was wann gesichert hat</string>
     <string name="drive_copies_this_device">Dieses Telefon</string>

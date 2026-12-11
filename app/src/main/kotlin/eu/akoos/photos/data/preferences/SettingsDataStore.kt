@@ -982,6 +982,9 @@ object SettingsKeys {
     /** Set once the older per-kind automatic saves were folded into the automatic Drive backup. */
     val SHARED_BACKUP_AUTOSAVE_FOLDED = booleanPreferencesKey("shared_backup_autosave_folded")
 
+    /** Set once the user answered the question after What's New whether to turn on the backup to Drive; device-wide. */
+    val SHARED_BACKUP_PROMPTED = booleanPreferencesKey("shared_backup_prompted")
+
     // Favorites — stores URIs (local) or linkIds (cloud) of favorited photos
     val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
 

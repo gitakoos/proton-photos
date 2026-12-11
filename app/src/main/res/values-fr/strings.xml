@@ -1275,6 +1275,12 @@
     <string name="drive_backup_turn_on_title">Activer la sauvegarde sur Proton Drive ?</string>
     <string name="drive_backup_turn_on_msg">Sur un autre téléphone, il faut Photos for Proton 2.6.0 ou ultérieur, et sur un ordinateur Photos for Proton desktop 1.3.0 ou ultérieur. Une version plus ancienne laisse de côté ce que ce téléphone sauvegarde et garde ses propres données telles quelles.</string>
     <string name="drive_backup_turn_on">Activer</string>
+    <string name="drive_backup_prompt_title">Sauvegarder sur Proton Drive ?</string>
+    <string name="drive_backup_prompt_faces">Les groupes de visages et les noms</string>
+    <string name="drive_backup_prompt_search">L\'index de recherche et le texte trouvé sur les photos</string>
+    <string name="drive_backup_prompt_rest">Les libellés, les éléments masqués et les réglages</string>
+    <string name="drive_backup_prompt_note">Chiffré, et uniquement sur votre propre Drive. Vous pouvez le désactiver dans les Réglages.</string>
+    <string name="drive_backup_prompt_not_now">Pas maintenant</string>
     <string name="drive_copies_row">Sauvegardes sur Drive</string>
     <string name="drive_copies_row_desc">Quel appareil a sauvegardé quoi, et quand</string>
     <string name="drive_copies_this_device">Ce téléphone</string>
