@@ -27,6 +27,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,7 +66,32 @@ class UndecodableVideoTest {
 
     @Test
     fun `a video track beyond the decoder's stated limits is still tried`() {
-        assertFalse(hasUndecodableVideo(tracks(group(MimeTypes.VIDEO_H265, C.FORMAT_EXCEEDS_CAPABILITIES))))
+        assertFalse(hasUndecodableVideo(tracks(group(MimeTypes.VIDEO_H265, C.FORMAT_EXCEEDS_CAPABILITIES)), profileReadable = { true }))
+    }
+
+    @Test
+    fun `a video track whose profile no decoder lists is unplayable`() {
+        assertTrue(hasUndecodableVideo(tracks(group(MimeTypes.VIDEO_H264, C.FORMAT_EXCEEDS_CAPABILITIES)), profileReadable = { false }))
+    }
+
+    @Test
+    fun `a fully supported track is never held to the profile check`() {
+        assertFalse(hasUndecodableVideo(tracks(group(MimeTypes.VIDEO_H264, C.FORMAT_HANDLED)), profileReadable = { false }))
+    }
+
+    @Test
+    fun `the profile check reads the track's own format`() {
+        val seen = mutableListOf<String?>()
+        val track = Tracks.Group(
+            TrackGroup(Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setCodecs("avc1.F4001E").build()),
+            false,
+            intArrayOf(C.FORMAT_EXCEEDS_CAPABILITIES),
+            booleanArrayOf(false),
+        )
+
+        hasUndecodableVideo(tracks(track), profileReadable = { seen += it.codecs; true })
+
+        assertEquals(listOf<String?>("avc1.F4001E"), seen)
     }
 
     @Test

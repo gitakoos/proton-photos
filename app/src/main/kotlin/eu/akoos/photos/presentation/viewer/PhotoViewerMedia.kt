@@ -151,11 +151,33 @@ private fun displaySizeOf(v: androidx.media3.common.VideoSize): IntSize {
 /** Whether a video page offers its play pill and frame scrubber: never once it shows that the video cannot play. */
 internal fun offersVideoControls(isVideo: Boolean, unplayable: Boolean): Boolean = isVideo && !unplayable
 
-/** True when [tracks] hold a picture no decoder here reads; one beyond the advertised limits still counts as readable. */
-internal fun hasUndecodableVideo(tracks: androidx.media3.common.Tracks): Boolean {
+/** True when [tracks] hold a picture no decoder here reads; beyond the stated limits counts as readable unless its profile is unknown to every decoder. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun hasUndecodableVideo(
+    tracks: androidx.media3.common.Tracks,
+    profileReadable: (androidx.media3.common.Format) -> Boolean = ::someDecoderListsProfile,
+): Boolean {
     val video = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
-    return video.isNotEmpty() && video.none { it.isSupported(/* allowExceedsCapabilities= */ true) }
+    return video.isNotEmpty() && video.none { group ->
+        (0 until group.length).any { i ->
+            when (group.getTrackSupport(i)) {
+                androidx.media3.common.C.FORMAT_HANDLED -> true
+                androidx.media3.common.C.FORMAT_EXCEEDS_CAPABILITIES -> profileReadable(group.getTrackFormat(i))
+                else -> false
+            }
+        }
+    }
 }
+
+/** Whether a decoder here lists the codec profile [format] names (High 4:4:4 decodes to garbage where none does); true when it cannot tell. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun someDecoderListsProfile(format: androidx.media3.common.Format): Boolean = runCatching {
+    val mime = format.sampleMimeType ?: return@runCatching true
+    val profile = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getCodecProfileAndLevel(format)?.first
+        ?: return@runCatching true
+    val decoders = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(mime, false, false)
+    decoders.isEmpty() || decoders.any { d -> d.capabilities?.profileLevels?.any { it.profile == profile } ?: true }
+}.getOrDefault(true)
 
 /** True when a layout gave the video surface a non-empty size it did not have before. */
 internal fun surfaceGainedSize(oldWidth: Int, oldHeight: Int, newWidth: Int, newHeight: Int): Boolean =
