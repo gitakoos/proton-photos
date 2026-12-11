@@ -3413,4 +3413,20 @@
         <item quantity="other">Pominięto %1$d pliku: to nie zdjęcia ani filmy</item>
     </plurals>
     <string name="import_nothing_found">Nie znaleziono tam zdjęć ani filmów, więc nic nie zostało przesłane.</string>
+    <string name="video_tracks">Dźwięk i napisy</string>
+    <string name="video_tracks_audio">Dźwięk</string>
+    <string name="video_tracks_subtitles">Napisy</string>
+    <string name="video_tracks_size">Rozmiar napisów</string>
+    <string name="video_tracks_off">Wyłączone</string>
+    <string name="video_tracks_load">Wczytaj plik z napisami…</string>
+    <string name="video_tracks_small">Mały</string>
+    <string name="video_tracks_medium">Średni</string>
+    <string name="video_tracks_large">Duży</string>
+    <string name="video_track_failed">Nie można odtworzyć tej ścieżki</string>
+    <string name="video_tracks_in_video">W filmie</string>
+    <string name="video_tracks_beside">Obok filmu</string>
+    <string name="video_tracks_forced">%1$s (wymuszone)</string>
+    <string name="video_tracks_numbered">Ścieżka %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

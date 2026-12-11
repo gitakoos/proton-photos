@@ -3301,4 +3301,20 @@
         <item quantity="other">%1$d archivos omitidos: no son fotos ni vídeos</item>
     </plurals>
     <string name="import_nothing_found">No se encontraron fotos ni vídeos ahí, así que no se subió nada.</string>
+    <string name="video_tracks">Audio y subtítulos</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Subtítulos</string>
+    <string name="video_tracks_size">Tamaño de los subtítulos</string>
+    <string name="video_tracks_off">Desactivados</string>
+    <string name="video_tracks_load">Cargar archivo de subtítulos…</string>
+    <string name="video_tracks_small">Pequeño</string>
+    <string name="video_tracks_medium">Mediano</string>
+    <string name="video_tracks_large">Grande</string>
+    <string name="video_track_failed">No se puede reproducir esta pista</string>
+    <string name="video_tracks_in_video">En el vídeo</string>
+    <string name="video_tracks_beside">Junto al vídeo</string>
+    <string name="video_tracks_forced">%1$s (forzados)</string>
+    <string name="video_tracks_numbered">Pista %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">estéreo</string>
 </resources>

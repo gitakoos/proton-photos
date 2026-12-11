@@ -46,6 +46,8 @@ enum class CompressionSkipReason {
     CODEC_UNAVAILABLE,
     /** HDR that this Android version can neither keep nor tone-map to SDR. */
     HDR_UNSUPPORTED,
+    /** More than one sound track or any subtitle track, which a compressed copy would drop. */
+    TRACKS,
 }
 
 /** How a compression attempt ended. [FELL_BACK] means compressed, but with another codec than asked for. */

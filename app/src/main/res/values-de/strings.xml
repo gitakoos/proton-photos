@@ -3254,4 +3254,20 @@
         <item quantity="other">%1$d Dateien übersprungen: kein Foto oder Video</item>
     </plurals>
     <string name="import_nothing_found">Dort wurden keine Fotos oder Videos gefunden, daher wurde nichts hochgeladen.</string>
+    <string name="video_tracks">Audio und Untertitel</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Untertitel</string>
+    <string name="video_tracks_size">Untertitelgröße</string>
+    <string name="video_tracks_off">Aus</string>
+    <string name="video_tracks_load">Untertiteldatei laden…</string>
+    <string name="video_tracks_small">Klein</string>
+    <string name="video_tracks_medium">Mittel</string>
+    <string name="video_tracks_large">Groß</string>
+    <string name="video_track_failed">Diese Spur kann nicht abgespielt werden</string>
+    <string name="video_tracks_in_video">Im Video</string>
+    <string name="video_tracks_beside">Neben dem Video</string>
+    <string name="video_tracks_forced">%1$s (erzwungen)</string>
+    <string name="video_tracks_numbered">Spur %1$d</string>
+    <string name="video_tracks_mono">Mono</string>
+    <string name="video_tracks_stereo">Stereo</string>
 </resources>

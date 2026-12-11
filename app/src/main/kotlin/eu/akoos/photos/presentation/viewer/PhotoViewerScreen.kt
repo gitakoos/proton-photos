@@ -950,6 +950,7 @@ fun PhotoViewerScreen(
     // Video state — reset when page changes
     var videoStarted  by remember { mutableStateOf(false) }
     var currentPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var currentTracks by remember { mutableStateOf<VideoTracksState?>(null) }
     var isVideoPlaying by remember { mutableStateOf(false) }
     // Flipped true the instant a back is initiated, BEFORE the pop animation runs, so the live
     // PlayerView surface is torn out of the composition immediately and the already-drawn
@@ -1983,6 +1984,7 @@ fun PhotoViewerScreen(
                                     // fresh prepare() against the freshly-written bytes.
                                     reloadKey = editedAt,
                                     onPlayerReady = { currentPlayer = it },
+                                    onTracks = { currentTracks = it },
                                     // The frame size the face tags letterbox to; a still uses its decoded
                                     // size, a video reports its own here.
                                     onVideoSize = { videoFrameSize = it },
@@ -3029,6 +3031,7 @@ fun PhotoViewerScreen(
                             onScrubbingChange = { isScrubbing = it },
                             onPlay       = { videoStarted = true },
                             modifier     = Modifier.weight(1f),
+                            tracks       = currentTracks?.takeIf { it.player === currentPlayer },
                         )
                         Spacer(Modifier.width(12.dp))
                     }
@@ -3039,6 +3042,7 @@ fun PhotoViewerScreen(
                         isScrubbing  = isScrubbing,
                         onScrubbingChange = { isScrubbing = it },
                         onPlay       = { videoStarted = true },
+                        tracks       = currentTracks?.takeIf { it.player === currentPlayer },
                     )
                 }
             }

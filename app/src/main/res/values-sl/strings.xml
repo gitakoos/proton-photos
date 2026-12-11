@@ -3413,4 +3413,20 @@
         <item quantity="other">%1$d datotek preskočenih: niso fotografije ali videi</item>
     </plurals>
     <string name="import_nothing_found">Tam ni bilo fotografij ali videoposnetkov, zato ni bilo nič naloženo.</string>
+    <string name="video_tracks">Zvok in podnapisi</string>
+    <string name="video_tracks_audio">Zvok</string>
+    <string name="video_tracks_subtitles">Podnapisi</string>
+    <string name="video_tracks_size">Velikost podnapisov</string>
+    <string name="video_tracks_off">Izklopljeno</string>
+    <string name="video_tracks_load">Naloži datoteko s podnapisi…</string>
+    <string name="video_tracks_small">Majhna</string>
+    <string name="video_tracks_medium">Srednja</string>
+    <string name="video_tracks_large">Velika</string>
+    <string name="video_track_failed">Te sledi ni mogoče predvajati</string>
+    <string name="video_tracks_in_video">V videu</string>
+    <string name="video_tracks_beside">Ob videu</string>
+    <string name="video_tracks_forced">%1$s (vsiljeni)</string>
+    <string name="video_tracks_numbered">Sled %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

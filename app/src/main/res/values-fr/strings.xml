@@ -3258,4 +3258,20 @@
         <item quantity="other">%1$d fichiers ignorés : ce ne sont pas des photos ou des vidéos</item>
     </plurals>
     <string name="import_nothing_found">Aucune photo ni vidéo n’a été trouvée à cet endroit, donc rien n’a été envoyé.</string>
+    <string name="video_tracks">Audio et sous-titres</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Sous-titres</string>
+    <string name="video_tracks_size">Taille des sous-titres</string>
+    <string name="video_tracks_off">Désactivés</string>
+    <string name="video_tracks_load">Charger un fichier de sous-titres…</string>
+    <string name="video_tracks_small">Petite</string>
+    <string name="video_tracks_medium">Moyenne</string>
+    <string name="video_tracks_large">Grande</string>
+    <string name="video_track_failed">Impossible de lire cette piste</string>
+    <string name="video_tracks_in_video">Dans la vidéo</string>
+    <string name="video_tracks_beside">À côté de la vidéo</string>
+    <string name="video_tracks_forced">%1$s (forcés)</string>
+    <string name="video_tracks_numbered">Piste %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stéréo</string>
 </resources>

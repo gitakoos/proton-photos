@@ -3419,4 +3419,20 @@
         <item quantity="other">%1$d souborů přeskočeno: nejsou to fotky ani videa</item>
     </plurals>
     <string name="import_nothing_found">Nenašly se tam žádné fotky ani videa, takže se nic nenahrálo.</string>
+    <string name="video_tracks">Zvuk a titulky</string>
+    <string name="video_tracks_audio">Zvuk</string>
+    <string name="video_tracks_subtitles">Titulky</string>
+    <string name="video_tracks_size">Velikost titulků</string>
+    <string name="video_tracks_off">Vypnuto</string>
+    <string name="video_tracks_load">Načíst soubor s titulky…</string>
+    <string name="video_tracks_small">Malé</string>
+    <string name="video_tracks_medium">Střední</string>
+    <string name="video_tracks_large">Velké</string>
+    <string name="video_track_failed">Tuto stopu nelze přehrát</string>
+    <string name="video_tracks_in_video">Ve videu</string>
+    <string name="video_tracks_beside">Vedle videa</string>
+    <string name="video_tracks_forced">%1$s (vynucené)</string>
+    <string name="video_tracks_numbered">Stopa %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

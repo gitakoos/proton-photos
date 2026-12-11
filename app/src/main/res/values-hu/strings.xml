@@ -3253,4 +3253,20 @@
         <item quantity="other">%1$d fájl kihagyva: nem fotó vagy videó</item>
     </plurals>
     <string name="import_nothing_found">Ott nem volt fotó vagy videó, így nem töltődött fel semmi.</string>
+    <string name="video_tracks">Hang és feliratok</string>
+    <string name="video_tracks_audio">Hang</string>
+    <string name="video_tracks_subtitles">Feliratok</string>
+    <string name="video_tracks_size">Feliratméret</string>
+    <string name="video_tracks_off">Ki</string>
+    <string name="video_tracks_load">Feliratfájl betöltése…</string>
+    <string name="video_tracks_small">Kicsi</string>
+    <string name="video_tracks_medium">Közepes</string>
+    <string name="video_tracks_large">Nagy</string>
+    <string name="video_track_failed">Ez a sáv nem játszható le</string>
+    <string name="video_tracks_in_video">A videóban</string>
+    <string name="video_tracks_beside">A videó mellett</string>
+    <string name="video_tracks_forced">%1$s (kényszerített)</string>
+    <string name="video_tracks_numbered">%1$d. sáv</string>
+    <string name="video_tracks_mono">monó</string>
+    <string name="video_tracks_stereo">sztereó</string>
 </resources>

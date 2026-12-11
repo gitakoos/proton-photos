@@ -3303,4 +3303,20 @@
         <item quantity="other">%1$d file saltati: non sono foto o video</item>
     </plurals>
     <string name="import_nothing_found">Lì non sono state trovate foto o video, quindi non è stato caricato nulla.</string>
+    <string name="video_tracks">Audio e sottotitoli</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Sottotitoli</string>
+    <string name="video_tracks_size">Dimensione dei sottotitoli</string>
+    <string name="video_tracks_off">Disattivati</string>
+    <string name="video_tracks_load">Carica file di sottotitoli…</string>
+    <string name="video_tracks_small">Piccola</string>
+    <string name="video_tracks_medium">Media</string>
+    <string name="video_tracks_large">Grande</string>
+    <string name="video_track_failed">Impossibile riprodurre questa traccia</string>
+    <string name="video_tracks_in_video">Nel video</string>
+    <string name="video_tracks_beside">Accanto al video</string>
+    <string name="video_tracks_forced">%1$s (forzati)</string>
+    <string name="video_tracks_numbered">Traccia %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

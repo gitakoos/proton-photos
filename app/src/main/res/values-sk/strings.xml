@@ -3420,4 +3420,20 @@
         <item quantity="other">%1$d súborov vynechaných: nie sú to fotky ani videá</item>
     </plurals>
     <string name="import_nothing_found">Nenašli sa tam žiadne fotky ani videá, takže sa nič nenahralo.</string>
+    <string name="video_tracks">Zvuk a titulky</string>
+    <string name="video_tracks_audio">Zvuk</string>
+    <string name="video_tracks_subtitles">Titulky</string>
+    <string name="video_tracks_size">Veľkosť titulkov</string>
+    <string name="video_tracks_off">Vypnuté</string>
+    <string name="video_tracks_load">Načítať súbor s titulkami…</string>
+    <string name="video_tracks_small">Malé</string>
+    <string name="video_tracks_medium">Stredné</string>
+    <string name="video_tracks_large">Veľké</string>
+    <string name="video_track_failed">Túto stopu nemožno prehrať</string>
+    <string name="video_tracks_in_video">Vo videu</string>
+    <string name="video_tracks_beside">Vedľa videa</string>
+    <string name="video_tracks_forced">%1$s (vynútené)</string>
+    <string name="video_tracks_numbered">Stopa %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

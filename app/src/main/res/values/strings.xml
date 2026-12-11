@@ -3293,4 +3293,20 @@
         <item quantity="other">%1$d files skipped: not a photo or video</item>
     </plurals>
     <string name="import_nothing_found">No photos or videos were found there, so nothing was uploaded.</string>
+    <string name="video_tracks">Audio and subtitles</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Subtitles</string>
+    <string name="video_tracks_size">Subtitle size</string>
+    <string name="video_tracks_off">Off</string>
+    <string name="video_tracks_load">Load subtitle file…</string>
+    <string name="video_tracks_small">Small</string>
+    <string name="video_tracks_medium">Medium</string>
+    <string name="video_tracks_large">Large</string>
+    <string name="video_track_failed">Can\'t play this track</string>
+    <string name="video_tracks_in_video">In the video</string>
+    <string name="video_tracks_beside">Next to the video</string>
+    <string name="video_tracks_forced">%1$s (forced)</string>
+    <string name="video_tracks_numbered">Track %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

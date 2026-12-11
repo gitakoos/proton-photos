@@ -3171,4 +3171,20 @@
         <item quantity="other">%1$d dosya atlandı: fotoğraf veya video değil</item>
     </plurals>
     <string name="import_nothing_found">Orada fotoğraf veya video bulunamadı, bu yüzden hiçbir şey yüklenmedi.</string>
+    <string name="video_tracks">Ses ve altyazılar</string>
+    <string name="video_tracks_audio">Ses</string>
+    <string name="video_tracks_subtitles">Altyazılar</string>
+    <string name="video_tracks_size">Altyazı boyutu</string>
+    <string name="video_tracks_off">Kapalı</string>
+    <string name="video_tracks_load">Altyazı dosyası yükle…</string>
+    <string name="video_tracks_small">Küçük</string>
+    <string name="video_tracks_medium">Orta</string>
+    <string name="video_tracks_large">Büyük</string>
+    <string name="video_track_failed">Bu parça oynatılamıyor</string>
+    <string name="video_tracks_in_video">Videoda</string>
+    <string name="video_tracks_beside">Videonun yanında</string>
+    <string name="video_tracks_forced">%1$s (zorunlu)</string>
+    <string name="video_tracks_numbered">Parça %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

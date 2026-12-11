@@ -3278,4 +3278,20 @@
         <item quantity="other">%1$d bestanden overgeslagen: geen foto of video</item>
     </plurals>
     <string name="import_nothing_found">Daar zijn geen foto\'s of video\'s gevonden, dus er is niets geüpload.</string>
+    <string name="video_tracks">Audio en ondertiteling</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Ondertiteling</string>
+    <string name="video_tracks_size">Grootte van ondertiteling</string>
+    <string name="video_tracks_off">Uit</string>
+    <string name="video_tracks_load">Ondertitelbestand laden…</string>
+    <string name="video_tracks_small">Klein</string>
+    <string name="video_tracks_medium">Middel</string>
+    <string name="video_tracks_large">Groot</string>
+    <string name="video_track_failed">Dit spoor kan niet worden afgespeeld</string>
+    <string name="video_tracks_in_video">In de video</string>
+    <string name="video_tracks_beside">Naast de video</string>
+    <string name="video_tracks_forced">%1$s (geforceerd)</string>
+    <string name="video_tracks_numbered">Spoor %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>
