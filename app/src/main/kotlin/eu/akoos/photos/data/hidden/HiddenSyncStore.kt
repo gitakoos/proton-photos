@@ -58,6 +58,10 @@ class HiddenSyncStore @Inject constructor(
     /** This device's hidden list with the times of each hide and unhide. */
     suspend fun load(): HiddenSyncState = stateOf(context.settingsDataStore.data.first())
 
+    suspend fun stampUntimedHides(nowMs: Long) {
+        context.settingsDataStore.edit { HiddenSyncTimes.stampUntimedHides(it, nowMs) }
+    }
+
     /**
      * Carries out [changes], the later changes another device's copy brought. Returns how many photos wait for the
      * timeline to hide them.

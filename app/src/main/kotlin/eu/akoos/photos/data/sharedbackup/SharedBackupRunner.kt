@@ -284,6 +284,7 @@ class SharedBackupRunner @Inject constructor(
         retake: Boolean = false,
         seen: Map<String, String> = emptyMap(),
     ): Boolean {
+        hidden.stampUntimedHides(System.currentTimeMillis())
         val applied = if (retake) emptyMap() else applied(userId, SharedBackupKind.HIDDEN)
         val copies = newerCopies(listing.hidden, HiddenDriveNaming::parse, ownDeviceId, applied, seen)
         if (copies.isEmpty()) return true
@@ -411,6 +412,7 @@ class SharedBackupRunner @Inject constructor(
 
     /** Writes this device's hidden list to Drive unless the copy there already holds it. Null when the write failed. */
     suspend fun saveHidden(userId: UserId, ownDeviceId: String, nowMs: Long): Boolean? {
+        hidden.stampUntimedHides(nowMs)
         val copy = HiddenCopyMerge.forDrive(hidden.load(), ownDeviceId, driveStore.deviceLabel, nowMs)
         if (copy.photos.isEmpty() && copy.albums.isEmpty()) return false
         val same = HiddenSnapshotCodec.encode(copy.copy(createdAtMillis = 0L))
