@@ -281,6 +281,8 @@ data class SettingsUiState(
     val uploadTotalCount: Int = 0,
     /** Files of the current batch that failed. They count toward [uploadDoneCount] too. */
     val uploadFailedCount: Int = 0,
+    /** The batch's done share over every phase of every file, weighted by size; null when no batch reported one. */
+    val uploadBatchFraction: Float? = null,
     /** Per-file status feed for the expandable list. Most recent activity last. */
     val uploadEvents: List<UploadEvent> = emptyList(),
     /** Running bytes-per-second for the current batch. Null when no batch is active
@@ -322,13 +324,11 @@ enum class UploadEventStatus {
     val inFlight: Boolean get() = this == Uploading || this == Compressing || this == Encrypting
 }
 
-/** The batch's done share: finished files plus the sent part of each file uploading now. */
-internal fun uploadBatchFraction(done: Int, total: Int, events: List<UploadEvent>): Float {
+/** The bar's share: the batch's own weighted share while it runs, else the finished files. */
+internal fun uploadBatchFraction(done: Int, total: Int, batchFraction: Float?): Float {
     if (total <= 0) return 0f
-    val moving = events.sumOf { e ->
-        if (e.status == UploadEventStatus.Uploading && e.sizeBytes > 0L) (e.doneBytes.toDouble() / e.sizeBytes).coerceIn(0.0, 1.0) else 0.0
-    }
-    return ((done + moving) / total).toFloat().coerceIn(0f, 1f)
+    if (done >= total) return 1f
+    return (batchFraction ?: (done.toFloat() / total)).coerceIn(0f, 1f)
 }
 
 /**

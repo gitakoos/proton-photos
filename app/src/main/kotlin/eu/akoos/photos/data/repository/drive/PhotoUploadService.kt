@@ -1361,6 +1361,7 @@ class PhotoUploadService @Inject constructor(
             thumbnails = thumbnails,
             sha1 = sha1,
             onProgress = onProgress?.let { report -> { done, total -> report(UploadPhase.Uploading, done, total) } },
+            onRead = onProgress?.let { report -> { read, total -> report(UploadPhase.Encrypting, read, total) } },
             matchingBefore = before,
         )
         val result = eu.akoos.photos.data.sdk.uploadRetryingAbort(

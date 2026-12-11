@@ -689,6 +689,7 @@ fun SettingsScreen(
                         total = displayTotal,
                         failed = state.uploadFailedCount,
                         events = state.uploadEvents,
+                        batchFraction = state.uploadBatchFraction,
                         bytesPerSecond = state.uploadBytesPerSecond,
                     )
                 }
@@ -2633,11 +2634,12 @@ internal fun SyncProgressPanel(
     total: Int,
     failed: Int,
     events: List<UploadEvent>,
+    batchFraction: Float?,
     bytesPerSecond: Long?,
     initiallyExpanded: Boolean = false,
 ) {
     val colors = AppColors.current
-    val fraction = uploadBatchFraction(done, total, events)
+    val fraction = uploadBatchFraction(done, total, batchFraction)
     val pct = (fraction * 100).toInt()
     val animFraction by animateFloatAsState(
         targetValue = fraction,

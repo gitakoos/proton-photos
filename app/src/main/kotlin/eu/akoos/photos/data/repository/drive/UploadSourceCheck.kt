@@ -70,7 +70,10 @@ internal fun requireSameContent(expectedSha1: String, actualSha1: String?) {
  * Passes a stream through while counting its bytes and hashing them with SHA-1, so an upload that hands
  * the stream to another reader still knows exactly which bytes left.
  */
-internal class Sha1CountingInputStream(input: InputStream) : FilterInputStream(input) {
+internal class Sha1CountingInputStream(
+    input: InputStream,
+    private val onCount: ((Long) -> Unit)? = null,
+) : FilterInputStream(input) {
     private val digest = MessageDigest.getInstance("SHA-1")
 
     /** Bytes read through so far. */
@@ -82,6 +85,7 @@ internal class Sha1CountingInputStream(input: InputStream) : FilterInputStream(i
         if (b >= 0) {
             digest.update(b.toByte())
             count++
+            onCount?.invoke(count)
         }
         return b
     }
@@ -91,6 +95,7 @@ internal class Sha1CountingInputStream(input: InputStream) : FilterInputStream(i
         if (n > 0) {
             digest.update(b, off, n)
             count += n
+            onCount?.invoke(count)
         }
         return n
     }

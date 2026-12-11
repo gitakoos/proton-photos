@@ -785,6 +785,7 @@ class SettingsViewModel @Inject constructor(
                             current.copy(
                                 uploadDoneCount = done,
                                 uploadTotalCount = total,
+                                uploadBatchFraction = null,
                                 uploadBytesPerSecond = null,
                                 uploadDeferReason = null,
                             )
@@ -795,6 +796,7 @@ class SettingsViewModel @Inject constructor(
                             current.copy(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
+                                uploadBatchFraction = evt.batchFraction ?: current.uploadBatchFraction,
                                 uploadEvents = current.uploadEvents.filter { it.uri != evt.uri },
                             )
                         }
@@ -903,6 +905,8 @@ class SettingsViewModel @Inject constructor(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
                                 uploadFailedCount = failedCount,
+                                uploadBatchFraction = evt.batchFraction
+                                    ?: current.uploadBatchFraction.takeUnless { isNewBatch },
                                 uploadEvents = nextEvents,
                                 uploadBytesPerSecond = bps,
                                 uploadDeferReason = null,
