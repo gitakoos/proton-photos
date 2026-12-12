@@ -167,6 +167,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1201,9 +1202,13 @@ fun GalleryScreen(
         // out beneath it, exactly as the floating header expects.
         HorizontalPager(
             state = pagerState,
+            // Both tabs stay composed, so switching back never rebuilds the whole grid in one frame.
+            beyondViewportPageCount = 1,
             userScrollEnabled = !state.isSelectionMode && !albumsSelecting,
             modifier = Modifier.fillMaxSize().glassSource(glass),
         ) { page ->
+        // The tab kept composed beside the visible one is drawn only while the pager moves.
+        Box(Modifier.fillMaxSize().drawWithContent { if (pagerState.isScrollInProgress || pagerState.settledPage == page) drawContent() }) {
         when (page) {
             0 -> {
                 val pullState = rememberPullToRefreshState()
@@ -1327,6 +1332,7 @@ fun GalleryScreen(
                 displayFilter = albumFilter,
                 onSelectionModeChange = { albumsSelecting = it },
             )
+        }
         }
         }
 
