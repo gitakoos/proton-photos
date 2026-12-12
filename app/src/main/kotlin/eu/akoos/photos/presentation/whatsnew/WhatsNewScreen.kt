@@ -65,6 +65,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -106,40 +111,49 @@ class WhatsNewViewModel @Inject constructor(
     }
 }
 
-/**
- * Rough on-screen height of one [WhatsNewCard] (a 40dp chip against a title + two-ish body lines,
- * inside 14dp padding). Only used to decide how many whole cards a page can hold; the estimate is a
- * touch generous so a page never packs more than it can show, and each page is independently
- * scrollable as a final guard so an unusually long line can never clip.
- */
-private val WhatsNewCardEstimate: Dp = 112.dp
+/** Height of a [WhatsNewCard] around its text: the 14dp padding above and below and the 2dp title gap. */
+private val WhatsNewCardChrome: Dp = 30.dp
 
-/**
- * Splits [count] feature cards into contiguous pages that are evenly balanced. It first finds how
- * many whole cards a page of [pageHeight] can hold (each [cardHeight] tall with [spacing] between,
- * always at least one), then uses the fewest pages that fit and spreads the cards evenly across them.
- * So six cards on a tall screen read as two pages of three, not one crammed page of five and a lonely
- * page of one. Cards keep their order, so each page is a contiguous index range.
- */
-internal fun packFeaturePages(count: Int, pageHeight: Dp, cardHeight: Dp, spacing: Dp): List<IntRange> {
-    if (count <= 0) return emptyList()
-    // The most whole cards that fit in one page: one card is cardHeight, each further card adds
-    // spacing + cardHeight. At least one, so a very short screen still shows a card (the page's own
-    // scroll is the final guard against clipping).
-    var perPage = 1
-    while (cardHeight + (spacing + cardHeight) * perPage <= pageHeight) perPage++
-    val pageCount = (count + perPage - 1) / perPage
-    val base = count / pageCount
-    val remainder = count % pageCount
-    val pages = mutableListOf<IntRange>()
-    var start = 0
-    for (page in 0 until pageCount) {
-        // The first `remainder` pages take one extra card, so the split is as even as it can be.
-        val size = base + if (page < remainder) 1 else 0
-        pages.add(start until start + size)
-        start += size
+/** Fewest contiguous pages that hold cards of [heights], balanced so six equal cards read as 3 + 3, not 5 + 1. */
+internal fun packFeaturePages(heights: List<Dp>, pageHeight: Dp, spacing: Dp): List<IntRange> {
+    val n = heights.size
+    if (n == 0) return emptyList()
+    fun span(from: Int, until: Int): Float =
+        (from until until).sumOf { heights[it].value.toDouble() }.toFloat() + spacing.value * (until - from - 1)
+    var pageCount = 1
+    var used = heights[0].value
+    for (i in 1 until n) {
+        val next = used + spacing.value + heights[i].value
+        if (next <= pageHeight.value) used = next else { pageCount++; used = heights[i].value }
     }
-    return pages
+    // best[k][i]: the first i cards on k pages, scored by (tallest page, sum of squared page heights).
+    val inf = Pair(Float.MAX_VALUE, Float.MAX_VALUE)
+    val best = Array(pageCount + 1) { Array(n + 1) { inf } }
+    val cut = Array(pageCount + 1) { IntArray(n + 1) }
+    best[0][0] = Pair(0f, 0f)
+    for (k in 1..pageCount) {
+        for (i in k..n) {
+            for (j in k - 1 until i) {
+                val prev = best[k - 1][j]
+                if (prev == inf) continue
+                val h = span(j, i)
+                val score = Pair(maxOf(prev.first, h), prev.second + h * h)
+                val cur = best[k][i]
+                if (score.first < cur.first || (score.first == cur.first && score.second < cur.second)) {
+                    best[k][i] = score
+                    cut[k][i] = j
+                }
+            }
+        }
+    }
+    val pages = ArrayDeque<IntRange>()
+    var end = n
+    for (k in pageCount downTo 1) {
+        val start = cut[k][end]
+        pages.addFirst(start until end)
+        end = start
+    }
+    return pages.toList()
 }
 
 /** Rough on-screen height of a section label plus the gap to the first card under it, subtracted from
@@ -150,30 +164,29 @@ private val WhatsNewSectionHeaderHeight: Dp = 40.dp
  *  not split into sections), and the cards on that page. */
 internal class WhatsNewFeaturePage(val headerRes: Int?, val features: List<WhatsNewFeature>)
 
-/**
- * Lays a release's feature cards out into pages. A release whose cards span more than one category is
- * split into labeled sections (New first, then Improved), each packed on its own so a section starts a
- * fresh page and never shares one with the next; the label's [headerHeight] is taken off the page
- * first. A single-category release packs as one unlabeled run, exactly as older entries did.
- */
+/** Pages a release's cards by measured height; each category starts a labeled page, the closing line packs with the last card. */
 internal fun categoryFeaturePages(
     release: WhatsNewRelease,
+    cardHeights: List<Dp>,
     pageHeight: Dp,
-    cardHeight: Dp,
     spacing: Dp,
     headerHeight: Dp,
+    closingHeight: Dp = 0.dp,
 ): List<WhatsNewFeaturePage> {
+    val heights = cardHeights.toMutableList()
+    if (closingHeight > 0.dp && heights.isNotEmpty()) heights[heights.lastIndex] += spacing + closingHeight
+    val indexed = release.features.indices.toList()
     val categories = release.features.map { it.category }.distinct()
     if (categories.size <= 1) {
-        return packFeaturePages(release.features.size, pageHeight, cardHeight, spacing)
+        return packFeaturePages(heights, pageHeight, spacing)
             .map { range -> WhatsNewFeaturePage(null, release.features.slice(range)) }
     }
     val pages = mutableListOf<WhatsNewFeaturePage>()
     for (category in categories) {
-        val items = release.features.filter { it.category == category }
-        val available = (pageHeight - headerHeight).coerceAtLeast(cardHeight)
-        for (range in packFeaturePages(items.size, available, cardHeight, spacing)) {
-            pages.add(WhatsNewFeaturePage(category.titleRes, items.slice(range)))
+        val items = indexed.filter { release.features[it].category == category }
+        val available = (pageHeight - headerHeight).coerceAtLeast(0.dp)
+        for (range in packFeaturePages(items.map { heights[it] }, available, spacing)) {
+            pages.add(WhatsNewFeaturePage(category.titleRes, items.slice(range).map { release.features[it] }))
         }
     }
     return pages
@@ -230,9 +243,26 @@ fun WhatsNewScreen(
                 // band figure is a slight over-estimate of the real dots + button + nav insets, so the
                 // pager it packs against is never taller than the space the cards actually get.
                 val bottomBandHeight = 108.dp + navBottom
-                val pageHeight = (maxHeight - contentTopPad - bottomBandHeight).coerceAtLeast(160.dp)
-                val featurePages = remember(pageHeight, release) {
-                    categoryFeaturePages(release, pageHeight, WhatsNewCardEstimate, 12.dp, WhatsNewSectionHeaderHeight)
+                // The page's trailing spacer and its gap are part of the scroll content, so they come off too.
+                val pageHeight = (maxHeight - contentTopPad - bottomBandHeight - 32.dp).coerceAtLeast(160.dp)
+                val featureTexts = release.features.map { stringResource(it.titleRes) to stringResource(it.bodyRes) }
+                val closingText = release.moreRes?.let { stringResource(it) }
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val baseStyle = LocalTextStyle.current
+                // The card's text column: the page minus its 16dp margins, the card's 14dp padding, the chip and its gap.
+                val textWidth = maxWidth - 32.dp - 28.dp - 40.dp - 12.dp
+                val featurePages = remember(pageHeight, textWidth, release, featureTexts, closingText, baseStyle, density) {
+                    fun measure(text: String, style: TextStyle, width: Dp): Dp = with(density) {
+                        measurer.measure(text, style, constraints = Constraints(maxWidth = width.roundToPx())).size.height.toDp()
+                    }
+                    val titleStyle = baseStyle.merge(TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                    val bodyStyle = baseStyle.merge(TextStyle(fontSize = 13.sp))
+                    val cardHeights = featureTexts.map { (title, body) ->
+                        WhatsNewCardChrome + maxOf(40.dp - 2.dp, measure(title, titleStyle, textWidth) + measure(body, bodyStyle, textWidth))
+                    }
+                    val closingHeight = closingText?.let { measure(it, bodyStyle, maxWidth - 40.dp) + 4.dp } ?: 0.dp
+                    categoryFeaturePages(release, cardHeights, pageHeight, 12.dp, WhatsNewSectionHeaderHeight, closingHeight)
                 }
                 // A headline card, where the release has one, takes page 0 on its own; the feature
                 // pages follow. A release without one starts straight at its features. On a preview

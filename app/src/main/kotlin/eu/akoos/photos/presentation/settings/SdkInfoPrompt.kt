@@ -97,7 +97,6 @@ internal fun SdkInfoPrompt(onAnswer: (openSettings: Boolean) -> Unit) {
     val message = listOf(
         stringResource(R.string.sdk_info_on),
         stringResource(R.string.sdk_info_fallback),
-        stringResource(R.string.sdk_info_slower),
         stringResource(R.string.sdk_info_turn_off, path),
     ).joinToString("\n\n")
     // A swipe away counts as OK, so the settings button is the confirm one.
