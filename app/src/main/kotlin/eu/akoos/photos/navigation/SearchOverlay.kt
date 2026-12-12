@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -110,17 +111,18 @@ fun SearchOverlay(
         kept.warmUp()
         ready = true
     }
-    val atRest = !progress.isRunning
-    // Once the search covers the screen, the page under it is neither drawn nor read out.
-    val covered = open && atRest && progress.value == 1f
-    val hidden = !open && atRest
+    // Read from the slide's position, not whether it runs: the frame a close starts on has not started it yet.
+    val slidIn by remember { derivedStateOf { progress.value == 1f } }
+    val slidOut by remember { derivedStateOf { progress.value == 0f } }
+    val covered = open && slidIn
+    val hidden = !open && slidOut
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize()
                 .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
                 .drawWithContent { if (!covered) drawContent() },
         ) { under() }
-        if (open || !atRest || ready) key(generation) {
+        if (!hidden || ready) key(generation) {
             // Leaving composition while open means a screen was opened from the search; it stays.
             DisposableEffect(Unit) { onDispose { if (!isOpen.value) { session.end(); kept.onEnd() } } }
             BackHandler(enabled = open, onBack = onClose)
