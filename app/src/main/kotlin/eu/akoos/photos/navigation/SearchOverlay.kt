@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
+import kotlinx.coroutines.delay
 
 /** The view models of one open search: kept while a photo opened from it is shown, dropped when it closes. */
 class SearchSessionStore : ViewModel() {
@@ -72,6 +74,7 @@ private class SearchSessionOwner(
 fun SearchOverlay(
     open: Boolean,
     onClose: () -> Unit,
+    warmUp: ViewModelStoreOwner.() -> Unit,
     under: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -81,6 +84,8 @@ fun SearchOverlay(
     val owner = remember(entry, session) {
         SearchSessionOwner(session.store, HiltViewModelFactory(context, entry), entry.defaultViewModelCreationExtras)
     }
+    // The search's view model is built while the page under it is idle, so opening it starts drawing sooner.
+    LaunchedEffect(open) { if (!open) { delay(WARM_UP_DELAY_MS); owner.warmUp() } }
     val isOpen = rememberUpdatedState(open)
     val shown = remember { MutableTransitionState(open) }
     shown.targetState = open
@@ -106,3 +111,5 @@ fun SearchOverlay(
         }
     }
 }
+
+private const val WARM_UP_DELAY_MS = 2_000L

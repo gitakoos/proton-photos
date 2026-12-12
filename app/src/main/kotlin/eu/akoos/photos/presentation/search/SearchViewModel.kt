@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.Flow
@@ -250,6 +251,12 @@ class SearchViewModel @Inject constructor(
     val faceEnabled: StateFlow<Boolean> = faceSwitchesOn
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    private val shown = MutableStateFlow(false)
+    /** The account, held back until the page has slid in, so the library loads after the opening animation. */
+    private val shownUserId = flow { shown.first { it }; emitAll(accountManager.getPrimaryUserId()) }
+
+    fun onShown() { shown.value = true }
+
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -295,7 +302,7 @@ class SearchViewModel @Inject constructor(
      * here keeps that derived UI in sync with sync state changes without re-running
      * the filter pipeline.
      */
-    val allItems: StateFlow<List<GalleryItem>> = accountManager.getPrimaryUserId()
+    val allItems: StateFlow<List<GalleryItem>> = shownUserId
         .flatMapLatest { userId ->
             val libraryFlow = if (userId == null) getGalleryItems.invokeLocalOnly()
                 else getGalleryItems.invoke(userId)
@@ -465,7 +472,7 @@ class SearchViewModel @Inject constructor(
     /** The keyword + metadata matches, the search path that has always been here: the merged library
      *  narrowed by the typed query, the content filter, the category chip and the People rail. Folded
      *  into [results] first and unchanged, so a semantic-off session sees exactly this. */
-    private val keywordResults: Flow<List<GalleryItem>> = accountManager.getPrimaryUserId()
+    private val keywordResults: Flow<List<GalleryItem>> = shownUserId
         .flatMapLatest { userId ->
             val libraryFlow = if (userId == null) getGalleryItems.invokeLocalOnly()
                 else getGalleryItems.invoke(userId)
@@ -536,7 +543,7 @@ class SearchViewModel @Inject constructor(
      */
     private val rankedKeys: Flow<Pair<Boolean, List<String>>> = combine(
         semanticEnabled,
-        accountManager.getPrimaryUserId(),
+        shownUserId,
         textModelFetched,
     ) { on, userId, _ -> on to userId }
         .flatMapLatest { (on, userId) ->
@@ -623,7 +630,7 @@ class SearchViewModel @Inject constructor(
      *  local-only session surfaces its own named people. Mirrors the timeline's people rail. */
     val people: StateFlow<List<PersonUi>> = combine(
         peopleVisibility.visible(),
-        accountManager.getPrimaryUserId(),
+        shownUserId,
     ) { aiOn, userId -> aiOn to userId }
         .flatMapLatest { (aiOn, userId) ->
             if (!aiOn) flowOf(emptyList())
@@ -791,6 +798,7 @@ class SearchViewModel @Inject constructor(
         // Content search that rests on another device's embeddings needs the text model here; it is
         // fetched on an unmetered connection, and again whenever Wi-Fi returns while it is still missing.
         viewModelScope.launch {
+            shown.first { it }
             combine(semanticEnabled, networkObserver.isUnmetered) { available, unmetered -> available to unmetered }
                 .distinctUntilChanged()
                 .collect { (available, unmetered) -> textModelProvisioner.requestIfNeeded(available, unmetered) }

@@ -150,6 +150,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.merge
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.Album
@@ -311,6 +313,11 @@ fun SearchScreen(
     // Typed month and category names match in the language the page is drawn in.
     val screenLocale = appLocale()
     LaunchedEffect(screenLocale) { vm.setLocale(screenLocale) }
+    // The library starts loading once the page has slid in, so the load does not stall the slide.
+    LaunchedEffect(Unit) { delay(OPEN_SLIDE_MS); vm.onShown() }
+    // The results, the idle page and the category rail join a frame later, so the first frame of the slide stays light.
+    var bodyShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { withFrameNanos { }; bodyShown = true }
 
     // A picker is always selecting: every tap on a result picks it.
     val isSelectionMode = pick != null || selectedItems.isNotEmpty()
@@ -498,7 +505,7 @@ fun SearchScreen(
         )
     }
     val categoryRow: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalPeopleRail provides peopleRail) {
+        if (bodyShown) CompositionLocalProvider(LocalPeopleRail provides peopleRail) {
             CategoryRail(
                 selectedFilter = selectedCategory,
                 onFilterSelected = vm::onCategorySelected,
@@ -579,7 +586,7 @@ fun SearchScreen(
       var headerHeightPx by remember { mutableIntStateOf(with(density) { 150.dp.roundToPx() }) }
       val headerPad = with(density) { headerHeightPx.toDp() }
 
-      Box(modifier = Modifier.fillMaxSize()) {
+      if (bodyShown) Box(modifier = Modifier.fillMaxSize()) {
         val isIdle = SearchFilter.nothingAsked(
             labelTyping?.rest ?: query, filter, selectedCategory, personSelected = selectedPersonId != null, scoped = searchScope != null,
         )
@@ -780,6 +787,7 @@ fun SearchScreen(
 
 /** How long the header's pill row and category rail take to ease in or out. */
 private const val HEADER_EASE_MS = 220
+private const val OPEN_SLIDE_MS = 300L
 
 /** The picked labels as pills in the field, each with its tag; one a tap removes. */
 @Composable

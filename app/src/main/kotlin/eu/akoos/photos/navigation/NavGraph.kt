@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,6 +175,7 @@ import eu.akoos.photos.presentation.map.mapFocusRoute
 import eu.akoos.photos.presentation.map.parseMapFocus
 import eu.akoos.photos.presentation.map.vector.CustomMapScreen
 import eu.akoos.photos.presentation.search.SearchScreen
+import eu.akoos.photos.presentation.search.SearchViewModel
 import eu.akoos.photos.presentation.settings.TrashScreen
 import eu.akoos.photos.presentation.viewer.PhotoViewerScreen
 import eu.akoos.photos.presentation.news.NewsScreen
@@ -947,6 +949,7 @@ fun NavGraph(
             SearchOverlay(
                 open = searchOpen,
                 onClose = { searchOpen = false },
+                warmUp = { ViewModelProvider(this)[SearchViewModel::class.java] },
                 under = {
                     GalleryScreen(
                         onPhotoClick = openTimelineViewer,
