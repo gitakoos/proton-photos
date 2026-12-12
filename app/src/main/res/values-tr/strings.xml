@@ -858,6 +858,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Uygulamanın bazı bölümleri Proton\'un kendi Drive kitaplığı üzerinden çalışır</string>
     <string name="sdk_settings_intro">Bu anahtarlar uygulamanın bazı bölümlerini uygulamanın kendi kodu yerine Proton\'un kendi Drive kitaplığı üzerinden çalıştırır. Kitaplık başarısız olursa uygulama aynı işi her zamanki yoldan yapar, böylece hiçbir şey kaybolmaz.</string>
+    <string name="sdk_info_title">Proton\'un Drive kitaplığı açık</string>
+    <string name="sdk_info_on">Yüklemeler, indirmeler, albümler, küçük resimler ve uygulamanın diğer bölümleri artık Proton\'un kendi Drive kitaplığı üzerinden çalışıyor. Bu sürüm onları senin için açar.</string>
+    <string name="sdk_info_fallback">Kitaplık bir işte başarısız olursa uygulama bunu kendi yoluyla yapar, böylece hiçbir şey kaybolmaz.</string>
+    <string name="sdk_info_slower">Küçük resimlerin yüklenmesi gibi bazı şeyler şimdilik bu yolla daha yavaş olabilir.</string>
+    <string name="sdk_info_turn_off">Her bölümü “%1$s” altından ayrı ayrı kapatabilirsin.</string>
+    <string name="sdk_info_ok">Tamam</string>
     <string name="sdk_route_tags">Etiketler ve favoriler</string>
     <string name="sdk_route_tags_desc">Drive\'daki fotoğraflarda kalpler ve kategoriler</string>
     <string name="sdk_route_trash">Çöp kutusu ve geri yükleme</string>

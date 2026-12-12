@@ -2002,6 +2002,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Az alkalmazás egyes részei a Proton saját Drive-könyvtárával</string>
     <string name="sdk_settings_intro">Ezekkel a kapcsolókkal az alkalmazás egyes részei a Proton saját Drive-könyvtárán keresztül futnak az alkalmazás saját kódja helyett. Ha a könyvtár hibázik, az alkalmazás a megszokott módon végzi el ugyanazt, így semmi nem vész el.</string>
+    <string name="sdk_info_title">Bekapcsolt a Proton saját Drive-könyvtára</string>
+    <string name="sdk_info_on">A feltöltés, a letöltés, az albumok, a bélyegképek és az alkalmazás más részei mostantól a Proton saját Drive-könyvtárán keresztül futnak. Ez a verzió magától bekapcsolja őket.</string>
+    <string name="sdk_info_fallback">Ha a könyvtár valamit nem tud elvégezni, az alkalmazás a saját módján csinálja meg helyette, így semmi nem vész el.</string>
+    <string name="sdk_info_slower">Egyes dolgok, például a bélyegképek betöltése, így egyelőre lassabbak lehetnek.</string>
+    <string name="sdk_info_turn_off">Bármelyik részt külön kikapcsolhatod itt: „%1$s”.</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Címkék és kedvencek</string>
     <string name="sdk_route_tags_desc">Szívek és kategóriák a Drive-on lévő fotókon</string>
     <string name="sdk_route_trash">Kuka és visszaállítás</string>

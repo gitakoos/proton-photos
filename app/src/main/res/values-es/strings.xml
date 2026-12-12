@@ -2046,6 +2046,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Partes de la app funcionan con la biblioteca de Drive de Proton</string>
     <string name="sdk_settings_intro">Estos interruptores hacen que partes de la aplicación funcionen con la biblioteca de Drive de Proton en lugar del código propio de la aplicación. Si la biblioteca falla, la aplicación hace lo mismo de la forma habitual, así que no se pierde nada.</string>
+    <string name="sdk_info_title">La biblioteca de Drive de Proton está activada</string>
+    <string name="sdk_info_on">Las subidas, las descargas, los álbumes, las miniaturas y otras partes de la aplicación ahora funcionan con la biblioteca de Drive de Proton. Esta versión las activa por ti.</string>
+    <string name="sdk_info_fallback">Si la biblioteca falla en algo, la aplicación lo hace a su manera, así que no se pierde nada.</string>
+    <string name="sdk_info_slower">Algunas cosas, como cargar las miniaturas, pueden ir más lentas por ahora.</string>
+    <string name="sdk_info_turn_off">Puedes desactivar cada parte en “%1$s”.</string>
+    <string name="sdk_info_ok">Aceptar</string>
     <string name="sdk_route_tags">Etiquetas y favoritos</string>
     <string name="sdk_route_tags_desc">Corazones y categorías en las fotos de Drive</string>
     <string name="sdk_route_trash">Papelera y restauración</string>

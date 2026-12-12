@@ -2027,6 +2027,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Delen van de app lopen via Protons eigen Drive-bibliotheek</string>
     <string name="sdk_settings_intro">Met deze schakelaars lopen delen van de app via Protons eigen Drive-bibliotheek in plaats van via de eigen code van de app. Als de bibliotheek faalt, doet de app hetzelfde op de gebruikelijke manier, dus er gaat niets verloren.</string>
+    <string name="sdk_info_title">Protons Drive-bibliotheek staat aan</string>
+    <string name="sdk_info_on">Uploaden, downloaden, albums, miniaturen en andere delen van de app lopen nu via Protons eigen Drive-bibliotheek. Deze versie zet ze voor je aan.</string>
+    <string name="sdk_info_fallback">Als de bibliotheek ergens in faalt, doet de app het op zijn eigen manier, dus er gaat niets verloren.</string>
+    <string name="sdk_info_slower">Sommige dingen, zoals het laden van miniaturen, kunnen zo voorlopig trager zijn.</string>
+    <string name="sdk_info_turn_off">Je kunt elk deel uitzetten in “%1$s”.</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Tags en favorieten</string>
     <string name="sdk_route_tags_desc">Hartjes en categorieën op foto\'s in Drive</string>
     <string name="sdk_route_trash">Prullenbak en terugzetten</string>

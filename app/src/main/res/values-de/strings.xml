@@ -2003,6 +2003,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Teile der App laufen über Protons eigene Drive-Bibliothek</string>
     <string name="sdk_settings_intro">Mit diesen Schaltern laufen Teile der App über Protons eigene Drive-Bibliothek statt über den eigenen Code der App. Schlägt die Bibliothek fehl, erledigt die App dasselbe auf dem üblichen Weg, sodass nichts verloren geht.</string>
+    <string name="sdk_info_title">Protons Drive-Bibliothek ist an</string>
+    <string name="sdk_info_on">Uploads, Downloads, Alben, Vorschaubilder und andere Teile der App laufen jetzt über Protons eigene Drive-Bibliothek. Diese Version schaltet sie für dich ein.</string>
+    <string name="sdk_info_fallback">Schlägt die Bibliothek bei etwas fehl, erledigt die App es stattdessen auf ihrem eigenen Weg, sodass nichts verloren geht.</string>
+    <string name="sdk_info_slower">Manches, etwa das Laden der Vorschaubilder, kann so vorerst langsamer sein.</string>
+    <string name="sdk_info_turn_off">Jeden Teil kannst du unter „%1$s“ einzeln ausschalten.</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Tags und Favoriten</string>
     <string name="sdk_route_tags_desc">Herzen und Kategorien an Fotos in Drive</string>
     <string name="sdk_route_trash">Papierkorb und Wiederherstellen</string>

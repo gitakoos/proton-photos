@@ -71,12 +71,12 @@ enum class SdkRoute(
     ALBUMS("albums", SettingsKeys.SDK_ROUTE_ALBUMS),
     EVENTS("events", SettingsKeys.SDK_ROUTE_EVENTS),
     SHARED("shared", SettingsKeys.SDK_ROUTE_SHARED),
-    SHARED_BY_ME("shared-by-me", SettingsKeys.SDK_ROUTE_SHARED_BY_ME, defaultOn = false),
+    SHARED_BY_ME("shared-by-me", SettingsKeys.SDK_ROUTE_SHARED_BY_ME),
     SAVE_TO_LIBRARY("save-to-library", SettingsKeys.SDK_ROUTE_SAVE_TO_LIBRARY, defaultOn = false, releaseAllowed = false),
     TIMELINE("timeline", SettingsKeys.SDK_ROUTE_TIMELINE, defaultOn = false, releaseAllowed = false),
     ALBUM_LIST("album-list", SettingsKeys.SDK_ROUTE_ALBUM_LIST, defaultOn = false, releaseAllowed = false),
     ALBUM_PHOTOS("album-photos", SettingsKeys.SDK_ROUTE_ALBUM_PHOTOS, defaultOn = false, releaseAllowed = false),
-    THUMBNAILS("thumbnails", SettingsKeys.SDK_ROUTE_THUMBNAILS, defaultOn = false),
+    THUMBNAILS("thumbnails", SettingsKeys.SDK_ROUTE_THUMBNAILS),
 }
 
 /**

@@ -2123,6 +2123,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Deli aplikacije tečejo prek Protonove knjižnice Drive</string>
     <string name="sdk_settings_intro">S temi stikali deli aplikacije tečejo prek Protonove knjižnice Drive namesto prek lastne kode aplikacije. Če knjižnica odpove, aplikacija naredi isto na običajen način, zato se nič ne izgubi.</string>
+    <string name="sdk_info_title">Protonova knjižnica Drive je vklopljena</string>
+    <string name="sdk_info_on">Nalaganje, prenašanje, albumi, sličice in drugi deli aplikacije zdaj tečejo prek Protonove lastne knjižnice Drive. Ta različica jih vklopi namesto vas.</string>
+    <string name="sdk_info_fallback">Če knjižnici kaj ne uspe, aplikacija to naredi na svoj način, zato se nič ne izgubi.</string>
+    <string name="sdk_info_slower">Nekatere stvari, na primer nalaganje sličic, so lahko tako zaenkrat počasnejše.</string>
+    <string name="sdk_info_turn_off">Vsak del lahko izklopite v „%1$s“.</string>
+    <string name="sdk_info_ok">V redu</string>
     <string name="sdk_route_tags">Oznake in priljubljene</string>
     <string name="sdk_route_tags_desc">Srčki in kategorije na fotografijah v Drive</string>
     <string name="sdk_route_trash">Koš in obnovitev</string>

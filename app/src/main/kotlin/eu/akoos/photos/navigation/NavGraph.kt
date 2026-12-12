@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -135,6 +136,9 @@ import eu.akoos.photos.presentation.onboarding.OnboardingScreen
 import eu.akoos.photos.presentation.settings.AboutScreen
 import eu.akoos.photos.presentation.settings.DriveBackupPrompt
 import eu.akoos.photos.presentation.settings.DriveBackupPromptViewModel
+import eu.akoos.photos.presentation.settings.SdkInfoNext
+import eu.akoos.photos.presentation.settings.SdkInfoPrompt
+import eu.akoos.photos.presentation.settings.SdkInfoPromptViewModel
 import eu.akoos.photos.presentation.whatsnew.ThankYouDialog
 import eu.akoos.photos.presentation.whatsnew.ThankYouViewModel
 import eu.akoos.photos.presentation.settings.AccountScreen
@@ -456,6 +460,9 @@ fun NavGraph(
     val thanksVisible by thankYouVm.visible.collectAsStateWithLifecycle()
     val driveBackupPromptVm: DriveBackupPromptViewModel = hiltViewModel()
     val driveBackupPromptItems by driveBackupPromptVm.items.collectAsStateWithLifecycle()
+    val sdkInfoVm: SdkInfoPromptViewModel = hiltViewModel()
+    val sdkInfoVisible by sdkInfoVm.visible.collectAsStateWithLifecycle()
+    val sdkInfoNext by sdkInfoVm.next.collectAsStateWithLifecycle()
     // A dialog raised on its own opens above the app lock, so the thank-you waits for the unlock.
     val appLock = LocalAppLock.current
     // Which map the entry points open: false (default) = the modern world map, true = the classic OSM map.
@@ -870,7 +877,7 @@ fun NavGraph(
             WhatsNewScreen(
                 onDone = {
                     navController.popBackStack()
-                    driveBackupPromptVm.afterWhatsNew()
+                    sdkInfoVm.afterWhatsNew()
                 },
             )
         }
@@ -2459,6 +2466,25 @@ fun NavGraph(
             )
         }
 
+        if (sdkInfoVisible && !appLock.isLocked) {
+            SdkInfoPrompt(
+                onAnswer = { openSettings ->
+                    sdkInfoVm.answer(openSettings)
+                    if (openSettings) navController.navigate(Screen.SdkSettings.route)
+                },
+            )
+        }
+        // The Drive backup question follows the Drive library note, after its settings page if that was opened.
+        LaunchedEffect(sdkInfoNext) {
+            val next = sdkInfoNext ?: return@LaunchedEffect
+            if (next == SdkInfoNext.AFTER_SETTINGS) {
+                navController.currentBackStackEntryFlow
+                    .dropWhile { it.destination.route != Screen.SdkSettings.route }
+                    .first { it.destination.route != Screen.SdkSettings.route }
+            }
+            sdkInfoVm.nextTaken()
+            driveBackupPromptVm.afterWhatsNew()
+        }
         driveBackupPromptItems?.let { items ->
             if (!appLock.isLocked) DriveBackupPrompt(items, onAnswer = driveBackupPromptVm::answer)
         }

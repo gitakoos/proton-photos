@@ -903,6 +903,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Parts of the app run through Proton\'s own Drive library</string>
     <string name="sdk_settings_intro">These switches let parts of the app run through Proton\'s own Drive library instead of the app\'s own code. If the library fails, the app does the same thing its usual way, so nothing is lost.</string>
+    <string name="sdk_info_title">Proton\'s Drive library is on</string>
+    <string name="sdk_info_on">Uploads, downloads, albums, thumbnails and other parts of the app now run through Proton\'s own Drive library. This version turns them on for you.</string>
+    <string name="sdk_info_fallback">If the library fails at something, the app does it its own way instead, so nothing is lost.</string>
+    <string name="sdk_info_slower">Some things, like loading thumbnails, can be slower this way for now.</string>
+    <string name="sdk_info_turn_off">You can turn each part off under “%1$s”.</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Tags and favourites</string>
     <string name="sdk_route_tags_desc">Hearts and categories on photos in Drive</string>
     <string name="sdk_route_trash">Trash and restore</string>

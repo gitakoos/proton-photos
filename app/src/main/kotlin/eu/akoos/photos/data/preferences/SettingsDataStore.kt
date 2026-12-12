@@ -988,6 +988,9 @@ object SettingsKeys {
     /** Set once the user answered the question after What's New whether to turn on the backup to Drive; device-wide. */
     val SHARED_BACKUP_PROMPTED = booleanPreferencesKey("shared_backup_prompted")
 
+    /** Set once the note after What's New about Proton's Drive library was shown; device-wide. */
+    val SDK_INFO_SHOWN = booleanPreferencesKey("sdk_info_shown")
+
     // Favorites — stores URIs (local) or linkIds (cloud) of favorited photos
     val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
 
@@ -1158,11 +1161,7 @@ object SettingsKeys {
      */
     val DRIVE_SDK_CLIENT_UID = stringPreferencesKey("drive_sdk_client_uid")
 
-    /**
-     * Send photo tags and favourites through the Drive SDK instead of the app's own requests. Off unless
-     * turned on in Settings > Proton Drive SDK; read through [eu.akoos.photos.data.sdk.SdkRouting], which
-     * falls back to the app's own requests whenever an SDK call fails.
-     */
+    /** Send photo tags and favourites through the Drive SDK; on until switched off, read through [eu.akoos.photos.data.sdk.SdkRouting]. */
     val SDK_ROUTE_TAGS = booleanPreferencesKey("sdk_route_tags")
 
     /** Move photos to the Drive trash and back through the Drive SDK; see [SDK_ROUTE_TAGS]. */
@@ -1183,7 +1182,7 @@ object SettingsKeys {
     /** List, leave and add to albums shared with this user, and download their photos, through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_SHARED = booleanPreferencesKey("sdk_route_shared")
 
-    /** List the photos this user shares by link through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    /** List the photos this user shares by link through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_SHARED_BY_ME = booleanPreferencesKey("sdk_route_shared_by_me")
 
     /** Save photos of an album shared with this user into the own library through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
@@ -1198,7 +1197,7 @@ object SettingsKeys {
     /** List an album's photos through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_ALBUM_PHOTOS = booleanPreferencesKey("sdk_route_album_photos")
 
-    /** Fetch grid and HD thumbnails through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    /** Fetch grid and HD thumbnails through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_THUMBNAILS = booleanPreferencesKey("sdk_route_thumbnails")
 
     /**

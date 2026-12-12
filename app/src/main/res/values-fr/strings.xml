@@ -2009,6 +2009,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Certaines parties de l\'app passent par la bibliothèque Drive de Proton</string>
     <string name="sdk_settings_intro">Ces interrupteurs font passer certaines parties de l\'application par la bibliothèque Drive de Proton plutôt que par le code de l\'application. Si la bibliothèque échoue, l\'application fait la même chose de la manière habituelle, donc rien n\'est perdu.</string>
+    <string name="sdk_info_title">La bibliothèque Drive de Proton est activée</string>
+    <string name="sdk_info_on">Les envois, les téléchargements, les albums, les miniatures et d\'autres parties de l\'application passent désormais par la bibliothèque Drive de Proton. Cette version les active pour vous.</string>
+    <string name="sdk_info_fallback">Si la bibliothèque échoue, l\'application fait la même chose à sa manière, donc rien n\'est perdu.</string>
+    <string name="sdk_info_slower">Certaines choses, comme le chargement des miniatures, peuvent être plus lentes pour l\'instant.</string>
+    <string name="sdk_info_turn_off">Vous pouvez désactiver chaque partie dans « %1$s ».</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Étiquettes et favoris</string>
     <string name="sdk_route_tags_desc">Cœurs et catégories sur les photos dans Drive</string>
     <string name="sdk_route_trash">Corbeille et restauration</string>

@@ -2124,6 +2124,12 @@
     <string name="sdk_settings_title">Proton Drive SDK</string>
     <string name="sdk_settings_row_desc">Části aplikace běží přes knihovnu Drive od Protonu</string>
     <string name="sdk_settings_intro">Tyto přepínače nechají části aplikace běžet přes knihovnu Drive od Protonu místo vlastního kódu aplikace. Pokud knihovna selže, aplikace udělá totéž obvyklým způsobem, takže se nic neztratí.</string>
+    <string name="sdk_info_title">Knihovna Drive od Protonu je zapnutá</string>
+    <string name="sdk_info_on">Nahrávání, stahování, alba, náhledy a další části aplikace teď běží přes vlastní knihovnu Drive od Protonu. Tato verze je zapne za vás.</string>
+    <string name="sdk_info_fallback">Pokud knihovna něco nezvládne, aplikace to místo ní udělá svým vlastním způsobem, takže se nic neztratí.</string>
+    <string name="sdk_info_slower">Některé věci, například načítání náhledů, mohou být zatím takto pomalejší.</string>
+    <string name="sdk_info_turn_off">Každou část můžete vypnout v „%1$s“.</string>
+    <string name="sdk_info_ok">OK</string>
     <string name="sdk_route_tags">Štítky a oblíbené</string>
     <string name="sdk_route_tags_desc">Srdíčka a kategorie u fotek na Drive</string>
     <string name="sdk_route_trash">Koš a obnovení</string>

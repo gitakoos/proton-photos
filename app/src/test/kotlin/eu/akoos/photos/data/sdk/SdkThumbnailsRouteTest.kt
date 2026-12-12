@@ -42,6 +42,7 @@ import me.proton.drive.sdk.entity.ThumbnailType
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
@@ -93,9 +94,9 @@ class SdkThumbnailsRouteTest {
     private fun leftoverTemps() = cacheDir.listFiles().orEmpty().filter { it.name.startsWith("thumb_dec_") }
 
     @Test
-    fun `the route starts switched off`() {
-        assertFalse(SdkRoute.THUMBNAILS.defaultOn)
-        assertFalse(routeSwitchedOn(null, SdkRoute.THUMBNAILS.defaultOn))
+    fun `the route starts switched on`() {
+        assertTrue(SdkRoute.THUMBNAILS.defaultOn)
+        assertTrue(routeSwitchedOn(null, SdkRoute.THUMBNAILS.defaultOn))
     }
 
     @Test
