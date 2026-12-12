@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.Flow
@@ -109,6 +109,10 @@ import eu.akoos.photos.presentation.gallery.PersonUi
 import eu.akoos.photos.presentation.gallery.categoryLabelRes
 import eu.akoos.photos.presentation.gallery.visibleCategories
 import eu.akoos.photos.util.FolderCoverMap
+import eu.akoos.photos.util.computeOnThisDay
+import eu.akoos.photos.util.onThisDayWindowDays
+import eu.akoos.photos.presentation.search.components.MonthBucket
+import eu.akoos.photos.presentation.search.components.buildMonthBuckets
 import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.retryOnDbTear
 import java.util.Calendar
@@ -252,10 +256,19 @@ class SearchViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private val shown = MutableStateFlow(false)
-    /** The account, held back until the page has slid in, so the library loads after the opening animation. */
-    private val shownUserId = flow { shown.first { it }; emitAll(accountManager.getPrimaryUserId()) }
 
+    /** The page has slid in: the text model may be fetched from now on. */
     fun onShown() { shown.value = true }
+
+    /** True from a close until the next open has drawn its first frame. */
+    var freshOpen = true
+
+    /** Leaves the search as a new open finds it: no query, filter or selection. */
+    fun resetForNextOpen() {
+        clearAll()
+        clearSelection()
+        freshOpen = true
+    }
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -302,7 +315,7 @@ class SearchViewModel @Inject constructor(
      * here keeps that derived UI in sync with sync state changes without re-running
      * the filter pipeline.
      */
-    val allItems: StateFlow<List<GalleryItem>> = shownUserId
+    private val library: StateFlow<List<GalleryItem>?> = accountManager.getPrimaryUserId()
         .flatMapLatest { userId ->
             val libraryFlow = if (userId == null) getGalleryItems.invokeLocalOnly()
                 else getGalleryItems.invoke(userId)
@@ -311,7 +324,22 @@ class SearchViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val allItems: StateFlow<List<GalleryItem>> = library.filterNotNull()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** False until the library has been read once, so the page can hold its placeholders until then. */
+    val libraryLoaded: StateFlow<Boolean> = library.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** The idle page's On this day groups and months, read off the library; null until both are known. */
+    val idleSections: StateFlow<SearchIdleSections?> =
+        combine(library.filterNotNull(), context.onThisDayWindowDays()) { items, days ->
+            SearchIdleSections(onThisDay = computeOnThisDay(items, days), months = buildMonthBuckets(items))
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The text field updates [_query] on every keystroke for instant echo, but the heavy
      *  per-item filter only needs to run once typing settles. Debouncing the query feed into
@@ -472,7 +500,7 @@ class SearchViewModel @Inject constructor(
     /** The keyword + metadata matches, the search path that has always been here: the merged library
      *  narrowed by the typed query, the content filter, the category chip and the People rail. Folded
      *  into [results] first and unchanged, so a semantic-off session sees exactly this. */
-    private val keywordResults: Flow<List<GalleryItem>> = shownUserId
+    private val keywordResults: Flow<List<GalleryItem>> = accountManager.getPrimaryUserId()
         .flatMapLatest { userId ->
             val libraryFlow = if (userId == null) getGalleryItems.invokeLocalOnly()
                 else getGalleryItems.invoke(userId)
@@ -543,7 +571,7 @@ class SearchViewModel @Inject constructor(
      */
     private val rankedKeys: Flow<Pair<Boolean, List<String>>> = combine(
         semanticEnabled,
-        shownUserId,
+        accountManager.getPrimaryUserId(),
         textModelFetched,
     ) { on, userId, _ -> on to userId }
         .flatMapLatest { (on, userId) ->
@@ -628,9 +656,9 @@ class SearchViewModel @Inject constructor(
     /** All NAMED people for the People rail (the filter chip + face bar in the shared category rail),
      *  independent of the query. Gated on the AI + face flags, so an ML-off session shows no chip; a
      *  local-only session surfaces its own named people. Mirrors the timeline's people rail. */
-    val people: StateFlow<List<PersonUi>> = combine(
+    val people: StateFlow<List<PersonUi>?> = combine(
         peopleVisibility.visible(),
-        shownUserId,
+        accountManager.getPrimaryUserId(),
     ) { aiOn, userId -> aiOn to userId }
         .flatMapLatest { (aiOn, userId) ->
             if (!aiOn) flowOf(emptyList())
@@ -639,7 +667,7 @@ class SearchViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
      * Named people whose name matches the typed query, so a name search reaches a person and their
@@ -649,26 +677,26 @@ class SearchViewModel @Inject constructor(
      * gate, so the people are summed up over the library once, not once for each list.
      */
     val peopleSuggestions: StateFlow<List<PersonUi>> = combine(people, nameQuery) { named, q ->
-        peopleMatching(named, SearchQuery.stripped(q))
+        peopleMatching(named.orEmpty(), SearchQuery.stripped(q))
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** What both album surfaces are drawn from, read once and shared between them. */
-    private val albumSource: StateFlow<SearchAlbums.Source> = albumBrowseSource.source
+    private val albumSource: StateFlow<SearchAlbums.Source?> = albumBrowseSource.source
         // A restart starts with no device folders, which would drop a matched folder row for a moment.
-        .stateIn(viewModelScope, SharingStarted.Lazily, SearchAlbums.Source())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** The idle page's Albums row: the Albums tab's cards in its order, by [SearchAlbums.row]. */
-    val albumRow: StateFlow<List<SearchAlbum>> = albumSource
-        .map { SearchAlbums.row(it) }
+    /** The idle page's Albums row: the Albums tab's cards in its order, by [SearchAlbums.row]; null until read. */
+    val albumRow: StateFlow<List<SearchAlbum>?> = albumSource
+        .map { source -> source?.let(SearchAlbums::row) }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The albums and device folders whose name matches the typed query, by [SearchAlbums.matches].
      *  Empty while the query is blank. */
     val albumSuggestions: StateFlow<List<SearchAlbum>> =
-        combine(albumSource, nameQuery) { source, q -> SearchAlbums.matches(source, SearchQuery.stripped(q)) }
+        combine(albumSource, nameQuery) { source, q -> SearchAlbums.matches(source ?: SearchAlbums.Source(), SearchQuery.stripped(q)) }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -818,7 +846,7 @@ class SearchViewModel @Inject constructor(
         // the filter so results do not stay narrowed with no way back, mirroring the timeline.
         viewModelScope.launch {
             people.collectLatest { p ->
-                if (p.isEmpty() && _personSelection.value.id != null) {
+                if (p != null && p.isEmpty() && _personSelection.value.id != null) {
                     _personSelection.value = PersonSelection()
                 }
             }
@@ -1157,3 +1185,6 @@ class SearchViewModel @Inject constructor(
         const val NAME_PARTIAL_SETTLE_MS = DATE_PARTIAL_SETTLE_MS
     }
 }
+
+/** What the idle page shows beyond the recent photos and albums. */
+data class SearchIdleSections(val onThisDay: List<Pair<Int, List<GalleryItem>>>, val months: List<MonthBucket>)

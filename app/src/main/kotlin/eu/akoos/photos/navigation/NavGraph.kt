@@ -760,7 +760,7 @@ fun NavGraph(
         LocalSnackbarClearance provides snackbarClearance,
     ) {
     // Search as the dock opens it over the timeline, and as its own destination from other pages.
-    val searchScreen: @Composable (onBack: () -> Unit) -> Unit = { onBack ->
+    val searchScreen: @Composable (onBack: () -> Unit, vm: SearchViewModel, shown: Boolean) -> Unit = { onBack, vm, shown ->
         val openSearchViewer = { items: List<GalleryItem>, index: Int ->
             selectedViewerItems = items
             selectedViewerIndex = index
@@ -770,6 +770,8 @@ fun NavGraph(
             navController.navigate(Screen.Viewer.route)
         }
         SearchScreen(
+            vm = vm,
+            shown = shown,
             onBack = onBack,
             onPhotoClick = openSearchViewer,
             onRowPhotoClick = { items, index ->
@@ -950,6 +952,7 @@ fun NavGraph(
                 open = searchOpen,
                 onClose = { searchOpen = false },
                 warmUp = { ViewModelProvider(this)[SearchViewModel::class.java] },
+                onEnd = { ViewModelProvider(this)[SearchViewModel::class.java].resetForNextOpen() },
                 under = {
                     GalleryScreen(
                         onPhotoClick = openTimelineViewer,
@@ -1030,8 +1033,8 @@ fun NavGraph(
                         onPendingWidgetPhotoConsumed = onWidgetPhotoConsumed,
                     )
                 },
-            ) {
-                searchScreen { searchOpen = false }
+            ) { kept, open ->
+                searchScreen({ searchOpen = false }, viewModel(viewModelStoreOwner = kept), open)
             }
         }
 
@@ -2266,7 +2269,7 @@ fun NavGraph(
             popEnterTransition = { fadeIn(animationSpec = tween(200)) },
             popExitTransition = { slideOutHorizontally(animationSpec = tween(260)) { it } },
         ) {
-            searchScreen { navController.popBackStack() }
+            searchScreen({ navController.popBackStack() }, hiltViewModel(), true)
         }
 
         composable(

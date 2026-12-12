@@ -822,13 +822,14 @@ internal fun CategoryRail(
     val context = LocalContext.current
     val peopleRail = LocalPeopleRail.current
 
-    val savedCsv by remember {
-        context.settingsDataStore.data.map { it[SettingsKeys.CATEGORY_RAIL_ORDER] }
+    // Null until the saved order is read, so the chips are first drawn in their own order, not the default one.
+    val railPrefs by remember {
+        context.settingsDataStore.data.map {
+            it[SettingsKeys.CATEGORY_RAIL_ORDER] to (it[SettingsKeys.CATEGORY_RAIL_HIDDEN] ?: emptySet())
+        }
     }.collectAsState(initial = null)
-    val hidden by remember {
-        context.settingsDataStore.data.map { it[SettingsKeys.CATEGORY_RAIL_HIDDEN] ?: emptySet() }
-    }.collectAsState(initial = emptySet())
-    val order = remember(savedCsv, hidden) { visibleCategories(savedCsv, hidden) }
+    val hidden = railPrefs?.second ?: emptySet()
+    val order = remember(railPrefs) { railPrefs?.let { (savedCsv, hiddenNames) -> visibleCategories(savedCsv, hiddenNames) }.orEmpty() }
 
     // A category hidden while it was the active filter would leave the timeline filtered with no
     // chip left to clear it, so fall back to All.
@@ -854,6 +855,7 @@ internal fun CategoryRail(
     Column(modifier = modifier) {
         LazyRow(
             state = listState,
+            modifier = Modifier.height(CategoryChipHeight),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 20.dp),
         ) {
@@ -864,7 +866,7 @@ internal fun CategoryRail(
                 val chipFg by animateColorAsState(if (selected) Accent else FgDim, label = "catChipFg")
                 Row(
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(CategoryChipHeight)
                         .clip(shape)
                         .pillSurface(shape, border = if (!selected) PillBorder else null) { chipBg }
                         .clickable { onFilterSelected(if (selected) GalleryFilter.All else cat) }
@@ -883,15 +885,18 @@ internal fun CategoryRail(
             }
             // People chip: present only once at least one person is indexed (which already implies
             // the AI features are on). Toggles the face bar below; highlighted while it is open.
-            if (peopleRail.people.isNotEmpty()) {
+            // Held until the categories are read, or the row would stay anchored on this chip as they are put before it.
+            if (railPrefs != null && peopleRail.people.isNotEmpty()) {
                 item(key = "people") {
                     val selected = peopleRail.active
+                    // The people are read after the rail is up, so the chip fades in where it sits.
                     val chipBg by animateColorAsState(
                         if (selected) Accent.copy(alpha = 0.18f) else PillBg, label = "peopleChipBg")
                     val chipFg by animateColorAsState(if (selected) Accent else FgDim, label = "peopleChipFg")
                     Row(
                         modifier = Modifier
-                            .height(34.dp)
+                            .animateItem(fadeInSpec = tween(CHIP_FADE_MS), placementSpec = null, fadeOutSpec = tween(CHIP_FADE_MS))
+                            .height(CategoryChipHeight)
                             .clip(shape)
                             .pillSurface(shape, border = if (!selected) PillBorder else null) { chipBg }
                             .clickable { peopleRail.onToggle() }
@@ -925,6 +930,9 @@ internal fun CategoryRail(
         }
     }
 }
+
+internal val CategoryChipHeight = 34.dp
+private const val CHIP_FADE_MS = 220
 
 /**
  * Horizontal row of round face thumbnails, one per indexed [PersonUi], shown under the category rail

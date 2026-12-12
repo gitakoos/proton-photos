@@ -23,9 +23,12 @@
 package eu.akoos.photos.presentation.search.components
 
 import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +51,7 @@ import eu.akoos.photos.R
 import eu.akoos.photos.presentation.albums.AlbumCloudBadge
 import eu.akoos.photos.presentation.albums.AlbumShareBadge
 import eu.akoos.photos.presentation.albums.UnifiedAlbumCard
+import eu.akoos.photos.presentation.albums.UnifiedAlbumCardSkeleton
 import eu.akoos.photos.presentation.common.photoVideoCountText
 import eu.akoos.photos.presentation.search.SearchAlbum
 import eu.akoos.photos.presentation.theme.AppColors
@@ -56,6 +60,7 @@ import eu.akoos.photos.presentation.theme.LocalGifAutoplayCovers
 /** Width of one card in the Albums row, narrow enough that the next card peeks in and the row reads
  *  as scrollable. */
 private val AlbumRowCardWidth = 120.dp
+private val AlbumRowCardGap = 12.dp
 
 /**
  * "Albums" section of the Search page: the user's own cloud albums in the Albums tab's order, then the
@@ -72,6 +77,35 @@ fun AlbumsRow(
     modifier: Modifier = Modifier,
 ) {
     if (entries.isEmpty()) return
+    AlbumsFrame(modifier) {
+        CompositionLocalProvider(LocalGifAutoplayCovers provides false) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(AlbumRowCardGap),
+            ) {
+                items(entries, key = { it.key }) { entry ->
+                    SearchAlbumCard(entry = entry, onClick = { onOpen(entry) })
+                }
+            }
+        }
+    }
+}
+
+/** [AlbumsRow] while the albums load: its heading and shimmering cards where the albums will be. */
+@Composable
+fun AlbumsRowSkeleton(modifier: Modifier = Modifier) {
+    AlbumsFrame(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = false).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(AlbumRowCardGap),
+        ) {
+            repeat(4) { UnifiedAlbumCardSkeleton(Modifier.width(AlbumRowCardWidth)) }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsFrame(modifier: Modifier, cards: @Composable () -> Unit) {
     val colors = AppColors.current
     Column(
         modifier = modifier
@@ -86,16 +120,7 @@ fun AlbumsRow(
             letterSpacing = (-0.3).sp,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
         )
-        CompositionLocalProvider(LocalGifAutoplayCovers provides false) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(entries, key = { it.key }) { entry ->
-                    SearchAlbumCard(entry = entry, onClick = { onOpen(entry) })
-                }
-            }
-        }
+        cards()
     }
 }
 

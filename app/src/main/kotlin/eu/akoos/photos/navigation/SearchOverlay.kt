@@ -22,22 +22,26 @@
 package eu.akoos.photos.navigation
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.hilt.navigation.HiltViewModelFactory
@@ -50,7 +54,9 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** The view models of one open search: kept while a photo opened from it is shown, dropped when it closes. */
 class SearchSessionStore : ViewModel() {
@@ -75,8 +81,9 @@ fun SearchOverlay(
     open: Boolean,
     onClose: () -> Unit,
     warmUp: ViewModelStoreOwner.() -> Unit,
+    onEnd: ViewModelStoreOwner.() -> Unit,
     under: @Composable () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (kept: ViewModelStoreOwner, open: Boolean) -> Unit,
 ) {
     val entry = LocalViewModelStoreOwner.current as NavBackStackEntry
     val session: SearchSessionStore = viewModel(viewModelStoreOwner = entry)
@@ -84,32 +91,54 @@ fun SearchOverlay(
     val owner = remember(entry, session) {
         SearchSessionOwner(session.store, HiltViewModelFactory(context, entry), entry.defaultViewModelCreationExtras)
     }
-    // The search's view model is built while the page under it is idle, so opening it starts drawing sooner.
-    LaunchedEffect(open) { if (!open) { delay(WARM_UP_DELAY_MS); owner.warmUp() } }
+    // Lives as long as the page under it, so what the search opens on is read once and kept in memory.
+    val kept = remember(entry) {
+        SearchSessionOwner(entry.viewModelStore, HiltViewModelFactory(context, entry), entry.defaultViewModelCreationExtras)
+    }
     val isOpen = rememberUpdatedState(open)
-    val shown = remember { MutableTransitionState(open) }
-    shown.targetState = open
+    val progress = remember { Animatable(if (open) 1f else 0f) }
+    LaunchedEffect(open) { progress.animateTo(if (open) 1f else 0f, tween(if (open) OPEN_MS else CLOSE_MS)) }
+    // A closed search is composed ahead, off screen and undrawn, so opening it only slides in a page already built.
+    var ready by remember { mutableStateOf(false) }
+    var generation by remember { mutableIntStateOf(0) }
+    LaunchedEffect(open) {
+        if (open) return@LaunchedEffect
+        snapshotFlow { progress.value }.first { it == 0f }
+        if (ready) { session.end(); kept.onEnd(); generation++ }
+        ready = false
+        delay(WARM_UP_DELAY_MS)
+        kept.warmUp()
+        ready = true
+    }
+    val atRest = !progress.isRunning
     // Once the search covers the screen, the page under it is neither drawn nor read out.
-    val covered = shown.currentState && shown.isIdle
+    val covered = open && atRest && progress.value == 1f
+    val hidden = !open && atRest
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize()
                 .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
                 .drawWithContent { if (!covered) drawContent() },
         ) { under() }
-        AnimatedVisibility(
-            visibleState = shown,
-            enter = slideInHorizontally(animationSpec = tween(300)) { it },
-            exit = slideOutHorizontally(animationSpec = tween(260)) { it },
-        ) {
-            // Leaving composition while still open means a screen was opened from the search; it stays.
-            DisposableEffect(Unit) { onDispose { if (!isOpen.value) session.end() } }
-            BackHandler(onBack = onClose)
-            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
-                CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { content() }
+        if (open || !atRest || ready) key(generation) {
+            // Leaving composition while open means a screen was opened from the search; it stays.
+            DisposableEffect(Unit) { onDispose { if (!isOpen.value) { session.end(); kept.onEnd() } } }
+            BackHandler(enabled = open, onBack = onClose)
+            Box(
+                Modifier.fillMaxSize()
+                    .layout { measurable, constraints ->
+                        val page = measurable.measure(constraints)
+                        layout(page.width, page.height) { page.place(((1f - progress.value) * page.width).roundToInt(), 0) }
+                    }
+                    .then(if (hidden) Modifier.clearAndSetSemantics {} else Modifier.pointerInput(Unit) {})
+                    .drawWithContent { if (!hidden) drawContent() },
+            ) {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { content(kept, open) }
             }
         }
     }
 }
 
+private const val OPEN_MS = 300
+private const val CLOSE_MS = 260
 private const val WARM_UP_DELAY_MS = 2_000L

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.common.ShimmerBox
 import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
 import eu.akoos.photos.presentation.gallery.rememberSeamlessGrid
 import eu.akoos.photos.presentation.theme.AppColors
@@ -146,6 +147,24 @@ fun MonthTileRow(
         // don't stretch across the full width when the row isn't full.
         repeat(3 - row.size) {
             Box(modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/** [MonthTileRow] while the library loads: three shimmering tiles in the same places. */
+@Composable
+fun MonthTileRowSkeleton(modifier: Modifier = Modifier) {
+    val seamless = rememberSeamlessGrid()
+    val gap = if (seamless) 2.dp else 4.dp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (seamless) 0.dp else 6.dp)
+            .padding(bottom = gap),
+    ) {
+        repeat(3) {
+            ShimmerBox(modifier = Modifier.weight(1f).aspectRatio(1f), cornerRadius = if (seamless) 0.dp else 10.dp)
         }
     }
 }
