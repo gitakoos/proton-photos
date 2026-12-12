@@ -240,6 +240,11 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
         Screen.ThemeSettings.route,
     ),
     SettingsSearchEntry(
+        R.string.settings_liquid_glass, R.string.settings_appearance,
+        listOf("liquid glass", "glass", "blur", "frosted", "translucent", "üveg", "folyékony üveg", "elmosás", "homályos"),
+        Screen.ThemeSettings.route,
+    ),
+    SettingsSearchEntry(
         R.string.settings_app_icon, R.string.settings_appearance,
         listOf("icon", "app icon", "launcher", "disguise", "hide", "clock", "calculator", "notes", "logo", "name", "santa", "christmas", "ikon", "alkalmazás ikon", "álcázás", "elrejtés", "óra", "számológép", "jegyzetek", "név", "mikulás", "karácsony"),
         Screen.AppIcon.route,
