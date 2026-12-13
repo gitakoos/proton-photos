@@ -397,6 +397,20 @@
             </intent-filter>
         </activity-alias>
 
+        <activity-alias
+            android:name=".IconSanta"
+            android:targetActivity=".MainHostActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_santa"
+            android:roundIcon="@mipmap/ic_launcher_santa"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Dark theme override for ProtonCore auth screens -->
         <activity
             android:name="me.proton.core.auth.presentation.ui.LoginActivity"

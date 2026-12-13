@@ -34,3 +34,4 @@ temp*/
 .env
 .env.*
 /third_party/sqlcipher/
+node_modules/

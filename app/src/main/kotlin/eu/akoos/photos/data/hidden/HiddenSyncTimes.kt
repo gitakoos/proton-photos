@@ -67,6 +67,13 @@ object HiddenSyncTimes {
     fun albumsShown(prefs: MutablePreferences, linkIds: Collection<String>, at: Long) =
         record(prefs, SettingsKeys.HIDDEN_ALBUM_SHOW_TIMES, SettingsKeys.HIDDEN_ALBUM_HIDE_TIMES, linkIds, at)
 
+    /** Gives each hide kept without a time the time [at], so another device's show of unknown order cannot undo it. */
+    fun stampUntimedHides(prefs: MutablePreferences, at: Long) {
+        val state = HiddenSyncStore.stateOf(prefs)
+        photosHidden(prefs, state.photos.hidden.filterValues { it <= 0L }.keys, at)
+        albumsHidden(prefs, state.albums.hidden.filterValues { it <= 0L }.keys, at)
+    }
+
     /** The photos another device hid that wait for the app to move them into the vault, with that device's times. */
     fun remoteHideQueue(prefs: Preferences): Map<String, Long> = parse(prefs[SettingsKeys.HIDDEN_REMOTE_HIDE_QUEUE])
 

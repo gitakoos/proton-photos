@@ -35,10 +35,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.albumorder.AlbumOrderRepository
 import eu.akoos.photos.data.autosave.AutoSaveCoordinator
 import eu.akoos.photos.data.autosave.AutoSaveKind
 import eu.akoos.photos.data.autosave.AutoSaveStore
 import eu.akoos.photos.data.db.AppDatabase
+import eu.akoos.photos.data.face.FaceEditCounter
+import eu.akoos.photos.data.label.PhotoLabelRepository
 import eu.akoos.photos.data.mlsync.MlDriveStore
 import eu.akoos.photos.data.mlsync.MlSyncOperation
 import eu.akoos.photos.data.mlsync.MlSyncSignOut
@@ -93,8 +96,25 @@ import javax.inject.Singleton
 internal fun soonRoundDelay(nowMs: Long, firstWaitingMs: Long): Long =
     minOf(SharedBackupScheduler.SAVE_AFTER_MS, maxOf(0L, firstWaitingMs + SharedBackupScheduler.SAVE_AT_MOST_AFTER_MS - nowMs))
 
-/** Tables whose writes are a change of [kinds], made by the user ([byUser]) or by a scan. */
-private class WatchedTables(val kinds: List<SharedBackupKind>, val byUser: Boolean, vararg val tables: String)
+/** When the next round comes after [failedRounds] failed rounds in a row: doubling from [SharedBackupScheduler.SAVE_AFTER_MS], at most the half hour. */
+internal fun nextRoundAfterMs(failedRounds: Int): Long =
+    if (failedRounds <= 0) SharedBackupScheduler.ROUND_EVERY_MS
+    else minOf(SharedBackupScheduler.SAVE_AFTER_MS shl (failedRounds - 1).coerceAtMost(10), SharedBackupScheduler.ROUND_EVERY_MS)
+
+/** Tables whose writes are a change of [kinds]; one is the user's only when [userEdits] moved since the last write seen. */
+private class WatchedTables(val kinds: List<SharedBackupKind>, val userEdits: UserEditWatch?, vararg val tables: String)
+
+/** Tells the user's writes from a scan's or an import's by a count only user edits move ([FaceEditCounter] and the like). */
+internal class UserEditWatch(private val userEdits: () -> Long) {
+    private var seen = userEdits()
+
+    /** Whether the user edited since the last call, so the write just seen counts as the user's. */
+    @Synchronized
+    fun changedByUser(): Boolean {
+        val now = userEdits()
+        return (now != seen).also { seen = now }
+    }
+}
 
 @Singleton
 class SharedBackupScheduler @Inject constructor(
@@ -112,6 +132,9 @@ class SharedBackupScheduler @Inject constructor(
     private val driveStore: dagger.Lazy<MlDriveStore>,
     private val startupWorkGate: eu.akoos.photos.util.StartupWorkGate,
     @AppScope private val appScope: CoroutineScope,
+    private val faceEdits: FaceEditCounter,
+    private val labels: dagger.Lazy<PhotoLabelRepository>,
+    private val albumOrder: dagger.Lazy<AlbumOrderRepository>,
 ) {
     private val workManager: WorkManager
         get() = WorkManager.getInstance(context)
@@ -132,13 +155,13 @@ class SharedBackupScheduler @Inject constructor(
 
     /** Watches the data the shared backup keeps and runs a round now when it is on. Called once, from the main process. */
     fun start() {
-        for (watch in WATCHED_TABLES) {
+        for (watch in watchedTables()) {
             appScope.launch {
                 try {
                     database.invalidationTracker.createFlow(*watch.tables, emitInitialState = false)
                         .conflate()
                         .collect {
-                            changed(watch.kinds, byUser = watch.byUser)
+                            changed(watch.kinds, byUser = watch.userEdits?.changedByUser() == true)
                             // A scan writes in bursts; noting a change every half minute is enough.
                             delay(CHANGE_SAMPLE_MS)
                         }
@@ -407,12 +430,29 @@ class SharedBackupScheduler @Inject constructor(
         }
     }.getOrDefault(false)
 
-    /** Plans the next round [ROUND_EVERY_MS] from now, or [SAVE_AFTER_MS] after one that failed, and the next look at
-     *  the backup folders [CHECK_EVERY_MS] from now. The round worker calls this as it ends. */
+    /** The tables behind each kind's copy; a write to one is a change of that kind, the user's or a scan's. */
+    private fun watchedTables(): List<WatchedTables> = listOf(
+        WatchedTables(listOf(SharedBackupKind.FACES), null, "face", "face_scan"),
+        WatchedTables(
+            listOf(SharedBackupKind.FACES), UserEditWatch(faceEdits::userMark),
+            "person", "not_person", "person_cover", "person_manual_photo",
+        ),
+        WatchedTables(listOf(SharedBackupKind.SEARCH), null, "image_embedding"),
+        WatchedTables(
+            listOf(SharedBackupKind.LABELS), UserEditWatch { labels.get().userEdits() },
+            "photo_label", "photo_label_name", "photo_label_state", "photo_label_deleted",
+        ),
+        WatchedTables(
+            listOf(SharedBackupKind.ALBUM_ORDER), UserEditWatch { albumOrder.get().userEdits() },
+            "album_order_state", "album_photo_order",
+        ),
+    )
+
+    /** Plans the next round ([nextRoundAfterMs]) and the next folder look ([CHECK_EVERY_MS]), as a round ends. */
     suspend fun scheduleNext() {
         lastCheckMs = System.currentTimeMillis()
         if (!store.isEnabled()) return
-        enqueueCheck(NEXT_WORK, if (store.status.first().lastFailed) SAVE_AFTER_MS else ROUND_EVERY_MS)
+        enqueueCheck(NEXT_WORK, nextRoundAfterMs(store.status.first().failedRounds))
     }
 
     /** Drops every planned check, for a switch turned off or a sign-out. */
@@ -458,20 +498,6 @@ class SharedBackupScheduler @Inject constructor(
         /** A change waits at most this long after the first one no round has picked up, however many follow it. */
         const val SAVE_AT_MOST_AFTER_MS = 10L * 60_000L
 
-        /** The tables behind each kind's copy; a write to one is a change of that kind, made by a scan or the user. */
-        private val WATCHED_TABLES: List<WatchedTables> = listOf(
-            WatchedTables(listOf(SharedBackupKind.FACES), byUser = false, "face", "face_scan"),
-            WatchedTables(
-                listOf(SharedBackupKind.FACES), byUser = true,
-                "person", "not_person", "person_cover", "person_manual_photo",
-            ),
-            WatchedTables(listOf(SharedBackupKind.SEARCH), byUser = false, "image_embedding"),
-            WatchedTables(
-                listOf(SharedBackupKind.LABELS), byUser = true,
-                "photo_label", "photo_label_name", "photo_label_state", "photo_label_deleted",
-            ),
-            WatchedTables(listOf(SharedBackupKind.ALBUM_ORDER), byUser = true, "album_order_state", "album_photo_order"),
-        )
 
         /** The settings behind the hidden list. */
         private val HIDDEN_KEYS = listOf(

@@ -34,6 +34,7 @@ import me.proton.drive.sdk.ProtonPhotosClient
 import me.proton.drive.sdk.entity.LegacyNodeUid
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.fail
@@ -61,9 +62,9 @@ class SdkSharedByMeRouteTest {
     private fun uid(linkId: String, volume: String = "v") = LegacyNodeUid(volumeId = volume, linkId = linkId)
 
     @Test
-    fun `the route starts switched off`() {
-        assertFalse(SdkRoute.SHARED_BY_ME.defaultOn)
-        assertFalse(routeSwitchedOn(null, SdkRoute.SHARED_BY_ME.defaultOn))
+    fun `the route starts switched on`() {
+        assertTrue(SdkRoute.SHARED_BY_ME.defaultOn)
+        assertTrue(routeSwitchedOn(null, SdkRoute.SHARED_BY_ME.defaultOn))
     }
 
     @Test

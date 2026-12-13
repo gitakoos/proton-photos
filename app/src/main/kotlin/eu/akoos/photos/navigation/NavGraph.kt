@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -133,6 +135,11 @@ import eu.akoos.photos.presentation.gifmaker.GifMakerScreen
 import eu.akoos.photos.presentation.metadata.MetadataEditorScreen
 import eu.akoos.photos.presentation.onboarding.OnboardingScreen
 import eu.akoos.photos.presentation.settings.AboutScreen
+import eu.akoos.photos.presentation.settings.DriveBackupPrompt
+import eu.akoos.photos.presentation.settings.DriveBackupPromptViewModel
+import eu.akoos.photos.presentation.settings.SdkInfoNext
+import eu.akoos.photos.presentation.settings.SdkInfoPrompt
+import eu.akoos.photos.presentation.settings.SdkInfoPromptViewModel
 import eu.akoos.photos.presentation.whatsnew.ThankYouDialog
 import eu.akoos.photos.presentation.whatsnew.ThankYouViewModel
 import eu.akoos.photos.presentation.settings.AccountScreen
@@ -168,6 +175,7 @@ import eu.akoos.photos.presentation.map.mapFocusRoute
 import eu.akoos.photos.presentation.map.parseMapFocus
 import eu.akoos.photos.presentation.map.vector.CustomMapScreen
 import eu.akoos.photos.presentation.search.SearchScreen
+import eu.akoos.photos.presentation.search.SearchViewModel
 import eu.akoos.photos.presentation.settings.TrashScreen
 import eu.akoos.photos.presentation.viewer.PhotoViewerScreen
 import eu.akoos.photos.presentation.news.NewsScreen
@@ -452,6 +460,11 @@ fun NavGraph(
     // screen's hidden preview trigger, so either place can raise the dialog rendered here at the root.
     val thankYouVm: ThankYouViewModel = hiltViewModel()
     val thanksVisible by thankYouVm.visible.collectAsStateWithLifecycle()
+    val driveBackupPromptVm: DriveBackupPromptViewModel = hiltViewModel()
+    val driveBackupPromptItems by driveBackupPromptVm.items.collectAsStateWithLifecycle()
+    val sdkInfoVm: SdkInfoPromptViewModel = hiltViewModel()
+    val sdkInfoVisible by sdkInfoVm.visible.collectAsStateWithLifecycle()
+    val sdkInfoNext by sdkInfoVm.next.collectAsStateWithLifecycle()
     // A dialog raised on its own opens above the app lock, so the thank-you waits for the unlock.
     val appLock = LocalAppLock.current
     // Which map the entry points open: false (default) = the modern world map, true = the classic OSM map.
@@ -746,6 +759,63 @@ fun NavGraph(
         LocalViewerReturnKey provides viewerReturnKey,
         LocalSnackbarClearance provides snackbarClearance,
     ) {
+    // Search as the dock opens it over the timeline, and as its own destination from other pages.
+    val searchScreen: @Composable (onBack: () -> Unit, vm: SearchViewModel, shown: Boolean) -> Unit = { onBack, vm, shown ->
+        val openSearchViewer = { items: List<GalleryItem>, index: Int ->
+            selectedViewerItems = items
+            selectedViewerIndex = index
+            selectedViewerHiddenLinkIds = emptySet()
+            viewerFromAlbum = false
+            viewerTrashMode = false
+            navController.navigate(Screen.Viewer.route)
+        }
+        SearchScreen(
+            vm = vm,
+            shown = shown,
+            onBack = onBack,
+            onPhotoClick = openSearchViewer,
+            onRowPhotoClick = { items, index ->
+                viewerRowItems = items
+                openSearchViewer(items, index)
+            },
+            onEditMetadata = { selection ->
+                // Search covers only the user's own library, so the editor's per-item rules decide what is writable.
+                metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
+                navController.navigate(Screen.MetadataEditor.route)
+            },
+            onCreateCollage = { selection ->
+                collageItems = selection
+                navController.navigate(Screen.Collage.route)
+            },
+            onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
+            onOpenAlbum = { album ->
+                selectedAlbum = album
+                albumOpenedToShare = false
+                albumOpenAction = null
+                navController.navigate(Screen.AlbumDetail.route)
+            },
+            onOpenDeviceFolder = { bucketName ->
+                selectedDeviceFolder = bucketName
+                deviceFolderOpenAction = null
+                deviceFolderFromVault = false
+                navController.navigate(Screen.DeviceFolderDetail.route)
+            },
+            // The pages the Albums tab's shortcut tiles lead to, by the same routes.
+            onOpenDestination = { tile ->
+                when (tile) {
+                    LibraryTile.Collection -> navController.navigate(Screen.Memories.route)
+                    LibraryTile.Hidden -> navController.navigate(Screen.HiddenAlbum.route)
+                    LibraryTile.Shared -> navController.navigate(Screen.Shared.route)
+                    LibraryTile.Map ->
+                        if (!mapStylePrompted) showMapStyleChooser = true
+                        else navController.navigate(if (mapStyleOsm) Screen.Map.route else Screen.CustomMap.route)
+                    LibraryTile.Calendar -> navController.navigate(Screen.Calendar.route)
+                    LibraryTile.People -> navController.navigate(Screen.People.route)
+                    LibraryTile.Offline -> navController.navigate(Screen.Offline.route)
+                }
+            },
+        )
+    }
     // Routes that open with their own full-width slide from the side (Search, the third tab of the dock), so
     // the screen behind them holds still and is covered or uncovered by it, instead of moving too.
     val scaleOpenRoutes = setOf(Screen.Search.route)
@@ -808,7 +878,12 @@ fun NavGraph(
             // the button, the arrow and its own BackHandler, so every exit settles the gate. Without
             // that handler a system back popped this composable here instead, leaving the version
             // unseen and the screen due again on the next launch.
-            WhatsNewScreen(onDone = { navController.popBackStack() })
+            WhatsNewScreen(
+                onDone = {
+                    navController.popBackStack()
+                    sdkInfoVm.afterWhatsNew()
+                },
+            )
         }
 
         composable(Screen.WhatsNewHistory.route) {
@@ -872,85 +947,95 @@ fun NavGraph(
                 viewerTrashMode = false
                 navController.navigate(Screen.Viewer.route)
             }
-            GalleryScreen(
-                onPhotoClick = openTimelineViewer,
-                onMemoryClick = { items, index, hiddenCloudLinkIds ->
-                    viewerRowItems = items
-                    openTimelineViewer(items, index, hiddenCloudLinkIds)
+            var searchOpen by rememberSaveable { mutableStateOf(false) }
+            SearchOverlay(
+                open = searchOpen,
+                onClose = { searchOpen = false },
+                warmUp = { ViewModelProvider(this)[SearchViewModel::class.java] },
+                onEnd = { ViewModelProvider(this)[SearchViewModel::class.java].resetForNextOpen() },
+                under = {
+                    GalleryScreen(
+                        onPhotoClick = openTimelineViewer,
+                        onMemoryClick = { items, index, hiddenCloudLinkIds ->
+                            viewerRowItems = items
+                            openTimelineViewer(items, index, hiddenCloudLinkIds)
+                        },
+                        onAlbumClick = { album ->
+                            selectedAlbum = album
+                            albumOpenedToShare = false
+                            albumOpenAction = null
+                            navController.navigate(Screen.AlbumDetail.route)
+                        },
+                        onAlbumShareClick = { album ->
+                            selectedAlbum = album
+                            albumOpenedToShare = true
+                            albumOpenAction = null
+                            navController.navigate(Screen.AlbumDetail.route)
+                        },
+                        onAlbumActionClick = { album, action ->
+                            selectedAlbum = album
+                            albumOpenedToShare = false
+                            albumOpenAction = action
+                            navController.navigate(Screen.AlbumDetail.route)
+                        },
+                        onDeviceFolderClick = { bucketName ->
+                            selectedDeviceFolder = bucketName
+                            deviceFolderOpenAction = null
+                            deviceFolderFromVault = false
+                            navController.navigate(Screen.DeviceFolderDetail.route)
+                        },
+                        onDeviceFolderActionClick = { bucketName, action ->
+                            selectedDeviceFolder = bucketName
+                            deviceFolderOpenAction = action
+                            deviceFolderFromVault = false
+                            navController.navigate(Screen.DeviceFolderDetail.route)
+                        },
+                        onSettingsClick = { navController.navigate(Screen.Settings.route) },
+                        onOpenUploads = { navController.navigate("activity?tab=uploads") },
+                        onOpenDownloads = { navController.navigate("activity?tab=downloads") },
+                        onHiddenAlbumClick = { navController.navigate(Screen.HiddenAlbum.route) },
+                        onSearchClick = { searchOpen = true },
+                        onCalendarClick = { navController.navigate(Screen.Calendar.route) },
+                        onMemoriesClick = { navController.navigate(Screen.Memories.route) },
+                        onOpenMap = {
+                            if (!mapStylePrompted) {
+                                showMapStyleChooser = true
+                            } else {
+                                navController.navigate(if (mapStyleOsm) Screen.Map.route else Screen.CustomMap.route)
+                            }
+                        },
+                        onOpenPeople = { navController.navigate(Screen.People.route) },
+                        onOpenOffline = { navController.navigate(Screen.Offline.route) },
+                        onOpenShared = { navController.navigate(Screen.Shared.route) },
+                        onOpenTimelineFilter = { navController.navigate(Screen.TimelineFilter.route) },
+                        onOpenAlbumsSettings = { navController.navigate(Screen.AlbumsSettings.route) },
+                        onEditMetadata = { selection ->
+                            // A timeline selection is the user's own library, so the editor's per-item rules decide.
+                            metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
+                            navController.navigate(Screen.MetadataEditor.route)
+                        },
+                        onCreateCollage = { selection ->
+                            collageItems = selection
+                            navController.navigate(Screen.Collage.route)
+                        },
+                        onCreateGif = navigateToGifMakerForItem,
+                        onStartNewFolderPick = { name ->
+                            pendingLocalFolderName = name
+                            navController.navigate(Screen.LocalFolderPhotoPicker.route)
+                        },
+                        newFolderPickedItems = localFolderPicked,
+                        newFolderPickedName = pendingLocalFolderName,
+                        onNewFolderPickConsumed = {
+                            localFolderPicked = null
+                            pendingLocalFolderName = null
+                        },
+                        pendingWidgetPhotoUri = widgetPhotoUri,
+                        onPendingWidgetPhotoConsumed = onWidgetPhotoConsumed,
+                    )
                 },
-                onAlbumClick = { album ->
-                    selectedAlbum = album
-                    albumOpenedToShare = false
-                    albumOpenAction = null
-                    navController.navigate(Screen.AlbumDetail.route)
-                },
-                onAlbumShareClick = { album ->
-                    selectedAlbum = album
-                    albumOpenedToShare = true
-                    albumOpenAction = null
-                    navController.navigate(Screen.AlbumDetail.route)
-                },
-                onAlbumActionClick = { album, action ->
-                    selectedAlbum = album
-                    albumOpenedToShare = false
-                    albumOpenAction = action
-                    navController.navigate(Screen.AlbumDetail.route)
-                },
-                onDeviceFolderClick = { bucketName ->
-                    selectedDeviceFolder = bucketName
-                    deviceFolderOpenAction = null
-                    deviceFolderFromVault = false
-                    navController.navigate(Screen.DeviceFolderDetail.route)
-                },
-                onDeviceFolderActionClick = { bucketName, action ->
-                    selectedDeviceFolder = bucketName
-                    deviceFolderOpenAction = action
-                    deviceFolderFromVault = false
-                    navController.navigate(Screen.DeviceFolderDetail.route)
-                },
-                onSettingsClick = { navController.navigate(Screen.Settings.route) },
-                onOpenUploads = { navController.navigate("activity?tab=uploads") },
-                onOpenDownloads = { navController.navigate("activity?tab=downloads") },
-                onHiddenAlbumClick = { navController.navigate(Screen.HiddenAlbum.route) },
-                onSearchClick = { navController.navigate(Screen.Search.route) },
-                onCalendarClick = { navController.navigate(Screen.Calendar.route) },
-                onMemoriesClick = { navController.navigate(Screen.Memories.route) },
-                onOpenMap = {
-                    if (!mapStylePrompted) {
-                        showMapStyleChooser = true
-                    } else {
-                        navController.navigate(if (mapStyleOsm) Screen.Map.route else Screen.CustomMap.route)
-                    }
-                },
-                onOpenPeople = { navController.navigate(Screen.People.route) },
-                onOpenOffline = { navController.navigate(Screen.Offline.route) },
-                onOpenShared = { navController.navigate(Screen.Shared.route) },
-                onOpenTimelineFilter = { navController.navigate(Screen.TimelineFilter.route) },
-                onOpenAlbumsSettings = { navController.navigate(Screen.AlbumsSettings.route) },
-                onEditMetadata = { selection ->
-                    // A timeline selection is the user's own library, never an album someone shared
-                    // with them, so the editor's own per-item rules decide what is writable.
-                    metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
-                    navController.navigate(Screen.MetadataEditor.route)
-                },
-                onCreateCollage = { selection ->
-                    collageItems = selection
-                    navController.navigate(Screen.Collage.route)
-                },
-                onCreateGif = navigateToGifMakerForItem,
-                onStartNewFolderPick = { name ->
-                    pendingLocalFolderName = name
-                    navController.navigate(Screen.LocalFolderPhotoPicker.route)
-                },
-                newFolderPickedItems = localFolderPicked,
-                newFolderPickedName = pendingLocalFolderName,
-                onNewFolderPickConsumed = {
-                    localFolderPicked = null
-                    pendingLocalFolderName = null
-                },
-                pendingWidgetPhotoUri = widgetPhotoUri,
-                onPendingWidgetPhotoConsumed = onWidgetPhotoConsumed,
-            )
+            ) { kept, open ->
+                searchScreen({ searchOpen = false }, viewModel(viewModelStoreOwner = kept), open)
+            }
         }
 
         composable(Screen.Calendar.route) {
@@ -2178,66 +2263,13 @@ fun NavGraph(
 
         composable(
             Screen.Search.route,
-            // Search is the dock's third tab, so it comes in from the side over the page that was showing, and
-            // leaves the same way, the Add to album screen's own motion.
+            // Search opened from another page slides in over it and leaves the same way.
             enterTransition = { slideInHorizontally(animationSpec = tween(300)) { it } },
             exitTransition = { fadeOut(animationSpec = tween(160)) },
             popEnterTransition = { fadeIn(animationSpec = tween(200)) },
             popExitTransition = { slideOutHorizontally(animationSpec = tween(260)) { it } },
         ) {
-            val openSearchViewer = { items: List<GalleryItem>, index: Int ->
-                selectedViewerItems = items
-                selectedViewerIndex = index
-                selectedViewerHiddenLinkIds = emptySet()
-                viewerFromAlbum = false
-                viewerTrashMode = false
-                navController.navigate(Screen.Viewer.route)
-            }
-            SearchScreen(
-                onBack = { navController.popBackStack() },
-                onPhotoClick = openSearchViewer,
-                onRowPhotoClick = { items, index ->
-                    viewerRowItems = items
-                    openSearchViewer(items, index)
-                },
-                onEditMetadata = { selection ->
-                    // Search runs over the user's own library, never an album someone shared with
-                    // them, so the editor's own per-item rules decide what is writable.
-                    metadataEditorRequest = MetadataEditorRequest(selection, isReadOnlyAlbum = false)
-                    navController.navigate(Screen.MetadataEditor.route)
-                },
-                onCreateCollage = { selection ->
-                    collageItems = selection
-                    navController.navigate(Screen.Collage.route)
-                },
-                onOpenPerson = { personId -> navController.navigate(Screen.PersonDetail.create(personId)) },
-                onOpenAlbum = { album ->
-                    selectedAlbum = album
-                    albumOpenedToShare = false
-                    albumOpenAction = null
-                    navController.navigate(Screen.AlbumDetail.route)
-                },
-                onOpenDeviceFolder = { bucketName ->
-                    selectedDeviceFolder = bucketName
-                    deviceFolderOpenAction = null
-                    deviceFolderFromVault = false
-                    navController.navigate(Screen.DeviceFolderDetail.route)
-                },
-                // The pages the Albums tab's shortcut tiles lead to, by the same routes.
-                onOpenDestination = { tile ->
-                    when (tile) {
-                        LibraryTile.Collection -> navController.navigate(Screen.Memories.route)
-                        LibraryTile.Hidden -> navController.navigate(Screen.HiddenAlbum.route)
-                        LibraryTile.Shared -> navController.navigate(Screen.Shared.route)
-                        LibraryTile.Map ->
-                            if (!mapStylePrompted) showMapStyleChooser = true
-                            else navController.navigate(if (mapStyleOsm) Screen.Map.route else Screen.CustomMap.route)
-                        LibraryTile.Calendar -> navController.navigate(Screen.Calendar.route)
-                        LibraryTile.People -> navController.navigate(Screen.People.route)
-                        LibraryTile.Offline -> navController.navigate(Screen.Offline.route)
-                    }
-                },
-            )
+            searchScreen({ navController.popBackStack() }, hiltViewModel(), true)
         }
 
         composable(
@@ -2438,6 +2470,29 @@ fun NavGraph(
                     runCatching { navContext.startActivity(intent) }
                 },
             )
+        }
+
+        if (sdkInfoVisible && !appLock.isLocked) {
+            SdkInfoPrompt(
+                onAnswer = { openSettings ->
+                    sdkInfoVm.answer(openSettings)
+                    if (openSettings) navController.navigate(Screen.SdkSettings.route)
+                },
+            )
+        }
+        // The Drive backup question follows the Drive library note, after its settings page if that was opened.
+        LaunchedEffect(sdkInfoNext) {
+            val next = sdkInfoNext ?: return@LaunchedEffect
+            if (next == SdkInfoNext.AFTER_SETTINGS) {
+                navController.currentBackStackEntryFlow
+                    .dropWhile { it.destination.route != Screen.SdkSettings.route }
+                    .first { it.destination.route != Screen.SdkSettings.route }
+            }
+            sdkInfoVm.nextTaken()
+            driveBackupPromptVm.afterWhatsNew()
+        }
+        driveBackupPromptItems?.let { items ->
+            if (!appLock.isLocked) DriveBackupPrompt(items, onAnswer = driveBackupPromptVm::answer)
         }
 
         // One app-wide undo bar: any screen's reversible action shows here, over whatever route is

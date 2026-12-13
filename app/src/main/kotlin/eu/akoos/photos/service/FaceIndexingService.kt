@@ -45,6 +45,8 @@ import eu.akoos.photos.data.face.FaceIndexingScheduler
 import eu.akoos.photos.data.face.FaceIndexingState
 import eu.akoos.photos.data.notification.NotificationIds
 import eu.akoos.photos.data.notification.ensureNotificationChannel
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.FaceDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +83,9 @@ import javax.inject.Inject
 class FaceIndexingService : Service() {
 
     @Inject lateinit var scheduler: FaceIndexingScheduler
+
+    /** When this service went to the foreground, or 0 while it is not, for the hourly diagnostics line. */
+    private var foregroundSinceMs = 0L
 
     /** Service-scoped scope for the trigger and the progress watcher; cancelled in [onDestroy]. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -150,6 +155,7 @@ class FaceIndexingService : Service() {
         // Note the foreground start once per session (a re-kick does not reset it), so the copied
         // diagnostics can show how long this dataSync service has run against the platform's daily budget.
         FaceDiagnostics.recordFgsStart()
+        if (foregroundSinceMs == 0L) foregroundSinceMs = SystemClock.elapsedRealtime()
 
         if (!started) {
             started = true
@@ -192,6 +198,7 @@ class FaceIndexingService : Service() {
         runCatching { NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID) }
         // The foreground session ended, so the diagnostics runtime reads "off" until the next start.
         FaceDiagnostics.recordFgsStop()
+        if (foregroundSinceMs != 0L) BackgroundWorkDiagnostics.record(BackgroundJob.FOREGROUND_SERVICE, SystemClock.elapsedRealtime() - foregroundSinceMs, 0)
     }
 
     /**

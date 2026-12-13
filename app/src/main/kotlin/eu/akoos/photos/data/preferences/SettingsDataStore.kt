@@ -237,6 +237,9 @@ object SettingsKeys {
      *  default, and only offered on Android 12 and newer. */
     val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
 
+    /** The festive app logo inside the app during a holiday season. Absent means on. */
+    val SEASONAL_LOGO = booleanPreferencesKey("seasonal_logo")
+
     /** When true, the green "backed up" cloud badges are tinted with the palette accent colour instead of
      *  the fixed green. Off by default, so the badges stay green unless the user turns it on. */
     val TINT_CLOUD_WITH_ACCENT = booleanPreferencesKey("tint_cloud_with_accent")
@@ -930,6 +933,9 @@ object SettingsKeys {
     val SHARED_BACKUP_LAST_AT = longPreferencesKey("shared_backup_last_at")
     val SHARED_BACKUP_LAST_FAILED = booleanPreferencesKey("shared_backup_last_failed")
 
+    /** How many shared-backup rounds in a row failed, so the retries wait longer each time. */
+    val SHARED_BACKUP_FAILED_ROUNDS = intPreferencesKey("shared_backup_failed_rounds")
+
     /** What each kind's own copy on Drive held when this device last wrote it, as `"kind|sha256"` over the copy with
      *  its time left out, so an unchanged copy is not written again. */
     val SHARED_BACKUP_SAVED = stringSetPreferencesKey("shared_backup_saved")
@@ -981,6 +987,12 @@ object SettingsKeys {
 
     /** Set once the older per-kind automatic saves were folded into the automatic Drive backup. */
     val SHARED_BACKUP_AUTOSAVE_FOLDED = booleanPreferencesKey("shared_backup_autosave_folded")
+
+    /** Set once the user answered the question after What's New whether to turn on the backup to Drive; device-wide. */
+    val SHARED_BACKUP_PROMPTED = booleanPreferencesKey("shared_backup_prompted")
+
+    /** Set once the note after What's New about Proton's Drive library was shown; device-wide. */
+    val SDK_INFO_SHOWN = booleanPreferencesKey("sdk_info_shown")
 
     // Favorites — stores URIs (local) or linkIds (cloud) of favorited photos
     val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
@@ -1152,11 +1164,7 @@ object SettingsKeys {
      */
     val DRIVE_SDK_CLIENT_UID = stringPreferencesKey("drive_sdk_client_uid")
 
-    /**
-     * Send photo tags and favourites through the Drive SDK instead of the app's own requests. Off unless
-     * turned on in Settings > Proton Drive SDK; read through [eu.akoos.photos.data.sdk.SdkRouting], which
-     * falls back to the app's own requests whenever an SDK call fails.
-     */
+    /** Send photo tags and favourites through the Drive SDK; on until switched off, read through [eu.akoos.photos.data.sdk.SdkRouting]. */
     val SDK_ROUTE_TAGS = booleanPreferencesKey("sdk_route_tags")
 
     /** Move photos to the Drive trash and back through the Drive SDK; see [SDK_ROUTE_TAGS]. */
@@ -1177,7 +1185,7 @@ object SettingsKeys {
     /** List, leave and add to albums shared with this user, and download their photos, through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_SHARED = booleanPreferencesKey("sdk_route_shared")
 
-    /** List the photos this user shares by link through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    /** List the photos this user shares by link through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_SHARED_BY_ME = booleanPreferencesKey("sdk_route_shared_by_me")
 
     /** Save photos of an album shared with this user into the own library through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
@@ -1192,7 +1200,7 @@ object SettingsKeys {
     /** List an album's photos through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_ALBUM_PHOTOS = booleanPreferencesKey("sdk_route_album_photos")
 
-    /** Fetch grid and HD thumbnails through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    /** Fetch grid and HD thumbnails through the Drive SDK; see [SDK_ROUTE_TAGS]. */
     val SDK_ROUTE_THUMBNAILS = booleanPreferencesKey("sdk_route_thumbnails")
 
     /**

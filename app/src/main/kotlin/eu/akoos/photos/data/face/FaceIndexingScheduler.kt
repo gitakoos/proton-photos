@@ -110,6 +110,8 @@ import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.ClusterFacesUseCase
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
 import eu.akoos.photos.service.FaceIndexingService
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.DeviceHealthPolicy
 import eu.akoos.photos.util.FaceDiagnostics
 import eu.akoos.photos.util.HealthVerdict
@@ -864,6 +866,7 @@ class FaceIndexingScheduler @Inject constructor(
         // what made a fresh start after import or reset appear to do nothing).
         if (!running.compareAndSet(false, true)) { restart.request(); return }
         walkRunning.value = true
+        val walkStartMs = SystemClock.elapsedRealtime()
         // This pass supersedes any re-kick an earlier settled pass left for its retries.
         retryKick.cancel()
         // Taken before this pass reads a face or a scan marker: once an import begins (or a sign-out or
@@ -1325,6 +1328,7 @@ class FaceIndexingScheduler @Inject constructor(
                 )
             }
         } finally {
+            BackgroundWorkDiagnostics.record(BackgroundJob.FACE_WALK, SystemClock.elapsedRealtime() - walkStartMs, tally.moved)
             if (holdsGate) mlWalkGate.release(MlRail.FACE)
             if (!stopRequested && writeFence.allows(passToken)) saveWalkState(userId)
             running.set(false)

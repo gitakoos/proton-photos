@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,6 +55,10 @@ class AlbumOrderRepository @Inject constructor(
     private val dao: AlbumOrderDao,
 ) {
     private val seeded = Collections.synchronizedSet(HashSet<String>())
+    private val userEditCount = AtomicLong(0L)
+
+    /** How many order choices the user has made in this process; what other devices' copies bring never moves it. */
+    fun userEdits(): Long = userEditCount.get()
 
     fun observe(userKey: String, albumKey: String): Flow<StoredAlbumOrder> =
         combine(dao.observeState(userKey, albumKey), dao.observeArrangement(userKey, albumKey)) { state, keys ->
@@ -78,11 +83,13 @@ class AlbumOrderRepository @Inject constructor(
             .distinctUntilChanged()
 
     suspend fun setMode(userKey: String, albumKey: String, mode: String, nowMs: Long = System.currentTimeMillis()) {
+        userEditCount.incrementAndGet()
         dao.setMode(userKey, albumKey, mode, nowMs)
     }
 
     /** A Done in arrange mode: [keys] become the album's order and the album switches to it, in one write. */
     suspend fun saveCustom(userKey: String, albumKey: String, keys: List<String>, nowMs: Long = System.currentTimeMillis()) {
+        userEditCount.incrementAndGet()
         dao.saveCustom(userKey, albumKey, keys, AlbumOrderSnapshot.MODE_CUSTOM, nowMs)
     }
 

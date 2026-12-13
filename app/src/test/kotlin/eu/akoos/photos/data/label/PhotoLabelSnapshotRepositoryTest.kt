@@ -79,6 +79,21 @@ class PhotoLabelSnapshotRepositoryTest {
         repo.applySnapshot(ACCOUNT, snapshot.copy(deviceId = from), ownDeviceId = OWN, now = 5_000L)
 
     @Test
+    fun `a label the user sets counts as the user's edit`() = runTest {
+        repo.setLabels(LINK, listOf("trip"))
+
+        assertEquals(1L, repo.userEdits())
+    }
+
+    @Test
+    fun `a label another device's copy brings is not counted as the user's edit`() = runTest {
+        restore(saved(OTHER_DEVICE, photo(LINK, "trip")))
+
+        assertEquals(listOf("trip"), labels(LINK))
+        assertEquals(0L, repo.userEdits())
+    }
+
+    @Test
     fun `the snapshot lists every labelled photo with its labels in order`() = runTest {
         repo.setLabels(LINK, listOf("zebra", "apple"))
         repo.setLabels(LINK_2, listOf("mango"))

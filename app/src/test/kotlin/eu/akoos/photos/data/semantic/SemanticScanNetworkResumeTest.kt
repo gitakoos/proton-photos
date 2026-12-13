@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.data.semantic
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +43,22 @@ class SemanticScanNetworkResumeTest {
     @Test
     fun `does not kick while still metered`() {
         assertFalse(shouldResumeSemanticScanOnUnmetered(wasUnmetered = false, nowUnmetered = false))
+    }
+
+    @Test
+    fun `text reading gets its share of the walk's wall time, not the sum over the workers`() {
+        assertEquals(600L, textShareOfWallMs(wallMs = 1_000, textItemsMs = 1_800, allItemsMs = 3_000))
+    }
+
+    @Test
+    fun `a walk with no text-only photos books no text reading time`() {
+        assertEquals(0L, textShareOfWallMs(wallMs = 1_000, textItemsMs = 0, allItemsMs = 3_000))
+        assertEquals(0L, textShareOfWallMs(wallMs = 1_000, textItemsMs = 0, allItemsMs = 0))
+    }
+
+    @Test
+    fun `a text-only walk books all of its wall time as text reading`() {
+        assertEquals(1_000L, textShareOfWallMs(wallMs = 1_000, textItemsMs = 3_000, allItemsMs = 3_000))
     }
 
     @Test

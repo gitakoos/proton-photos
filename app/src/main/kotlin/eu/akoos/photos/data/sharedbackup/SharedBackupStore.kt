@@ -43,8 +43,11 @@ enum class SharedBackupKind(val key: String) {
     ALBUM_ORDER("albumOrder")
 }
 
+/** The failed rounds in a row are counted up to this; [nextRoundAfterMs] has reached the half hour by then. */
+private const val MAX_FAILED_ROUNDS = 5
+
 /** How the shared backup stands, for the settings row. */
-data class SharedBackupStatus(val enabled: Boolean, val lastAtMs: Long, val lastFailed: Boolean)
+data class SharedBackupStatus(val enabled: Boolean, val lastAtMs: Long, val lastFailed: Boolean, val failedRounds: Int = 0)
 
 /**
  * The jobs that use the Drive SDK, the machine-learning and label saves and restores and the shared backup's round,
@@ -98,6 +101,7 @@ class SharedBackupStore @Inject constructor(@ApplicationContext private val cont
                 prefs.remove(SettingsKeys.SHARED_BACKUP_FACES_SAVED_AT)
                 prefs.remove(SettingsKeys.SHARED_BACKUP_SEARCH_SAVED_AT)
                 prefs[SettingsKeys.SHARED_BACKUP_LAST_FAILED] = false
+                prefs.remove(SettingsKeys.SHARED_BACKUP_FAILED_ROUNDS)
             }
         }
     }
@@ -224,6 +228,8 @@ class SharedBackupStore @Inject constructor(@ApplicationContext private val cont
         context.settingsDataStore.edit { prefs ->
             prefs[SettingsKeys.SHARED_BACKUP_LAST_AT] = endedMs
             prefs[SettingsKeys.SHARED_BACKUP_LAST_FAILED] = failed
+            val inRow = if (failed) ((prefs[SettingsKeys.SHARED_BACKUP_FAILED_ROUNDS] ?: 0) + 1).coerceAtMost(MAX_FAILED_ROUNDS) else 0
+            prefs[SettingsKeys.SHARED_BACKUP_FAILED_ROUNDS] = inRow
         }
     }
 
@@ -236,6 +242,7 @@ class SharedBackupStore @Inject constructor(@ApplicationContext private val cont
         enabled = this[SettingsKeys.SHARED_BACKUP_ENABLED] == true,
         lastAtMs = this[SettingsKeys.SHARED_BACKUP_LAST_AT] ?: 0L,
         lastFailed = this[SettingsKeys.SHARED_BACKUP_LAST_FAILED] == true,
+        failedRounds = this[SettingsKeys.SHARED_BACKUP_FAILED_ROUNDS] ?: 0,
     )
 
     private fun savedFingerprints(prefs: Preferences): Map<String, String> =

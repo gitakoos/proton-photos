@@ -150,6 +150,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.merge
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.Album
@@ -180,6 +182,7 @@ import eu.akoos.photos.presentation.common.KeepGridAtTopOnChange
 import eu.akoos.photos.presentation.common.ScrollScrubber
 import eu.akoos.photos.presentation.common.ShimmerSquare
 import androidx.compose.material.icons.filled.PrivacyTip
+import eu.akoos.photos.presentation.gallery.CategoryChipHeight
 import eu.akoos.photos.presentation.gallery.CategoryRail
 import eu.akoos.photos.presentation.util.appLocale
 import eu.akoos.photos.presentation.gallery.categoryLabel
@@ -206,13 +209,15 @@ import eu.akoos.photos.presentation.lock.LocalAppLock
 import eu.akoos.photos.presentation.lock.runWhenOpen
 import eu.akoos.photos.presentation.albums.LibraryTile
 import eu.akoos.photos.presentation.search.components.AlbumsRow
+import eu.akoos.photos.presentation.search.components.AlbumsRowSkeleton
 import eu.akoos.photos.presentation.search.components.DestinationsRow
 import eu.akoos.photos.presentation.search.components.JumpToMonthHeader
 import eu.akoos.photos.presentation.search.components.MonthTileRow
+import eu.akoos.photos.presentation.search.components.MonthTileRowSkeleton
 import eu.akoos.photos.presentation.search.components.OnThisDayRow
 import eu.akoos.photos.presentation.search.components.RecentRow
+import eu.akoos.photos.presentation.search.components.RecentRowSkeleton
 import eu.akoos.photos.presentation.search.components.MonthBucket
-import eu.akoos.photos.presentation.search.components.buildMonthBuckets
 import eu.akoos.photos.presentation.gallery.TimelineScrubber
 import eu.akoos.photos.presentation.gallery.TimelineGrouping
 import eu.akoos.photos.presentation.theme.ErrorColor
@@ -223,8 +228,6 @@ import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import eu.akoos.photos.presentation.theme.AppColors
-import eu.akoos.photos.util.computeOnThisDay
-import eu.akoos.photos.util.onThisDayWindowDays
 import java.util.Calendar
 
 /**
@@ -270,6 +273,7 @@ fun SearchScreen(
     /** Set when the search picks photos for a picker rather than acting on them. */
     pick: SearchPick? = null,
     vm: SearchViewModel = hiltViewModel(),
+    shown: Boolean = true,
 ) {
     val colors = AppColors.current
     val query by vm.query.collectAsStateWithLifecycle()
@@ -294,11 +298,14 @@ fun SearchScreen(
     val filter by vm.contentFilter.collectAsStateWithLifecycle()
     val dateSuggestions by vm.dateSuggestions.collectAsStateWithLifecycle()
     val selectedCategory by vm.selectedCategory.collectAsStateWithLifecycle()
-    val people by vm.people.collectAsStateWithLifecycle()
+    val peopleOrNull by vm.people.collectAsStateWithLifecycle()
+    val people = peopleOrNull.orEmpty()
     val selectedPersonId by vm.selectedPersonId.collectAsStateWithLifecycle()
     // Whether the People face bar is revealed under the category rail (mirrors the timeline).
     var peopleExpanded by remember { mutableStateOf(false) }
     val allItems by vm.allItems.collectAsStateWithLifecycle()
+    val libraryLoaded by vm.libraryLoaded.collectAsStateWithLifecycle()
+    val idleSections by vm.idleSections.collectAsStateWithLifecycle()
     val vmSelectedItems by vm.selectedItems.collectAsStateWithLifecycle()
     val selectedItems = pick?.selected ?: vmSelectedItems
     val isDeleting by vm.isDeleting.collectAsStateWithLifecycle()
@@ -311,6 +318,11 @@ fun SearchScreen(
     // Typed month and category names match in the language the page is drawn in.
     val screenLocale = appLocale()
     LaunchedEffect(screenLocale) { vm.setLocale(screenLocale) }
+    // The library starts loading once the page has slid in, so the load does not stall the slide.
+    LaunchedEffect(shown) { if (shown) { delay(OPEN_SLIDE_MS); vm.onShown() } }
+    // On opening, the category rail joins a frame later in the room kept for it, so the first frame of the slide stays light.
+    var railShown by remember { mutableStateOf(!vm.freshOpen) }
+    LaunchedEffect(Unit) { withFrameNanos { }; railShown = true; vm.freshOpen = false }
 
     // A picker is always selecting: every tap on a result picks it.
     val isSelectionMode = pick != null || selectedItems.isNotEmpty()
@@ -498,7 +510,7 @@ fun SearchScreen(
         )
     }
     val categoryRow: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalPeopleRail provides peopleRail) {
+        if (!railShown) Spacer(Modifier.height(CategoryChipHeight)) else CompositionLocalProvider(LocalPeopleRail provides peopleRail) {
             CategoryRail(
                 selectedFilter = selectedCategory,
                 onFilterSelected = vm::onCategorySelected,
@@ -576,7 +588,7 @@ fun SearchScreen(
       // of it so the first row never starts hidden.
       // Seed with an estimate so the very first frame already insets the content, instead of flashing
       // it under the header for the frame before onSizeChanged reports the real height.
-      var headerHeightPx by remember { mutableIntStateOf(with(density) { 150.dp.roundToPx() }) }
+      var headerHeightPx by remember { mutableIntStateOf(lastHeaderHeightPx.takeIf { it > 0 } ?: with(density) { 150.dp.roundToPx() }) }
       val headerPad = with(density) { headerHeightPx.toDp() }
 
       Box(modifier = Modifier.fillMaxSize()) {
@@ -589,13 +601,13 @@ fun SearchScreen(
         val phase = when {
             pick != null && results.isEmpty() && isIdle -> 0
             results.isEmpty() && isIdle -> 1
-            results.isEmpty() && !hasMatches && semanticSearching -> 2
+            results.isEmpty() && !hasMatches && (semanticSearching || !libraryLoaded) -> 2
             results.isEmpty() && !hasMatches -> 3
             else -> 4
         }
         if (phase == 0) {
             SearchPickIdlePage(
-                people = people,
+                people = peopleOrNull,
                 albumRow = albumRow,
                 openPerson = openPerson,
                 openAlbum = openAlbum,
@@ -605,8 +617,9 @@ fun SearchScreen(
             )
         } else if (phase == 1) {
             SearchIdlePage(
-                allItems = allItems,
+                allItems = allItems.takeIf { libraryLoaded },
                 albumRow = albumRow,
+                sections = idleSections,
                 idleListState = idleListState,
                 headerPad = headerPad,
                 glass = glass,
@@ -617,9 +630,7 @@ fun SearchScreen(
                 },
             )
         } else if (phase == 2) {
-            // A content search is running and nothing keyword-matched yet (say "sunset", which no
-            // filename matches): show shimmering placeholder tiles rather than a blank "no results"
-            // that the matches then pop into once the model returns.
+            // Placeholder tiles while a content search runs or the library loads, never a "no results" the matches then replace.
             SemanticSearchSkeletonGrid(topPadding = headerPad)
         } else if (phase == 3) {
             Box(
@@ -664,7 +675,7 @@ fun SearchScreen(
           // dispose the text field mid-typing and drop the keyboard; hide-on-scroll still applies otherwise.
           visible = headerVisible || searchFocused,
           pick = pick,
-          onHeightChange = { headerHeightPx = it },
+          onHeightChange = { headerHeightPx = it; lastHeaderHeightPx = it },
           onBackClick = { if (pick == null && isSelectionMode) vm.clearSelection() else onBack() },
           searchField = searchField,
           filterTerms = filterTerms,
@@ -780,6 +791,11 @@ fun SearchScreen(
 
 /** How long the header's pill row and category rail take to ease in or out. */
 private const val HEADER_EASE_MS = 220
+private const val OPEN_SLIDE_MS = 300L
+private const val MONTH_SKELETON_ROWS = 3
+
+// The header's last measured height, so a search opened again lays its content out at the right height from the first frame.
+private var lastHeaderHeightPx = 0
 
 /** The picked labels as pills in the field, each with its tag; one a tap removes. */
 @Composable
@@ -912,6 +928,29 @@ private fun SearchSideEffects(vm: SearchViewModel, snackbarHostState: SnackbarHo
  */
 @Composable
 private fun SearchPickIdlePage(
+    people: List<PersonUi>?,
+    albumRow: List<SearchAlbum>?,
+    openPerson: (Long) -> Unit,
+    openAlbum: (SearchAlbum) -> Unit,
+    headerPad: Dp,
+    pickBottom: Dp,
+    glass: GlassBackdrop?,
+) {
+    if (people == null || albumRow == null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = headerPad + 4.dp, bottom = pickBottom),
+            userScrollEnabled = false,
+        ) {
+            item(key = "pick_albums_section") { AlbumsRowSkeleton() }
+        }
+    } else {
+        SearchPickIdleContent(people, albumRow, openPerson, openAlbum, headerPad, pickBottom, glass)
+    }
+}
+
+@Composable
+private fun SearchPickIdleContent(
     people: List<PersonUi>,
     albumRow: List<SearchAlbum>,
     openPerson: (Long) -> Unit,
@@ -958,8 +997,9 @@ private fun SearchPickIdlePage(
  */
 @Composable
 private fun SearchIdlePage(
-    allItems: List<GalleryItem>,
-    albumRow: List<SearchAlbum>,
+    allItems: List<GalleryItem>?,
+    albumRow: List<SearchAlbum>?,
+    sections: SearchIdleSections?,
     idleListState: LazyListState,
     headerPad: Dp,
     glass: GlassBackdrop?,
@@ -968,26 +1008,9 @@ private fun SearchIdlePage(
     onMonthClick: (year: Int, month: Int) -> Unit,
 ) {
     val colors = AppColors.current
-    // Idle empty state: surface "On this day" memories + a month-jump grid
-    // so the page is useful without typing anything. Both sections live inside
-    // one LazyColumn so they scroll as a unit and benefit from item-level
-    // recycling when there are many month buckets.
-    // Heavy on a large library: compute off the main thread so the idle page renders
-    // immediately and the sections fill in a moment later, instead of blocking the first
-    // frame on a full-library walk.
-    // Both producers assign `value` below; @Suppress silences a lint false-positive it
-    // raises on the `value = withContext { … }` form.
-    val searchContext = LocalContext.current
-    val onThisDayDays by remember(searchContext) { searchContext.onThisDayWindowDays() }.collectAsState(initial = 0)
-    @Suppress("ProduceStateDoesNotAssignValue")
-    val onThisDay by produceState(emptyList<Pair<Int, List<GalleryItem>>>(), allItems, onThisDayDays) {
-        value = withContext(Dispatchers.Default) { computeOnThisDay(allItems, onThisDayDays) }
-    }
-    @Suppress("ProduceStateDoesNotAssignValue")
-    val monthBuckets by produceState(emptyList<MonthBucket>(), allItems) {
-        value = withContext(Dispatchers.Default) { buildMonthBuckets(allItems) }
-    }
-    val recent = remember(allItems) { allItems.take(6) }
+    val recent = remember(allItems) { allItems?.take(6) }
+    val onThisDay = sections?.onThisDay
+    val monthBuckets = sections?.months
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
@@ -998,7 +1021,10 @@ private fun SearchIdlePage(
             .navigationBarsPadding(),
         contentPadding = PaddingValues(top = headerPad + 4.dp, bottom = 24.dp),
     ) {
-        if (recent.isNotEmpty()) {
+        // A section not read yet shows its heading over placeholders of the loaded size, which it then fills.
+        if (recent == null) {
+            item(key = "recent_section") { RecentRowSkeleton() }
+        } else if (recent.isNotEmpty()) {
             item(key = "recent_section") {
                 RecentRow(
                     items = recent,
@@ -1007,7 +1033,9 @@ private fun SearchIdlePage(
             }
         }
         // The user's own albums and the device folders, as the Albums tab lays them out.
-        if (albumRow.isNotEmpty()) {
+        if (albumRow == null) {
+            item(key = "albums_section") { AlbumsRowSkeleton() }
+        } else if (albumRow.isNotEmpty()) {
             item(key = "albums_section") {
                 AlbumsRow(
                     entries = albumRow,
@@ -1015,7 +1043,7 @@ private fun SearchIdlePage(
                 )
             }
         }
-        if (onThisDay.isNotEmpty()) {
+        if (!onThisDay.isNullOrEmpty()) {
             item(key = "on_this_day_section") {
                 OnThisDayRow(
                     yearGroups = onThisDay,
@@ -1023,7 +1051,10 @@ private fun SearchIdlePage(
                 )
             }
         }
-        if (monthBuckets.isNotEmpty()) {
+        if (monthBuckets == null) {
+            item(key = "jump_to_month_header") { JumpToMonthHeader(modifier = Modifier.padding(top = 4.dp)) }
+            items(MONTH_SKELETON_ROWS, key = { "month_row_$it" }) { MonthTileRowSkeleton() }
+        } else if (monthBuckets.isNotEmpty()) {
             // Header + one list item per tile row so the whole idle page (including the
             // months) scrolls as granular items, which lets the position-based scrubber
             // scrub through the month picker. The old single-block section wrapped these in
@@ -1048,7 +1079,7 @@ private fun SearchIdlePage(
         // True empty library: show the legacy hint so the user understands
         // why the page is otherwise blank. The "type a name" copy still fits
         // the active-filter-but-no-results path below.
-        if (onThisDay.isEmpty() && monthBuckets.isEmpty()) {
+        if (onThisDay != null && onThisDay.isEmpty() && monthBuckets != null && monthBuckets.isEmpty()) {
             item(key = "empty_hint") {
                 Box(
                     modifier = Modifier

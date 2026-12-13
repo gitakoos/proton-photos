@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
@@ -164,10 +165,7 @@ fun UnifiedAlbumCard(
 
         Spacer(Modifier.height(8.dp))
         // Room for a two-line name on every card, so the covers of the next row line up whatever the names.
-        val captionMinHeight = with(LocalDensity.current) {
-            AlbumCardTitleLineHeight.toDp() * AlbumCardTitleMaxLines + AlbumCardMetaLineHeight.toDp()
-        }
-        Column(modifier = Modifier.heightIn(min = captionMinHeight)) {
+        Column(modifier = Modifier.heightIn(min = albumCaptionMinHeight())) {
             Text(
                 text = title,
                 color = FgPrimary,
@@ -187,6 +185,27 @@ fun UnifiedAlbumCard(
             )
         }
     }
+}
+
+/** [UnifiedAlbumCard] while its album loads: a shimmering cover and caption in the card's own sizes. */
+@Composable
+fun UnifiedAlbumCardSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        ShimmerBox(modifier = Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = AlbumCoverCorner)
+        Spacer(Modifier.height(8.dp))
+        Column(
+            modifier = Modifier.heightIn(min = albumCaptionMinHeight()).padding(top = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ShimmerTextLine(widthFraction = 0.8f, height = 12.dp)
+            ShimmerTextLine(widthFraction = 0.5f, height = 10.dp)
+        }
+    }
+}
+
+@Composable
+private fun albumCaptionMinHeight(): Dp = with(LocalDensity.current) {
+    AlbumCardTitleLineHeight.toDp() * AlbumCardTitleMaxLines + AlbumCardMetaLineHeight.toDp()
 }
 
 /** A grid card's album name wraps to this many lines before it ends in an ellipsis. */

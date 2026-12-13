@@ -67,4 +67,33 @@ class SemanticDiagnosticsFormatTest {
         val snapshot = SemanticDiagnostics.snapshot()
         assertTrue(snapshot, snapshot.contains("permanentSkipped=0 transientWaiting=0 overBudget=0 rescanLoops=0\n"))
     }
+
+    @Test
+    fun photos_still_to_read_count_as_pending_once_every_photo_is_embedded() {
+        SemanticDiagnostics.record("Running", indexed = 100, total = 100)
+        SemanticDiagnostics.recordTextBacklog(reading = true, read = 40, toRead = 60)
+        val snapshot = SemanticDiagnostics.snapshot()
+        assertTrue(snapshot, snapshot.contains("indexed=100/100 pending=60 (embed 0, text 60)\n"))
+    }
+
+    @Test
+    fun a_stored_read_moves_one_photo_from_to_read_to_read() {
+        SemanticDiagnostics.recordTextBacklog(reading = true, read = 40, toRead = 60)
+        SemanticDiagnostics.recordTextRead()
+        SemanticDiagnostics.recordTextCloudLoad()
+        SemanticDiagnostics.recordTextFailure()
+        SemanticDiagnostics.recordTextDeferral()
+        val snapshot = SemanticDiagnostics.snapshot()
+        assertTrue(
+            snapshot,
+            snapshot.contains("text=on read=41 toRead=59 readsHere=1 cloudLoads=1 failures=1 leftForLater=1\n"),
+        )
+    }
+
+    @Test
+    fun a_pass_that_reads_no_text_shows_nothing_to_read() {
+        SemanticDiagnostics.recordTextBacklog(reading = false, read = 40, toRead = 60)
+        val snapshot = SemanticDiagnostics.snapshot()
+        assertTrue(snapshot, snapshot.contains("text=off read=0 toRead=0 "))
+    }
 }

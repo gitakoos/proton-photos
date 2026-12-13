@@ -83,4 +83,12 @@ class SdkRouteReleaseTest {
             assertFalse(route.name, routeOn(route, stored = false, debug = false))
         }
     }
+
+    @Test
+    fun `every route a release build shows is on until switched off by hand`() {
+        for (route in routesShown(debug = false)) {
+            assertTrue(route.name, routeOn(route, stored = null, debug = false))
+            assertFalse(route.name, routeOn(route, stored = false, debug = false))
+        }
+    }
 }

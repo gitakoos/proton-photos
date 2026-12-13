@@ -94,6 +94,8 @@ class FreeUpSpaceWorker @AssistedInject constructor(
                 }
             }
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Categorise failures so we only burn the retry budget on transient ones.
             // Permanent failures (file disappeared mid-sweep, MediaStore revoked write

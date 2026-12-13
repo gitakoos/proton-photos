@@ -44,8 +44,8 @@ class SettingsSyncRegistryTest {
         val shared = SettingsSyncRegistry.scalars.filter { it.scope == SettingsScope.SHARED }.map { it.id }.toSet()
         assertEquals(
             setOf(
-                "appearance.theme", "appearance.palette", "appearance.amoled", "albums.hidePhotosInAlbums",
-                "albums.sortMode", "albums.order",
+                "appearance.theme", "appearance.palette", "appearance.amoled", "appearance.seasonalLogo",
+                "albums.hidePhotosInAlbums", "albums.sortMode", "albums.order",
             ),
             shared,
         )

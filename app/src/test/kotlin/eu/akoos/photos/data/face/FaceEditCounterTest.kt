@@ -64,6 +64,24 @@ class FaceEditCounterTest {
     }
 
     @Test
+    fun `a background sweep moves the regroup count but not the user's`() {
+        val edits = FaceEditCounter()
+        val user = edits.userMark()
+        val regroup = edits.mark()
+        edits.edit(byUser = false) { }
+        assertTrue(edits.userMark() == user)
+        assertFalse(edits.unchangedSince(regroup))
+    }
+
+    @Test
+    fun `an edit the user made moves the user's count`() {
+        val edits = FaceEditCounter()
+        val user = edits.userMark()
+        edits.edit { }
+        assertTrue(edits.userMark() != user)
+    }
+
+    @Test
     fun `only a regroup an edit turned away asks for another, and only when none is queued`() {
         val edited = FaceRegroupOutcome(committed = false, leftUngrouped = 0, editedMeanwhile = true)
         assertTrue(regroupAgainAfterEdit(edited, queuedRegroups = 0))

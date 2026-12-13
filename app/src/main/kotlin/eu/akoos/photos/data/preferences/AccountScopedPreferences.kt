@@ -147,6 +147,7 @@ object AccountScopedPreferences {
             SettingsKeys.SHARED_BACKUP_FACES_TRASH_PENDING,
             SettingsKeys.SHARED_BACKUP_LAST_AT,
             SettingsKeys.SHARED_BACKUP_LAST_FAILED,
+            SettingsKeys.SHARED_BACKUP_FAILED_ROUNDS,
             SettingsKeys.SHARED_BACKUP_SAVED,
             SettingsKeys.SHARED_BACKUP_SEEN,
             SettingsKeys.SHARED_BACKUP_CHANGED_AT,

@@ -175,6 +175,48 @@ class HiddenCopyMergeTest {
     }
 
     @Test
+    fun `hides kept without a time take the stamp time and timed ones keep theirs`() {
+        val prefs = mutablePreferencesOf(
+            SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS to setOf("cloud", "old"),
+            SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP to setOf("file:///vault/1|vaulted"),
+            SettingsKeys.HIDDEN_PHOTO_HIDE_TIMES to setOf("cloud|10"),
+            SettingsKeys.HIDDEN_ALBUM_IDS to setOf("album", "timedAlbum"),
+            SettingsKeys.HIDDEN_ALBUM_HIDE_TIMES to setOf("timedAlbum|40"),
+        )
+        HiddenSyncTimes.stampUntimedHides(prefs, 500)
+        val s = HiddenSyncStore.stateOf(prefs)
+        assertEquals(mapOf("cloud" to 10L, "old" to 500L, "vaulted" to 500L), s.photos.hidden.toMap())
+        assertEquals(mapOf("album" to 500L, "timedAlbum" to 40L), s.albums.hidden.toMap())
+    }
+
+    @Test
+    fun `a photo hidden before times were kept stays hidden when another device's older show comes in`() {
+        val prefs = mutablePreferencesOf(
+            SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS to setOf("old"),
+            SettingsKeys.HIDDEN_ALBUM_IDS to setOf("album"),
+        )
+        HiddenSyncTimes.stampUntimedHides(prefs, 500)
+        val changes = HiddenCopyMerge.takeIn(
+            HiddenSyncStore.stateOf(prefs),
+            HiddenSnapshot(
+                deviceId = pc, deviceLabel = "PC", createdAtMillis = 300,
+                photos = listOf(HiddenSnapshotEntry("old", false, 300)),
+                albums = listOf(HiddenSnapshotEntry("album", false, 300)),
+            ),
+            phone,
+        )
+        assertTrue(changes.isEmpty)
+    }
+
+    @Test
+    fun `stamping twice keeps the first stamp`() {
+        val prefs = mutablePreferencesOf(SettingsKeys.HIDDEN_CLOUD_PHOTO_IDS to setOf("old"))
+        HiddenSyncTimes.stampUntimedHides(prefs, 500)
+        HiddenSyncTimes.stampUntimedHides(prefs, 900)
+        assertEquals(mapOf("old" to 500L), HiddenSyncStore.stateOf(prefs).photos.hidden.toMap())
+    }
+
+    @Test
     fun `a hide and an unhide of the same photo keep only the later time`() {
         val prefs = mutablePreferencesOf()
         HiddenSyncTimes.photosHidden(prefs, listOf("p"), 10)

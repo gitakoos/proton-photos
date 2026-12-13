@@ -54,6 +54,7 @@ import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import eu.akoos.photos.BuildConfig
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.common.AppLogo
 import eu.akoos.photos.presentation.whatsnew.ThankYouViewModel
 import eu.akoos.photos.presentation.settings.components.NavRow
 import eu.akoos.photos.presentation.settings.components.RowDivider
@@ -91,6 +92,8 @@ fun AboutScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            AppLogo(plateSize = 56.dp)
+            Spacer(Modifier.height(12.dp))
             // Quoted "Proton" mirrors the sign-in screen — visual cue that this
             // is a third-party client even when seen out of context (e.g. a screenshot).
             Text(

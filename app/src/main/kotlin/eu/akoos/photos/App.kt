@@ -629,6 +629,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
                 private var samplerJob: kotlinx.coroutines.Job? = null
 
                 override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                    eu.akoos.photos.util.BackgroundWorkDiagnostics.foreground = true
                     if (samplerJob?.isActive == true) return
                     samplerJob = appScope.launch {
                         val valve = HeapReliefValve(high = HEAP_RELIEF_HIGH_RATIO, low = HEAP_RELIEF_LOW_RATIO)
@@ -655,6 +656,7 @@ class App : Application(), Configuration.Provider, ImageLoaderFactory {
                 }
 
                 override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                    eu.akoos.photos.util.BackgroundWorkDiagnostics.foreground = false
                     samplerJob?.cancel()
                     samplerJob = null
                 }
