@@ -76,10 +76,10 @@ class FacePhotoRemoval @Inject constructor(
     private val rekeyPhotoFaces: RekeyPhotoFacesUseCase,
     private val faceEdits: FaceEditCounter,
 ) {
-    /** Drops every face and scan marker of [photoKeys] for [account] and refreshes the people they were in. */
-    suspend fun dropPhotos(account: String, photoKeys: Collection<String>) {
+    /** Drops every face and scan marker of [photoKeys] for [account] and refreshes the people they were in; [byUser] when a user action asked for it. */
+    suspend fun dropPhotos(account: String, photoKeys: Collection<String>, byUser: Boolean = true) {
         if (photoKeys.isEmpty()) return
-        faceEdits.edit {
+        faceEdits.edit(byUser) {
             appDatabase.withTransaction {
                 val people = appDatabase.faceDao().personIdsOnPhotos(account, photoKeys)
                 appDatabase.faceDao().deleteByPhotoKeys(account, photoKeys)
@@ -107,9 +107,9 @@ class FacePhotoRemoval @Inject constructor(
         val plan = FaceReaper.planReap(reap, cloudKeyOf, cloudGone)
         var moved = 0
         for ((deviceKey, cloudKey) in plan.moves) {
-            if (faceEdits.edit { rekeyPhotoFaces.invoke(account, deviceKey, cloudKey) }) moved++
+            if (faceEdits.edit(byUser = false) { rekeyPhotoFaces.invoke(account, deviceKey, cloudKey) }) moved++
         }
-        dropPhotos(account, plan.drops)
+        dropPhotos(account, plan.drops, byUser = false)
         return ReapOutcome(moved = moved, dropped = plan.drops.size)
     }
 

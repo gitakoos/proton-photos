@@ -235,6 +235,22 @@ class SharedBackupRulesTest {
     }
 
     @Test
+    fun `the next round comes at the half hour after a round that went through`() {
+        assertEquals(30 * 60_000L, nextRoundAfterMs(failedRounds = 0))
+    }
+
+    @Test
+    fun `each failed round in a row doubles the wait before the next, up to the half hour`() {
+        val minute = 60_000L
+        assertEquals(3 * minute, nextRoundAfterMs(failedRounds = 1))
+        assertEquals(6 * minute, nextRoundAfterMs(failedRounds = 2))
+        assertEquals(12 * minute, nextRoundAfterMs(failedRounds = 3))
+        assertEquals(24 * minute, nextRoundAfterMs(failedRounds = 4))
+        assertEquals(30 * minute, nextRoundAfterMs(failedRounds = 5))
+        assertEquals(30 * minute, nextRoundAfterMs(failedRounds = 40))
+    }
+
+    @Test
     fun `the hidden list has one file per install`() {
         assertEquals("hidden-$pc.pfphd", HiddenDriveNaming.fileName(pc))
         assertEquals(pc, HiddenDriveNaming.parse("hidden-$pc.pfphd"))

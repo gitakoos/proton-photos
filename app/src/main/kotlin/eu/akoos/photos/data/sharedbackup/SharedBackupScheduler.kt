@@ -96,6 +96,11 @@ import javax.inject.Singleton
 internal fun soonRoundDelay(nowMs: Long, firstWaitingMs: Long): Long =
     minOf(SharedBackupScheduler.SAVE_AFTER_MS, maxOf(0L, firstWaitingMs + SharedBackupScheduler.SAVE_AT_MOST_AFTER_MS - nowMs))
 
+/** When the next round comes after [failedRounds] failed rounds in a row: doubling from [SharedBackupScheduler.SAVE_AFTER_MS], at most the half hour. */
+internal fun nextRoundAfterMs(failedRounds: Int): Long =
+    if (failedRounds <= 0) SharedBackupScheduler.ROUND_EVERY_MS
+    else minOf(SharedBackupScheduler.SAVE_AFTER_MS shl (failedRounds - 1).coerceAtMost(10), SharedBackupScheduler.ROUND_EVERY_MS)
+
 /** Tables whose writes are a change of [kinds]; one is the user's only when [userEdits] moved since the last write seen. */
 private class WatchedTables(val kinds: List<SharedBackupKind>, val userEdits: UserEditWatch?, vararg val tables: String)
 
@@ -429,7 +434,7 @@ class SharedBackupScheduler @Inject constructor(
     private fun watchedTables(): List<WatchedTables> = listOf(
         WatchedTables(listOf(SharedBackupKind.FACES), null, "face", "face_scan"),
         WatchedTables(
-            listOf(SharedBackupKind.FACES), UserEditWatch(faceEdits::mark),
+            listOf(SharedBackupKind.FACES), UserEditWatch(faceEdits::userMark),
             "person", "not_person", "person_cover", "person_manual_photo",
         ),
         WatchedTables(listOf(SharedBackupKind.SEARCH), null, "image_embedding"),
@@ -443,12 +448,11 @@ class SharedBackupScheduler @Inject constructor(
         ),
     )
 
-    /** Plans the next round [ROUND_EVERY_MS] from now, or [SAVE_AFTER_MS] after one that failed, and the next look at
-     *  the backup folders [CHECK_EVERY_MS] from now. The round worker calls this as it ends. */
+    /** Plans the next round ([nextRoundAfterMs]) and the next folder look ([CHECK_EVERY_MS]), as a round ends. */
     suspend fun scheduleNext() {
         lastCheckMs = System.currentTimeMillis()
         if (!store.isEnabled()) return
-        enqueueCheck(NEXT_WORK, if (store.status.first().lastFailed) SAVE_AFTER_MS else ROUND_EVERY_MS)
+        enqueueCheck(NEXT_WORK, nextRoundAfterMs(store.status.first().failedRounds))
     }
 
     /** Drops every planned check, for a switch turned off or a sign-out. */

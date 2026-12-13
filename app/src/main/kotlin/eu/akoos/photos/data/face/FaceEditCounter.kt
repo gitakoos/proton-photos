@@ -38,17 +38,22 @@ import javax.inject.Singleton
 class FaceEditCounter @Inject constructor() {
     @PublishedApi internal val generation = AtomicLong(0L)
     @PublishedApi internal val inFlight = AtomicInteger(0)
+    @PublishedApi internal val userGeneration = AtomicLong(0L)
 
     /** The count a regroup takes before it reads the faces, names and marks it will rewrite. */
     fun mark(): Long = generation.get()
 
+    /** A count only edits the user made move, unlike [mark], which a background sweep moves too. */
+    fun userMark(): Long = userGeneration.get()
+
     /** Whether no edit has started, ended or is running since [mark] was taken. */
     fun unchangedSince(mark: Long): Boolean = inFlight.get() == 0 && generation.get() == mark
 
-    /** Runs one edit of people or faces, counted as described above. */
-    inline fun <T> edit(block: () -> T): T {
+    /** Runs one edit of people or faces, counted as described above; [byUser] false for a background sweep. */
+    inline fun <T> edit(byUser: Boolean = true, block: () -> T): T {
         inFlight.incrementAndGet()
         generation.incrementAndGet()
+        if (byUser) userGeneration.incrementAndGet()
         try {
             return block()
         } finally {

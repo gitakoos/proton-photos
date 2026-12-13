@@ -449,8 +449,9 @@ class SemanticIndexingScheduler @Inject constructor(
         // during a winding-down pass is never lost.
         if (!running.compareAndSet(false, true)) { restart.request(); return }
         val walkStartMs = SystemClock.elapsedRealtime()
-        // Time spent on photos the pass only reads the text of, so the diagnostics tell it from embedding.
+        // Item time across the parallel workers, all and text-only, so the diagnostics split the walk's wall time.
         val textOnlyMs = AtomicLong(0L)
+        val allItemsMs = AtomicLong(0L)
         // This pass supersedes any re-kick an earlier settled pass left for its retries.
         retryKick.cancel()
         stopRequested = false
@@ -586,7 +587,9 @@ class SemanticIndexingScheduler @Inject constructor(
                                     tally.stayed(work.key, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
                                     Log.w(TAG, "index ${work.key} failed: ${e.message}")
                                 } finally {
-                                    if (!work.embed) textOnlyMs.addAndGet(SystemClock.elapsedRealtime() - itemStartMs)
+                                    val itemMs = SystemClock.elapsedRealtime() - itemStartMs
+                                    allItemsMs.addAndGet(itemMs)
+                                    if (!work.embed) textOnlyMs.addAndGet(itemMs)
                                 }
                                 val done = processed.incrementAndGet()
                                 if (done % PROGRESS_STRIDE == 0 || done >= queue.size) {
@@ -632,8 +635,9 @@ class SemanticIndexingScheduler @Inject constructor(
                 )
             }
         } finally {
-            val textMs = textOnlyMs.get()
-            BackgroundWorkDiagnostics.record(BackgroundJob.SEARCH_WALK, SystemClock.elapsedRealtime() - walkStartMs - textMs, embeddedThisPass.get())
+            val wallMs = SystemClock.elapsedRealtime() - walkStartMs
+            val textMs = textShareOfWallMs(wallMs, textOnlyMs.get(), allItemsMs.get())
+            BackgroundWorkDiagnostics.record(BackgroundJob.SEARCH_WALK, wallMs - textMs, embeddedThisPass.get())
             if (textMs > 0L || readThisPass.get() > 0) BackgroundWorkDiagnostics.record(BackgroundJob.TEXT_READING, textMs, readThisPass.get())
             if (!stopRequested) saveWalkState(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
             running.set(false)
@@ -1608,6 +1612,10 @@ class SemanticIndexingScheduler @Inject constructor(
         const val DECRYPT_TIMEOUT_MS = 20_000L
     }
 }
+
+/** The part of a walk's [wallMs] its text-only photos took: their share of the item time summed over the workers. */
+internal fun textShareOfWallMs(wallMs: Long, textItemsMs: Long, allItemsMs: Long): Long =
+    if (allItemsMs <= 0L || textItemsMs <= 0L) 0L else (wallMs * textItemsMs.coerceAtMost(allItemsMs) / allItemsMs).coerceAtLeast(0L)
 
 /** True only on the edge where the network becomes unmetered, so a walk deferred while off Wi-Fi resumes
  *  on reconnect rather than staying settled, without kicking on the initial replayed state. Mirrors the

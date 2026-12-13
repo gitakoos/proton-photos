@@ -933,6 +933,9 @@ object SettingsKeys {
     val SHARED_BACKUP_LAST_AT = longPreferencesKey("shared_backup_last_at")
     val SHARED_BACKUP_LAST_FAILED = booleanPreferencesKey("shared_backup_last_failed")
 
+    /** How many shared-backup rounds in a row failed, so the retries wait longer each time. */
+    val SHARED_BACKUP_FAILED_ROUNDS = intPreferencesKey("shared_backup_failed_rounds")
+
     /** What each kind's own copy on Drive held when this device last wrote it, as `"kind|sha256"` over the copy with
      *  its time left out, so an unchanged copy is not written again. */
     val SHARED_BACKUP_SAVED = stringSetPreferencesKey("shared_backup_saved")
