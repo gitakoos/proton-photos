@@ -171,7 +171,7 @@ app/src/main/kotlin/eu/akoos/photos/
 
 This project **uses the published `me.proton.core:*` libraries as-is** (no forks, no modifications). All Drive feature code is written from scratch against the publicly documented Drive API. Requests carry a client-specific app-version / User-Agent so Proton's servers see this independent client for what it is, rather than impersonating the official app.
 
-**ProtonCore modules consumed** (all `me.proton.core:*` v36.6.0, GPL-3.0, via Maven Central; see `gradle/libs.versions.toml` for the exact list):
+**ProtonCore modules consumed** (all `me.proton.core:*` v36.8.1, GPL-3.0, via Maven Central; see `gradle/libs.versions.toml` for the exact list):
 
 - Auth & account: `auth`, `account`, `account-manager`, `user`, `human-verification`
 - Crypto & keys: `crypto`, `crypto-android`, `key`
