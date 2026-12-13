@@ -34,6 +34,7 @@ import eu.akoos.photos.data.transfer.TransferCenter
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
+import eu.akoos.photos.domain.usecase.QuickStartList
 import eu.akoos.photos.domain.usecase.UploadPendingUseCase
 import eu.akoos.photos.domain.usecase.UploadProgress
 import eu.akoos.photos.presentation.common.UndoAction
@@ -133,6 +134,21 @@ class GalleryViewModelStartTest {
         assertNoFailures()
     }
 
+    @Test
+    fun `a full list equal to the first list still shows the count`() {
+        val library = MutableSharedFlow<List<GalleryItem>>(replay = 1)
+        val vm = viewModel(library)
+        scope = vm.viewModelScope
+
+        library.tryEmit(QuickStartList(listOf(favourite, other), null))
+        awaitState(vm) { it.isPartialList && it.items.isNotEmpty() }
+        library.tryEmit(listOf(favourite, other))
+
+        awaitState(vm) { !it.isPartialList }
+        assertEquals(listOf(favourite, other), vm.uiState.value.items)
+        assertNoFailures()
+    }
+
     private fun assertNoFailures() =
         assertTrue("failed while starting: ${failures.map { it.stackTraceToString() }}", failures.isEmpty())
 
@@ -147,11 +163,12 @@ class GalleryViewModelStartTest {
         }
     }
 
-    private fun viewModel(): GalleryViewModel {
+    private fun viewModel(
+        // A live library, as the real one is: the timeline samples it, and a finished flow would drop its value.
+        library: kotlinx.coroutines.flow.Flow<List<GalleryItem>> = MutableStateFlow(listOf<GalleryItem>(favourite, other)),
+    ): GalleryViewModel {
         val accounts = mockk<AccountManager>(relaxed = true)
         every { accounts.getPrimaryUserId() } returns flowOf<UserId?>(null)
-        // A live library, as the real one is: the timeline samples it, and a finished flow would drop its value.
-        val library = MutableStateFlow(listOf<GalleryItem>(favourite, other))
         val gallery = mockk<GetGalleryItemsUseCase>(relaxed = true)
         every { gallery.invokeLocalOnly() } returns library
         every { gallery.withQuickStart(any(), any()) } returns library

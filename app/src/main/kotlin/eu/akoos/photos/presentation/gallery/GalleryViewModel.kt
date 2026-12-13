@@ -144,6 +144,8 @@ private data class GallerySources(
     val hiddenCloudLinkIds: Set<String>,
     val cloudInAlbum: Set<String>,
     val timelineExcludedBuckets: Set<String>,
+    // A full list equal to the first list still ends the partial state, so it must not compare equal.
+    val partial: Boolean = items is QuickStartList,
 )
 
 /**
