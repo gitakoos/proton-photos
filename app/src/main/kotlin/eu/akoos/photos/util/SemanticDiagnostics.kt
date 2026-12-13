@@ -120,6 +120,18 @@ object SemanticDiagnostics {
     private const val SEARCH_RING = 10
     private val recentSearches = ArrayDeque<String>(SEARCH_RING)
 
+    /** Whether the last pass read the photos' text, the photos read for the current reader and those still to read. */
+    @Volatile
+    private var textReading = false
+    private val textRead = AtomicInteger(0)
+    private val textToRead = AtomicInteger(0)
+
+    /** This process's stored reads, cloud loads made only to read, failed reads, and photos left for a later pass. */
+    private val textReadsHere = AtomicInteger(0)
+    private val textCloudLoads = AtomicInteger(0)
+    private val textFailures = AtomicInteger(0)
+    private val textDeferrals = AtomicInteger(0)
+
     /** Record the walk state and progress; the scheduler mirrors every progress emit here. */
     fun record(state: String, indexed: Int, total: Int) {
         if (indexed > this.indexed) lastAdvanceMs.set(SystemClock.elapsedRealtime())
@@ -133,6 +145,31 @@ object SemanticDiagnostics {
     fun recordPass(count: Int, durationMs: Long) {
         lastPassCount = count
         lastPassDurationMs = durationMs
+    }
+
+    /** Record, at a pass start, whether it reads text, how many photos hold a text row and how many it still has to read. */
+    fun recordTextBacklog(reading: Boolean, read: Int, toRead: Int) {
+        textReading = reading
+        textRead.set(if (reading) read else 0)
+        textToRead.set(if (reading) toRead else 0)
+    }
+
+    fun recordTextRead() {
+        textReadsHere.incrementAndGet()
+        textRead.incrementAndGet()
+        textToRead.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun recordTextCloudLoad() {
+        textCloudLoads.incrementAndGet()
+    }
+
+    fun recordTextFailure() {
+        textFailures.incrementAndGet()
+    }
+
+    fun recordTextDeferral() {
+        textDeferrals.incrementAndGet()
     }
 
     fun recordPark(reason: String) {
@@ -234,6 +271,13 @@ object SemanticDiagnostics {
         lastSearchScanned = 0
         lastSearchShown = 0
         recentSearches.clear()
+        textReading = false
+        textRead.set(0)
+        textToRead.set(0)
+        textReadsHere.set(0)
+        textCloudLoads.set(0)
+        textFailures.set(0)
+        textDeferrals.set(0)
     }
 
     /** Live numbers-only block for the copied diagnostics: index state + progress + throughput + stalls,
@@ -242,7 +286,8 @@ object SemanticDiagnostics {
      *  runtime, and the search timings that reveal how the ranker scales with the library. Nothing here
      *  identifies a photo or a query. */
     fun snapshot(): String {
-        val pending = (total - indexed).coerceAtLeast(0)
+        val embedPending = (total - indexed).coerceAtLeast(0)
+        val pending = embedPending + textToRead.get()
         val now = SystemClock.elapsedRealtime()
         val adv = lastAdvanceMs.get()
         val lastAdvance = if (adv == 0L) "never" else "${((now - adv) / 1000L).coerceAtLeast(0L)}s ago"
@@ -257,7 +302,14 @@ object SemanticDiagnostics {
         return buildString {
             append("state=").append(state).append('\n')
             append("indexed=").append(indexed).append('/').append(total)
-            append(" pending=").append(pending).append('\n')
+            append(" pending=").append(pending)
+            append(" (embed ").append(embedPending).append(", text ").append(textToRead.get()).append(")\n")
+            append("text=").append(if (textReading) "on" else "off")
+            append(" read=").append(textRead.get()).append(" toRead=").append(textToRead.get())
+            append(" readsHere=").append(textReadsHere.get())
+            append(" cloudLoads=").append(textCloudLoads.get())
+            append(" failures=").append(textFailures.get())
+            append(" leftForLater=").append(textDeferrals.get()).append('\n')
             append("throughput=").append(throughputSnapshot()).append('\n')
             append("lastAdvance=").append(lastAdvance).append('\n')
             append("watchdogSkips=").append(watchdogTimeouts.get())

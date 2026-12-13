@@ -44,6 +44,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.domain.entity.UserId
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -65,7 +66,11 @@ class PhotoLabelRepository @Inject constructor(
     private val gate: LabelWriteGate = LabelWriteGate.Open,
 ) {
     private val adoptLock = Mutex()
+    private val userEditCount = AtomicLong(0L)
     private val adopted = HashSet<String>()
+
+    /** How many label edits the user has made in this process; an import, a sync or a rekey never moves it. */
+    fun userEdits(): Long = userEditCount.get()
 
     /** The account key labels are stored under right now. */
     suspend fun currentUserKey(): String = keyFor(accountManager.getPrimaryUserId().first())
@@ -101,7 +106,7 @@ class PhotoLabelRepository @Inject constructor(
      * spelling it was first given, and text that is no valid label is [LabelCreation.Invalid].
      */
     suspend fun createLabel(text: String): LabelCreation {
-        ensureUnlocked()
+        beginUserEdit()
         val clean = LabelNormalizer.clean(text) ?: return LabelCreation.Invalid
         val user = writableUserKey()
         val key = LabelNormalizer.fold(clean)
@@ -154,7 +159,7 @@ class PhotoLabelRepository @Inject constructor(
      * are folded onto its linkId first, so the result is the photo's whole list in one place.
      */
     suspend fun setLabels(item: GalleryItem, labels: List<String>) {
-        ensureUnlocked()
+        beginUserEdit()
         val user = writableUserKey()
         val keys = LabelKeyReconciler.keysFor(item)
         if (keys.size > 1) dao.rekeyPhotos(user, listOf(keys[1] to keys[0]))
@@ -163,7 +168,7 @@ class PhotoLabelRepository @Inject constructor(
 
     /** Replaces the labels under [photoKey] with [labels], normalised and capped. */
     suspend fun setLabels(photoKey: String, labels: List<String>) {
-        ensureUnlocked()
+        beginUserEdit()
         replace(writableUserKey(), photoKey, labels)
     }
 
@@ -173,7 +178,7 @@ class PhotoLabelRepository @Inject constructor(
      * [LabelBulkResult.cappedPhotos].
      */
     suspend fun addLabels(photoKeys: Collection<String>, labels: List<String>): LabelBulkResult {
-        ensureUnlocked()
+        beginUserEdit()
         val user = writableUserKey()
         val clean = canonical(user, LabelNormalizer.normalize(labels).labels)
         if (clean.isEmpty() || photoKeys.isEmpty()) return LabelBulkResult(0, 0)
@@ -182,7 +187,7 @@ class PhotoLabelRepository @Inject constructor(
 
     /** Removes [label] from the photo under [photoKey]. Returns true when it was there. */
     suspend fun removeLabel(photoKey: String, label: String): Boolean {
-        ensureUnlocked()
+        beginUserEdit()
         return dao.removeLabelOfPhoto(writableUserKey(), photoKey, LabelNormalizer.fold(label), System.currentTimeMillis())
     }
 
@@ -191,7 +196,7 @@ class PhotoLabelRepository @Inject constructor(
      * Returns false when [to] is not a valid label.
      */
     suspend fun renameLabel(from: String, to: String): Boolean {
-        ensureUnlocked()
+        beginUserEdit()
         val clean = LabelNormalizer.clean(to) ?: return false
         val user = writableUserKey()
         val fromKey = LabelNormalizer.fold(from)
@@ -201,7 +206,7 @@ class PhotoLabelRepository @Inject constructor(
 
     /** Deletes every label of [labels] as [deleteLabel] does. Returns how many photos lost a label, counting a photo once per label. */
     suspend fun deleteLabels(labels: Collection<String>): Int {
-        ensureUnlocked()
+        beginUserEdit()
         val user = writableUserKey()
         val now = System.currentTimeMillis()
         return labels.sumOf { label ->
@@ -382,8 +387,10 @@ class PhotoLabelRepository @Inject constructor(
     /** The current account key, with the guest's labels adopted first when an account is signed in. */
     private suspend fun writableUserKey(): String = currentUserKey().also { ensureAdopted(it) }
 
-    private suspend fun ensureUnlocked() {
+    /** Refuses a write while labels are locked, and counts it as the user's edit ([userEdits]). */
+    private suspend fun beginUserEdit() {
         if (gate.isLocked()) throw LabelsLockedException()
+        userEditCount.incrementAndGet()
     }
 
     private suspend fun ensureAdopted(user: String) {

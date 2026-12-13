@@ -58,6 +58,8 @@ import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
 import eu.akoos.photos.presentation.search.SearchFilter
 import eu.akoos.photos.service.SemanticIndexingService
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.DeviceHealthPolicy
 import eu.akoos.photos.util.GuardedSessionHolder
 import eu.akoos.photos.util.MlAbandonCap
@@ -135,6 +137,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Provider
@@ -445,6 +448,9 @@ class SemanticIndexingScheduler @Inject constructor(
         // A walk is already running: ask the active walk to re-kick when it finishes, so a start requested
         // during a winding-down pass is never lost.
         if (!running.compareAndSet(false, true)) { restart.request(); return }
+        val walkStartMs = SystemClock.elapsedRealtime()
+        // Time spent on photos the pass only reads the text of, so the diagnostics tell it from embedding.
+        val textOnlyMs = AtomicLong(0L)
         // This pass supersedes any re-kick an earlier settled pass left for its retries.
         retryKick.cancel()
         stopRequested = false
@@ -498,6 +504,7 @@ class SemanticIndexingScheduler @Inject constructor(
                 imageEmbeddingDao.keysWithEmbedding(account, tombstoneBlob).toHashSet()
             }.getOrDefault(HashSet())
             val pending = semanticWorkItems(items, alreadyScanned, readText, readKeys, tombstoneKeys)
+            SemanticDiagnostics.recordTextBacklog(readText, read = readKeys.size, toRead = pending.count { it.read })
             val total = pending.count { it.embed }
             // Progress is cumulative across the auto-continue passes, not per pass: the total is the whole
             // library and the indexed value is how many photos have been embedded so far, so the bar climbs
@@ -567,6 +574,7 @@ class SemanticIndexingScheduler @Inject constructor(
                                 val i = cursor.getAndIncrement()
                                 if (i >= queue.size) break
                                 val work = queue[i]
+                                val itemStartMs = SystemClock.elapsedRealtime()
                                 try {
                                     indexOne(work, userId, ml, reader, decryptBudget, embeddedThisPass, readThisPass, tally)
                                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -577,6 +585,8 @@ class SemanticIndexingScheduler @Inject constructor(
                                     // rather than heading the next pass again.
                                     tally.stayed(work.key, SourceMiss.TRANSIENT, SystemClock.elapsedRealtime())
                                     Log.w(TAG, "index ${work.key} failed: ${e.message}")
+                                } finally {
+                                    if (!work.embed) textOnlyMs.addAndGet(SystemClock.elapsedRealtime() - itemStartMs)
                                 }
                                 val done = processed.incrementAndGet()
                                 if (done % PROGRESS_STRIDE == 0 || done >= queue.size) {
@@ -622,6 +632,9 @@ class SemanticIndexingScheduler @Inject constructor(
                 )
             }
         } finally {
+            val textMs = textOnlyMs.get()
+            BackgroundWorkDiagnostics.record(BackgroundJob.SEARCH_WALK, SystemClock.elapsedRealtime() - walkStartMs - textMs, embeddedThisPass.get())
+            if (textMs > 0L || readThisPass.get() > 0) BackgroundWorkDiagnostics.record(BackgroundJob.TEXT_READING, textMs, readThisPass.get())
             if (!stopRequested) saveWalkState(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
             running.set(false)
             // Auto-continue: a full-res walk only downloads a bounded batch per pass, so keep going until
@@ -827,6 +840,7 @@ class SemanticIndexingScheduler @Inject constructor(
                         writeText(account, photoKey, "", readThisPass)
                     }
                 } else {
+                    if (read) SemanticDiagnostics.recordTextDeferral()
                     tally.stayed(
                     photoKey,
                     miss,
@@ -836,6 +850,7 @@ class SemanticIndexingScheduler @Inject constructor(
                 }
                 return@withContext
             }
+            if (read && !work.embed && item is GalleryItem.CloudOnly) SemanticDiagnostics.recordTextCloudLoad()
             val frame = SharedFrame(source, users = (if (work.embed) 1 else 0) + (if (read) 1 else 0))
             // Workers queue for the model holding a loaded photo, so each run waits out a scroll on its own.
             val embedded = if (work.embed) {
@@ -860,6 +875,8 @@ class SemanticIndexingScheduler @Inject constructor(
                 text is TextResult.Found -> writeText(account, photoKey, text.text, readThisPass)
                 readSettles -> writeText(account, photoKey, "", readThisPass)
             }
+            if (text == TextResult.Failed) SemanticDiagnostics.recordTextFailure()
+            if (text == TextResult.Deferred) SemanticDiagnostics.recordTextDeferral()
             when {
                 // A photo that waited while the process abandoned its cap of sessions stays pending for the
                 // next process, with no backoff.
@@ -952,7 +969,10 @@ class SemanticIndexingScheduler @Inject constructor(
     private suspend fun writeText(account: String, photoKey: String, text: String, readThisPass: AtomicInteger) {
         val ok = runCatching { photoTextDao.upsert(PhotoTextEntity(account, photoKey, text, PHOTO_TEXT_MODEL_VERSION)) }
             .onFailure { Log.w(TAG, "text upsert $photoKey failed: ${it.message}") }.isSuccess
-        if (ok) readThisPass.incrementAndGet()
+        if (ok) {
+            readThisPass.incrementAndGet()
+            SemanticDiagnostics.recordTextRead()
+        }
     }
 
     /**

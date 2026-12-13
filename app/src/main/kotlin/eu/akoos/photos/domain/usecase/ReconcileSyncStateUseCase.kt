@@ -56,6 +56,8 @@ import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.PerfDiagnostics
 import eu.akoos.photos.util.SQL_CHUNK_SIZE
 import eu.akoos.photos.data.preferences.ShortCloudCopyStoreImpl
@@ -63,6 +65,7 @@ import eu.akoos.photos.domain.repository.DriveCopyClaimedSize
 import eu.akoos.photos.domain.repository.ShortCloudCopyStore
 import eu.akoos.photos.domain.repository.ChangedCopyReplaceStore
 import eu.akoos.photos.data.upload.OwnWriteJournal
+import eu.akoos.photos.data.upload.UnchangedCheckStore
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -117,11 +120,15 @@ class ReconcileSyncStateUseCase @Inject constructor(
     private val staleClaims: StaleUploadClaims = StaleUploadClaims(syncStateRepo),
     private val changedCopies: ChangedCopyReplaceStore? = null,
     private val ownWrites: OwnWriteJournal? = null,
+    private val unchangedChecks: UnchangedCheckStore? = null,
 ) {
     private val gates = ConcurrentHashMap<String, SharedRunGate<Int>>()
 
     /** `size:modified` of each file the same-size check hashed and found unchanged, so it is read once per change. */
     private val unchangedAt = ConcurrentHashMap<String, String>()
+
+    /** What [unchangedChecks] holds as of the last read or write, or null before the first pass took it back. */
+    private var savedUnchanged: Map<String, String>? = null
 
     private val passTurns = Mutex()
 
@@ -149,8 +156,11 @@ class ReconcileSyncStateUseCase @Inject constructor(
         staleClaims.recoverOnce()
         while (true) {
             BackupScopeChanges.awaitSettled()
+            val startNs = System.nanoTime()
             try {
-                return reconcilePass(userId)
+                return reconcilePass(userId).also {
+                    BackgroundWorkDiagnostics.record(BackgroundJob.RECONCILE, (System.nanoTime() - startNs) / 1_000_000L, it)
+                }
             } catch (e: BackupScopeChanged) {
                 Log.i(TAG, "backup folders changed during the pass; starting over on the new choice")
             }
@@ -160,6 +170,24 @@ class ReconcileSyncStateUseCase @Inject constructor(
     /** Throws [BackupScopeChanged] when the backup scope is no longer [scope], before a pass writes what it computed for it. */
     private suspend fun requireScope(scope: BackupScope) {
         if (BackupScope.of(context.settingsDataStore.data.first()) != scope) throw BackupScopeChanged()
+    }
+
+    /** Takes back, once per process, the same-size checks an earlier process found unchanged. */
+    private fun restoreUnchangedChecks() {
+        val store = unchangedChecks ?: return
+        if (savedUnchanged != null) return
+        val saved = store.read()
+        saved.forEach { (uri, key) -> unchangedAt.putIfAbsent(uri, key) }
+        savedUnchanged = saved
+    }
+
+    /** Writes the same-size checks out when this pass changed them. */
+    private fun saveUnchangedChecks() {
+        val store = unchangedChecks ?: return
+        val now = HashMap(unchangedAt)
+        if (now == savedUnchanged) return
+        store.write(now)
+        savedUnchanged = now
     }
 
     private suspend fun reconcilePass(userId: UserId): Int {
@@ -200,6 +228,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         // since this pass asked, if that was earlier); see [deviceFileGone]. The pairing itself works with
         // whatever the scan found.
         val askedAtMs = System.currentTimeMillis()
+        restoreUnchangedChecks()
         val scan = localRepo.freshScan()
         val scanStartMs = if (scan.startedAtMs > 0L) minOf(askedAtMs, scan.startedAtMs) else askedAtMs
         val allLocalItems = scan.items
@@ -247,6 +276,7 @@ class ReconcileSyncStateUseCase @Inject constructor(
         )
         clearQueue(userId, recorded.allLocalUris, recorded.inScopeUris, scan.complete, scanStartMs)
         pruneUnchangedChecks(unchangedAt, recorded.allLocalUris.takeIf { scan.complete })
+        saveUnchangedChecks()
 
         // This pass paired against a complete cloud listing, so any still-LOCAL_ONLY row is genuinely
         // new and safe for the bulk upload to drain. Flip the gate UNCONDITIONALLY (even with zero

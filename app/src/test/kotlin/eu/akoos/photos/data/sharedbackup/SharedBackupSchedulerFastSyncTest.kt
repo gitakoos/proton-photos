@@ -163,6 +163,9 @@ class SharedBackupSchedulerFastSyncTest {
         driveStore = { driveStore },
         startupWorkGate = mockk(relaxed = true),
         appScope = scope,
+        faceEdits = eu.akoos.photos.data.face.FaceEditCounter(),
+        labels = { mockk(relaxed = true) },
+        albumOrder = { mockk(relaxed = true) },
     )
 
     private suspend fun turnOn() = store.setEnabled(true, System.currentTimeMillis())

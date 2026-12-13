@@ -101,6 +101,8 @@ import eu.akoos.photos.data.notification.ensureNotificationChannel
 import eu.akoos.photos.data.sdk.SdkGate
 import eu.akoos.photos.data.semantic.SemanticIndexingScheduler
 import eu.akoos.photos.data.semantic.SemanticIndexingState
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.MlRail
 import eu.akoos.photos.util.MlWalkGate
 import eu.akoos.photos.util.SyncDiagnostics
@@ -188,6 +190,10 @@ class MlSyncWorker @AssistedInject constructor(
     /** While a round reads: the newest delete of the face data everywhere it knows of, which every face copy it
      *  imports is held against. Null outside a round, so a restore never deletes anything for it. */
     private var roundWipeAtMs: Long? = null
+
+    /** When this run's round began and how many other devices' files it planned to take in, for the diagnostics. */
+    private var roundStartNs = 0L
+    private var roundFilesPlanned = 0
 
     /** While a round reads: set when it reads this install's own copies back after a fresh install or a sign-out. */
     private var roundAfterFreshStart = false
@@ -655,6 +661,8 @@ class MlSyncWorker @AssistedInject constructor(
      */
     private suspend fun round(userId: UserId, scratch: TransferScratch, mode: RoundMode): MlSyncOutcome {
         val tally = MlSyncTally(MlSyncOperation.ROUND, filesTotal = 0)
+        roundStartNs = System.nanoTime()
+        roundFilesPlanned = 0
         if (mode == RoundMode.AUTO && !sharedBackupStore.isEnabled()) return tally.outcome(MlSyncResult.SUCCESS)
         val retake = mode == RoundMode.LOAD_NOW
         report(MlSyncProgress(MlSyncPhase.PREPARING, kind = null, done = 0, total = 0))
@@ -682,6 +690,7 @@ class MlSyncWorker @AssistedInject constructor(
             sharedBackupRunner.mlFilesToTake(userId, listing, readsAs, retake, facesWiped = knownWipe > 0L, seen),
             FaceSnapshotMode.Merge,
         )
+        roundFilesPlanned = plan.size
         if (plan.isNotEmpty()) {
             promoteToForeground()
             val pause = MlSyncFacePause.read(applicationContext)
@@ -771,6 +780,7 @@ class MlSyncWorker @AssistedInject constructor(
     /** Records how a round ended for the settings row and the diagnostics, and hands its outcome on. */
     private suspend fun endRound(outcome: MlSyncOutcome, failed: Boolean, failedParts: String = ""): MlSyncOutcome {
         runCatching { sharedBackupStore.recordRound(System.currentTimeMillis(), failed) }
+        BackgroundWorkDiagnostics.record(BackgroundJob.SHARED_BACKUP, (System.nanoTime() - roundStartNs) / 1_000_000L, roundFilesPlanned)
         val what = failedParts.ifEmpty { outcome.failure.orEmpty() }
         SyncDiagnostics.log("shared backup round: ${outcome.result.name.lowercase()}" + if (failed) " ($what)" else "")
         return outcome

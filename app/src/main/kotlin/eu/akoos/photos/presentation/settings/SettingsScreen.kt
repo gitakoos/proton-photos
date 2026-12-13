@@ -322,6 +322,8 @@ fun SettingsScreen(
             val crashLog = runCatching {
                 eu.akoos.photos.util.CrashLogStore.currentVersionText(context.filesDir, BuildConfig.VERSION_CODE)
             }.getOrDefault("")
+            // Before the sync log is read, so an hour that already ended is in it.
+            val background = eu.akoos.photos.util.BackgroundWorkDiagnostics.snapshot()
             val sync = if (eu.akoos.photos.util.SyncDiagnostics.isEmpty()) ""
                 else eu.akoos.photos.util.SyncDiagnostics.dump()
             // Live heap / RAM / library-size snapshot plus the perf ring buffer. Numbers,
@@ -340,6 +342,10 @@ fun SettingsScreen(
                 if (vault.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")
                     append("Vault:\n").append(vault)
+                }
+                run {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Background:\n").append(background)
                 }
                 if (sync.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")

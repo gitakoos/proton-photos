@@ -286,6 +286,8 @@ class DeviceHealthPolicy @Inject constructor(
             )
         }
 
+        scope.launch { battery.collect { BackgroundWorkDiagnostics.charging = it.charging } }
+
         val pm = powerManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && pm != null) {
             runCatching {

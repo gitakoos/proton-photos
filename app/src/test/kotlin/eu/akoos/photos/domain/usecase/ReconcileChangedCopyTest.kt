@@ -81,6 +81,7 @@ class ReconcileChangedCopyTest {
     private val written = slot<List<SyncState>>()
     private val guarded = slot<List<SyncState>>()
     private lateinit var useCase: ReconcileSyncStateUseCase
+    private lateinit var context: Context
 
     @Before
     fun setUp() {
@@ -100,7 +101,7 @@ class ReconcileChangedCopyTest {
         val prefs = mockk<Preferences>(relaxed = true)
         val dataStore = mockk<DataStore<Preferences>>()
         mockkStatic("eu.akoos.photos.data.preferences.SettingsDataStoreKt")
-        val context = mockk<Context>()
+        context = mockk<Context>()
         every { context.settingsDataStore } returns dataStore
         every { dataStore.data } returns flowOf(prefs)
         every { prefs[SettingsKeys.SYNC_FOLDER_NAMES] } returns setOf("Camera")
@@ -215,6 +216,40 @@ class ReconcileChangedCopyTest {
         coVerify(exactly = 1) { localRepo.sha1("uri://1") }
         assertEquals(STAMP, written.captured.single().backedUpAtMs)
     }
+
+    @Test
+    fun `an unchanged file found before a restart is not read again after it`() = runTest {
+        coEvery { localRepo.sha1("uri://1") } returns "orig"
+        val devices = listOf(device("uri://1", 1024L, modifiedSec = (BASELINE + 60_000L) / 1000L))
+        val rows = listOf(row("uri://1", "L1", "orig", 1024L))
+        val checks = eu.akoos.photos.data.upload.UnchangedCheckStore(folder.newFile("unchanged_checks"))
+        useCase = restartedUseCase(checks)
+        pass(devices, rows, listOf(cloud("L1", "hmac-orig")))
+
+        useCase = restartedUseCase(checks)
+        pass(devices, rows, listOf(cloud("L1", "hmac-orig")))
+
+        coVerify(exactly = 1) { localRepo.sha1("uri://1") }
+    }
+
+    @Test
+    fun `a file found unchanged is read again after a restart once its modified time moves`() = runTest {
+        coEvery { localRepo.sha1("uri://1") } returns "orig"
+        val rows = listOf(row("uri://1", "L1", "orig", 1024L))
+        val checks = eu.akoos.photos.data.upload.UnchangedCheckStore(folder.newFile("unchanged_checks"))
+        useCase = restartedUseCase(checks)
+        pass(listOf(device("uri://1", 1024L, modifiedSec = (BASELINE + 60_000L) / 1000L)), rows, listOf(cloud("L1", "hmac-orig")))
+
+        useCase = restartedUseCase(checks)
+        pass(listOf(device("uri://1", 1024L, modifiedSec = (BASELINE + 120_000L) / 1000L)), rows, listOf(cloud("L1", "hmac-orig")))
+
+        coVerify(exactly = 2) { localRepo.sha1("uri://1") }
+    }
+
+    private fun restartedUseCase(checks: eu.akoos.photos.data.upload.UnchangedCheckStore) = ReconcileSyncStateUseCase(
+        localRepo, cloudRepo, syncStateRepo, listingDao, context, appScope,
+        InMemoryShortCloudCopyStore(), FakeClaimedSizes(), changedCopies = store, ownWrites = journal, unchangedChecks = checks,
+    )
 
     @Test
     fun `a rewrite this app recorded on the row replaces nothing`() = runTest {
