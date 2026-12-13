@@ -27,12 +27,10 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.SaveAlt
@@ -125,34 +123,30 @@ internal val WhatsNewReleases: List<WhatsNewRelease> = listOf(
         version = "2.6.0",
         hero = null,
         features = listOf(
+            WhatsNewFeature(Icons.Default.Build, R.string.whats_new_260s_sdk_title, R.string.whats_new_260s_sdk_body),
             WhatsNewFeature(Icons.Default.Lock, R.string.whats_new_260s_encrypt_title, R.string.whats_new_260s_encrypt_body),
             WhatsNewFeature(Icons.Default.CloudDownload, R.string.whats_new_260s_drivebackup_title, R.string.whats_new_260s_drivebackup_body),
             WhatsNewFeature(Icons.Default.Computer, R.string.whats_new_260s_devices_title, R.string.whats_new_260s_devices_body),
+            WhatsNewFeature(Icons.Default.Face, R.string.whats_new_260s_people_title, R.string.whats_new_260s_people_body),
             WhatsNewFeature(Icons.Default.Bookmark, R.string.whats_new_260s_labels_title, R.string.whats_new_260s_labels_body),
-            WhatsNewFeature(Icons.Default.Compress, R.string.whats_new_260s_compress_title, R.string.whats_new_260s_compress_body),
             WhatsNewFeature(Icons.Default.GridView, R.string.whats_new_260s_albums_title, R.string.whats_new_260s_albums_body),
             WhatsNewFeature(Icons.Default.Edit, R.string.whats_new_260s_details_title, R.string.whats_new_260s_details_body),
-            WhatsNewFeature(Icons.Default.Face, R.string.whats_new_260s_people_title, R.string.whats_new_260s_people_body),
-            WhatsNewFeature(Icons.Default.Search, R.string.whats_new_260s_phototext_title, R.string.whats_new_260s_phototext_body),
+            WhatsNewFeature(Icons.Default.TextFields, R.string.whats_new_260s_phototext_title, R.string.whats_new_260s_phototext_body),
             WhatsNewFeature(Icons.Default.Brush, R.string.whats_new_260s_editor_title, R.string.whats_new_260s_editor_body),
             WhatsNewFeature(Icons.Default.ClosedCaption, R.string.whats_new_260s_video_title, R.string.whats_new_260s_video_body),
+            WhatsNewFeature(Icons.Default.Compress, R.string.whats_new_260s_compress_title, R.string.whats_new_260s_compress_body),
             WhatsNewFeature(Icons.Default.FolderZip, R.string.whats_new_260s_zipshare_title, R.string.whats_new_260s_zipshare_body),
             WhatsNewFeature(Icons.Default.Image, R.string.whats_new_260s_formats_title, R.string.whats_new_260s_formats_body),
             WhatsNewFeature(Icons.Default.SaveAlt, R.string.whats_new_260s_otherapps_title, R.string.whats_new_260s_otherapps_body),
             WhatsNewFeature(Icons.Default.PhotoAlbum, R.string.whats_new_260s_folders_title, R.string.whats_new_260s_folders_body),
             WhatsNewFeature(Icons.Default.Shield, R.string.whats_new_260s_hidden_title, R.string.whats_new_260s_hidden_body),
             WhatsNewFeature(Icons.Default.Palette, R.string.whats_new_260s_look_title, R.string.whats_new_260s_look_body),
-            WhatsNewFeature(Icons.Default.AutoAwesome, R.string.whats_new_260s_seasonal_title, R.string.whats_new_260s_seasonal_body),
-            WhatsNewFeature(Icons.Default.Build, R.string.whats_new_260s_sdk_title, R.string.whats_new_260s_sdk_body),
-            WhatsNewFeature(Icons.Default.Search, R.string.whats_new_260s_search_title, R.string.whats_new_260s_search_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.Checklist, R.string.whats_new_260s_picker_title, R.string.whats_new_260s_picker_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.Visibility, R.string.whats_new_260s_viewer_title, R.string.whats_new_260s_viewer_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.Public, R.string.whats_new_260s_map_title, R.string.whats_new_260s_map_body, WhatsNewCategory.Improved),
             WhatsNewFeature(Icons.Default.Face, R.string.whats_new_260s_scans_title, R.string.whats_new_260s_scans_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.Sync, R.string.whats_new_260s_backup_title, R.string.whats_new_260s_backup_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.Edit, R.string.whats_new_260s_editing_title, R.string.whats_new_260s_editing_body, WhatsNewCategory.Improved),
-            WhatsNewFeature(Icons.Default.SwapVert, R.string.whats_new_260s_imports_title, R.string.whats_new_260s_imports_body, WhatsNewCategory.Improved),
             WhatsNewFeature(Icons.Default.Speed, R.string.whats_new_260s_speed_title, R.string.whats_new_260s_speed_body, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Sync, R.string.whats_new_260s_backup_title, R.string.whats_new_260s_backup_body, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Search, R.string.whats_new_260s_search_title, R.string.whats_new_260s_search_body, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Visibility, R.string.whats_new_260s_viewer_title, R.string.whats_new_260s_viewer_body, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.SwapVert, R.string.whats_new_260s_imports_title, R.string.whats_new_260s_imports_body, WhatsNewCategory.Improved),
         ),
         moreRes = R.string.whats_new_260s_more,
     ),

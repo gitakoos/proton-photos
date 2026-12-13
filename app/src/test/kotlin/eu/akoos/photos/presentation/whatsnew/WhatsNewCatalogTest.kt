@@ -162,7 +162,7 @@ class WhatsNewCatalogTest {
         val release = whatsNewReleaseFor("2.6.0")
         val categories = release.features.map { it.category }
 
-        assertEquals(List(19) { WhatsNewCategory.New } + List(9) { WhatsNewCategory.Improved }, categories)
+        assertEquals(List(18) { WhatsNewCategory.New } + List(6) { WhatsNewCategory.Improved }, categories)
         assertNotNull(release.moreRes)
     }
 }
