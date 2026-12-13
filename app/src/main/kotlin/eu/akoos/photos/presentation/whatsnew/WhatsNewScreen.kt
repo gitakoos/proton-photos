@@ -23,6 +23,7 @@
 package eu.akoos.photos.presentation.whatsnew
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cloud
@@ -55,6 +58,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -73,6 +78,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -113,6 +119,11 @@ class WhatsNewViewModel @Inject constructor(
 
 /** Height of a [WhatsNewCard] around its text: the 14dp padding above and below and the 2dp title gap. */
 private val WhatsNewCardChrome: Dp = 30.dp
+
+private const val FEATURES_PAGE_URL = "https://www.photosforproton.eu/features/"
+
+/** The features link atop the first page and under the last page's cards, at a text button's minimum height. */
+private val WhatsNewFeaturesLinkHeight: Dp = 40.dp
 
 /** Fewest contiguous pages that hold cards of [heights], balanced so six equal cards read as 3 + 3, not 5 + 1. */
 internal fun packFeaturePages(heights: List<Dp>, pageHeight: Dp, spacing: Dp): List<IntRange> {
@@ -164,7 +175,7 @@ private val WhatsNewSectionHeaderHeight: Dp = 40.dp
  *  not split into sections), and the cards on that page. */
 internal class WhatsNewFeaturePage(val headerRes: Int?, val features: List<WhatsNewFeature>)
 
-/** Pages a release's cards by measured height; each category starts a labeled page, the closing line packs with the last card. */
+/** Pages a release's cards by measured height; each category starts a labeled page, the lead packs with the first card, the closing line with the last. */
 internal fun categoryFeaturePages(
     release: WhatsNewRelease,
     cardHeights: List<Dp>,
@@ -172,8 +183,10 @@ internal fun categoryFeaturePages(
     spacing: Dp,
     headerHeight: Dp,
     closingHeight: Dp = 0.dp,
+    leadHeight: Dp = 0.dp,
 ): List<WhatsNewFeaturePage> {
     val heights = cardHeights.toMutableList()
+    if (leadHeight > 0.dp && heights.isNotEmpty()) heights[0] += leadHeight + spacing
     if (closingHeight > 0.dp && heights.isNotEmpty()) heights[heights.lastIndex] += spacing + closingHeight
     val indexed = release.features.indices.toList()
     val categories = release.features.map { it.category }.distinct()
@@ -245,14 +258,18 @@ fun WhatsNewScreen(
                 val bottomBandHeight = 108.dp + navBottom
                 // The page's trailing spacer and its gap are part of the scroll content, so they come off too.
                 val pageHeight = (maxHeight - contentTopPad - bottomBandHeight - 32.dp).coerceAtLeast(160.dp)
-                val featureTexts = release.features.map { stringResource(it.titleRes) to stringResource(it.bodyRes) }
+                val featureTexts = release.features.map { stringResource(it.titleRes) to it.bodyRes?.let { res -> stringResource(res) }.orEmpty() }
                 val closingText = release.moreRes?.let { stringResource(it) }
                 val measurer = rememberTextMeasurer()
                 val density = LocalDensity.current
                 val baseStyle = LocalTextStyle.current
                 // The card's text column: the page minus its 16dp margins, the card's 14dp padding, the chip and its gap.
                 val textWidth = maxWidth - 32.dp - 28.dp - 40.dp - 12.dp
-                val featurePages = remember(pageHeight, textWidth, release, featureTexts, closingText, baseStyle, density) {
+                // Page order: the preview build's diagnostics card, then the headline card, then the feature pages.
+                val introPages = if (showDiagnosticsIntro) 1 else 0
+                val heroPages = if (release.hero != null) 1 else 0
+                val leadHeight = if (introPages + heroPages == 0) WhatsNewFeaturesLinkHeight else 0.dp
+                val featurePages = remember(pageHeight, textWidth, release, featureTexts, closingText, baseStyle, density, leadHeight) {
                     fun measure(text: String, style: TextStyle, width: Dp): Dp = with(density) {
                         measurer.measure(text, style, constraints = Constraints(maxWidth = width.roundToPx())).size.height.toDp()
                     }
@@ -261,14 +278,10 @@ fun WhatsNewScreen(
                     val cardHeights = featureTexts.map { (title, body) ->
                         WhatsNewCardChrome + maxOf(40.dp - 2.dp, measure(title, titleStyle, textWidth) + measure(body, bodyStyle, textWidth))
                     }
-                    val closingHeight = closingText?.let { measure(it, bodyStyle, maxWidth - 40.dp) + 4.dp } ?: 0.dp
-                    categoryFeaturePages(release, cardHeights, pageHeight, 12.dp, WhatsNewSectionHeaderHeight, closingHeight)
+                    val closingLineHeight = closingText?.let { measure(it, bodyStyle, maxWidth - 40.dp) + 4.dp + 12.dp } ?: 0.dp
+                    val closingHeight = closingLineHeight + WhatsNewFeaturesLinkHeight
+                    categoryFeaturePages(release, cardHeights, pageHeight, 12.dp, WhatsNewSectionHeaderHeight, closingHeight, leadHeight)
                 }
-                // A headline card, where the release has one, takes page 0 on its own; the feature
-                // pages follow. A release without one starts straight at its features. On a preview
-                // build the diagnostics card takes the very first page, ahead of everything else.
-                val introPages = if (showDiagnosticsIntro) 1 else 0
-                val heroPages = if (release.hero != null) 1 else 0
                 val pageCount = introPages + heroPages + featurePages.size
                 val pagerState = rememberPagerState(pageCount = { pageCount })
 
@@ -290,6 +303,7 @@ fun WhatsNewScreen(
                                     .padding(horizontal = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                if (page == 0) WhatsNewFeaturesLink()
                                 if (introPages == 1 && page == 0) {
                                     WhatsNewDiagnosticsCard()
                                 } else {
@@ -309,7 +323,7 @@ fun WhatsNewScreen(
                                             WhatsNewCard(
                                                 icon = feature.icon,
                                                 title = stringResource(feature.titleRes),
-                                                body = stringResource(feature.bodyRes),
+                                                body = feature.bodyRes?.let { stringResource(it) },
                                             )
                                         }
                                     }
@@ -324,6 +338,7 @@ fun WhatsNewScreen(
                                         modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp),
                                     )
                                 }
+                                if (page == pageCount - 1 && page > 0) WhatsNewFeaturesLink()
                                 // A little breathing room so the last card clears the scroll hint.
                                 Spacer(Modifier.height(20.dp))
                             }
@@ -448,12 +463,33 @@ private fun WhatsNewSectionHeader(text: String) {
     )
 }
 
-/** One feature highlight: a leading icon chip, a bold title, and a short description. */
+/** Opens the website's full feature list in the browser. */
+@Composable
+private fun WhatsNewFeaturesLink() {
+    val context = LocalContext.current
+    TextButton(
+        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, FEATURES_PAGE_URL.toUri())) } },
+    ) {
+        Text(
+            stringResource(R.string.whats_new_features_link),
+            color = AppColors.current.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            tint = AppColors.current.accent,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/** One feature highlight: a leading icon chip, a bold title, and a short description when there is one. */
 @Composable
 private fun WhatsNewCard(
     icon: ImageVector,
     title: String,
-    body: String,
+    body: String?,
 ) {
     val colors = AppColors.current
     Row(
@@ -463,6 +499,7 @@ private fun WhatsNewCard(
             .background(PillBg)
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = if (body == null) Alignment.CenterVertically else Alignment.Top,
     ) {
         Box(
             modifier = Modifier
@@ -478,7 +515,7 @@ private fun WhatsNewCard(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(title, color = colors.fgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(body, color = colors.fgDim, fontSize = 13.sp)
+            if (body != null) Text(body, color = colors.fgDim, fontSize = 13.sp)
         }
     }
 }

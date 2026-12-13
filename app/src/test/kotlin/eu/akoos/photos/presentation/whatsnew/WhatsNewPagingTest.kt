@@ -150,4 +150,26 @@ class WhatsNewPagingTest {
         val pages = categoryFeaturePages(release, listOf(100.dp, 100.dp), 220.dp, gap, 40.dp, closingHeight = 50.dp)
         assertEquals(listOf(listOf(1), listOf(2)), pages.map { page -> page.features.map { it.titleRes } })
     }
+
+    @Test
+    fun the_lead_link_moves_a_card_off_the_first_page_when_both_no_longer_fit() {
+        val release = WhatsNewRelease(
+            version = "9.9.5",
+            hero = null,
+            features = listOf(feature(1, WhatsNewCategory.New), feature(2, WhatsNewCategory.New)),
+        )
+        val pages = categoryFeaturePages(release, listOf(100.dp, 100.dp), 220.dp, gap, 40.dp, leadHeight = 40.dp)
+        assertEquals(listOf(listOf(1), listOf(2)), pages.map { page -> page.features.map { it.titleRes } })
+    }
+
+    @Test
+    fun without_a_lead_link_two_cards_share_the_first_page() {
+        val release = WhatsNewRelease(
+            version = "9.9.4",
+            hero = null,
+            features = listOf(feature(1, WhatsNewCategory.New), feature(2, WhatsNewCategory.New)),
+        )
+        val pages = categoryFeaturePages(release, listOf(100.dp, 100.dp), 220.dp, gap, 40.dp)
+        assertEquals(listOf(listOf(1, 2)), pages.map { page -> page.features.map { it.titleRes } })
+    }
 }

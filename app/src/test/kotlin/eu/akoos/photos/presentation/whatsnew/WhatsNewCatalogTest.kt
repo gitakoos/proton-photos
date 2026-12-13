@@ -116,7 +116,7 @@ class WhatsNewCatalogTest {
     fun a_feature_never_pairs_a_title_with_another_cards_body() {
         // A copy-paste that changes the title but forgets the body is invisible until it is read
         // on screen, and the bodies are the part nobody re-reads.
-        val bodies = WhatsNewReleases.flatMap { it.features }.map { it.bodyRes }
+        val bodies = WhatsNewReleases.flatMap { it.features }.mapNotNull { it.bodyRes }
         assertEquals("two cards share one body string", bodies.size, bodies.toSet().size)
     }
 
@@ -162,7 +162,15 @@ class WhatsNewCatalogTest {
         val release = whatsNewReleaseFor("2.6.0")
         val categories = release.features.map { it.category }
 
-        assertEquals(List(18) { WhatsNewCategory.New } + List(6) { WhatsNewCategory.Improved }, categories)
+        assertEquals(List(12) { WhatsNewCategory.New } + List(11) { WhatsNewCategory.Improved }, categories)
         assertNotNull(release.moreRes)
+    }
+
+    @Test
+    fun release_2_6_0_gives_every_new_card_a_line_and_only_the_import_improvement_one() {
+        val release = whatsNewReleaseFor("2.6.0")
+        val withBody = release.features.map { it.bodyRes != null }
+
+        assertEquals(List(12) { true } + List(10) { false } + listOf(true), withBody)
     }
 }
