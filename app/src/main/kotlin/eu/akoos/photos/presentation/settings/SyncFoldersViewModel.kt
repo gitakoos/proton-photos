@@ -28,29 +28,60 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import eu.akoos.photos.data.preferences.AlbumMirrorFolders
+import eu.akoos.photos.data.preferences.BackupScopeChanges
 import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.albumMirrorFolders
+import eu.akoos.photos.data.preferences.putAlbumMirrorFolders
 import eu.akoos.photos.data.preferences.settingsDataStore
+import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.worker.SyncWorker
 import javax.inject.Inject
+
+/** One device folder as the folder pickers list it: its name, its newest item as the cover, how many
+ *  items it holds and how many of those are videos. */
+internal data class DeviceBucket(val name: String, val coverUri: String?, val itemCount: Int, val videoCount: Int = 0)
+
+/**
+ * The folders [items] fall into, each in the place it first appears, for the folder pickers (backup
+ * folders, excluded folders, timeline folders). It walks the whole device list on every change, so the
+ * pickers run it off the main thread; it reads nothing but [items], which is what makes that safe.
+ */
+internal fun deviceBuckets(items: List<LocalMediaItem>): List<DeviceBucket> =
+    items.filter { it.bucketName != null }
+        .groupBy { it.bucketName!! }
+        .map { (name, group) ->
+            DeviceBucket(
+                name = name,
+                coverUri = group.maxByOrNull { it.dateTaken }?.uri,
+                itemCount = group.size,
+                videoCount = group.count { it.mimeType.startsWith("video/") },
+            )
+        }
 
 @HiltViewModel
 class SyncFoldersViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localMediaRepo: LocalMediaRepository,
+    private val folderAlbumBackfill: eu.akoos.photos.domain.usecase.FolderAlbumBackfill,
 ) : ViewModel() {
 
     data class SyncFolder(
         val name: String,
         val coverUri: String?,
         val itemCount: Int,
+        val videoCount: Int = 0,
         val isSelected: Boolean,
         val isMirrored: Boolean = false,
         /** True for a folder the user typed in by hand that has no real bucket yet — removable. */
@@ -68,9 +99,9 @@ class SyncFoldersViewModel @Inject constructor(
     /** null means "not yet configured" (first-run default = backup nothing). */
     private var selectedNames: Set<String>? = null
     private var manualNames: Set<String> = emptySet()
-    // Folders opted in to also surface as a Drive album — the second per-folder checkbox. Same
-    // ALBUM_OPT_IN_FOLDER_NAMES set the standalone mirror screen and the upload pipeline read.
-    private var mirroredNames: Set<String> = emptySet()
+    // Which folders also surface as a Drive album — the second per-folder checkbox. The same rule the Excluded
+    // folders screen and the upload pipeline read.
+    private var mirror = AlbumMirrorFolders()
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -82,23 +113,23 @@ class SyncFoldersViewModel @Inject constructor(
             val initial = context.settingsDataStore.data.first()
             selectedNames = initial[SettingsKeys.SYNC_FOLDER_NAMES]
             manualNames = initial[SettingsKeys.MANUAL_LOCAL_FOLDER_NAMES] ?: emptySet()
-            mirroredNames = initial[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] ?: emptySet()
+            mirror = initial.albumMirrorFolders()
 
-            localMediaRepo.observeLocalMedia().collectLatest { items ->
+            val buckets = localMediaRepo.observeLocalMedia()
+                .map { deviceBuckets(it) }
+                .flowOn(Dispatchers.Default)
+            buckets.collectLatest { found ->
                 // Buckets we actually find media in.
-                val populated = items
-                    .filter { it.bucketName != null }
-                    .groupBy { it.bucketName!! }
-                    .map { (name, groupItems) ->
-                        val sorted = groupItems.sortedByDescending { it.dateTaken }
-                        SyncFolder(
-                            name       = name,
-                            coverUri   = sorted.firstOrNull()?.uri,
-                            itemCount  = sorted.size,
-                            isSelected = selectedNames != null && name in selectedNames!!,
-                            isMirrored = name in mirroredNames,
-                        )
-                    }
+                val populated = found.map { bucket ->
+                    SyncFolder(
+                        name       = bucket.name,
+                        coverUri   = bucket.coverUri,
+                        itemCount  = bucket.itemCount,
+                        videoCount = bucket.videoCount,
+                        isSelected = selectedNames != null && bucket.name in selectedNames!!,
+                        isMirrored = bucket.name in mirror,
+                    )
+                }
                 val populatedNames = populated.map { it.name }.toSet()
 
                 // Surface previously-selected folders that have no photos right now (deleted
@@ -106,7 +137,7 @@ class SyncFoldersViewModel @Inject constructor(
                 val emptySelected = (selectedNames ?: emptySet())
                     .filter { it.isNotBlank() && it !in populatedNames && it !in manualNames }
                     .map { name ->
-                        SyncFolder(name, coverUri = null, itemCount = 0, isSelected = true, isMirrored = name in mirroredNames)
+                        SyncFolder(name, coverUri = null, itemCount = 0, isSelected = true, isMirrored = name in mirror)
                     }
 
                 // Surface user-declared placeholder folders. They show as "empty" until photos
@@ -120,7 +151,7 @@ class SyncFoldersViewModel @Inject constructor(
                             coverUri = null,
                             itemCount = 0,
                             isSelected = selectedNames != null && name in selectedNames!!,
-                            isMirrored = name in mirroredNames,
+                            isMirrored = name in mirror,
                             isManual = true,
                         )
                     }
@@ -176,13 +207,14 @@ class SyncFoldersViewModel @Inject constructor(
         if (folderName !in manualNames) return
         manualNames = manualNames - folderName
         selectedNames = (selectedNames ?: emptySet()) - folderName
-        mirroredNames = mirroredNames - folderName
+        mirror = mirror.copy(optedIn = mirror.optedIn - folderName, optedOut = mirror.optedOut - folderName)
         _uiState.update { s -> s.copy(folders = s.folders.filter { it.name != folderName }) }
+        BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { prefs ->
                 prefs[SettingsKeys.MANUAL_LOCAL_FOLDER_NAMES] = manualNames
                 prefs[SettingsKeys.SYNC_FOLDER_NAMES] = selectedNames ?: emptySet()
-                prefs[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] = mirroredNames
+                prefs.putAlbumMirrorFolders(mirror)
             }
             SyncWorker.reconcileBackgroundWork(context)
         }
@@ -205,15 +237,15 @@ class SyncFoldersViewModel @Inject constructor(
     /** Opt a folder in/out of also surfacing as a Drive album when its photos upload — the second
      *  per-folder checkbox, writing the same set the standalone mirror screen used. */
     fun toggleMirror(folderName: String) {
-        val next = if (folderName in mirroredNames) mirroredNames - folderName
-                   else mirroredNames + folderName
-        mirroredNames = next
+        val next = mirror.flipped(folderName)
+        mirror = next
         _uiState.update { s ->
             s.copy(folders = s.folders.map { f -> f.copy(isMirrored = f.name in next) })
         }
         viewModelScope.launch {
-            context.settingsDataStore.edit { it[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] = next }
+            context.settingsDataStore.edit { it.putAlbumMirrorFolders(next) }
         }
+        if (folderName in next) folderAlbumBackfill.onAlbumTurnedOn(folderName)
     }
 
     fun selectAll() {
@@ -230,6 +262,7 @@ class SyncFoldersViewModel @Inject constructor(
     }
 
     private fun persistSelection(names: Set<String>) {
+        BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.SYNC_FOLDER_NAMES] = names }
             // Arming the background triggers is gated on a folder actually being selected, so the

@@ -77,6 +77,28 @@ object SemanticDiagnostics {
     private val watchdogTimeouts = AtomicInteger(0)
     private val embedFailures = AtomicInteger(0)
 
+    /** Image-model sessions the watchdog has abandoned in this process (never closed, so their memory stays
+     *  until the process ends), and whether that count has stopped the background index for the rest of the
+     *  process. Written whole by the scheduler, which owns the count, so the next pass after a clear sets
+     *  them right again. */
+    @Volatile
+    private var abandonedSessions = 0
+    @Volatile
+    private var indexHalted = false
+
+    /** Cloud photos tombstoned this session because their source can never load: the server answered
+     *  that the link, its keys or its revision are gone, or the downloaded original is a format the
+     *  decoder cannot read. */
+    private val permanentSkips = AtomicInteger(0)
+    private val rescanLoops = AtomicInteger(0)
+
+    /** As of the last pass end: photos waiting out a retry backoff after a transient load failure, and
+     *  photos that pass left for the next one because its download budget was spent. */
+    @Volatile
+    private var transientWaiting = 0
+    @Volatile
+    private var overBudget = 0
+
     /** elapsedRealtime the foreground service last began, or 0 when off, so the snapshot shows how long a
      *  large first index has been running against the platform's daily foreground-service budget. */
     private val fgsStartMs = AtomicLong(0L)
@@ -98,6 +120,18 @@ object SemanticDiagnostics {
     private const val SEARCH_RING = 10
     private val recentSearches = ArrayDeque<String>(SEARCH_RING)
 
+    /** Whether the last pass read the photos' text, the photos read for the current reader and those still to read. */
+    @Volatile
+    private var textReading = false
+    private val textRead = AtomicInteger(0)
+    private val textToRead = AtomicInteger(0)
+
+    /** This process's stored reads, cloud loads made only to read, failed reads, and photos left for a later pass. */
+    private val textReadsHere = AtomicInteger(0)
+    private val textCloudLoads = AtomicInteger(0)
+    private val textFailures = AtomicInteger(0)
+    private val textDeferrals = AtomicInteger(0)
+
     /** Record the walk state and progress; the scheduler mirrors every progress emit here. */
     fun record(state: String, indexed: Int, total: Int) {
         if (indexed > this.indexed) lastAdvanceMs.set(SystemClock.elapsedRealtime())
@@ -113,6 +147,31 @@ object SemanticDiagnostics {
         lastPassDurationMs = durationMs
     }
 
+    /** Record, at a pass start, whether it reads text, how many photos hold a text row and how many it still has to read. */
+    fun recordTextBacklog(reading: Boolean, read: Int, toRead: Int) {
+        textReading = reading
+        textRead.set(if (reading) read else 0)
+        textToRead.set(if (reading) toRead else 0)
+    }
+
+    fun recordTextRead() {
+        textReadsHere.incrementAndGet()
+        textRead.incrementAndGet()
+        textToRead.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun recordTextCloudLoad() {
+        textCloudLoads.incrementAndGet()
+    }
+
+    fun recordTextFailure() {
+        textFailures.incrementAndGet()
+    }
+
+    fun recordTextDeferral() {
+        textDeferrals.incrementAndGet()
+    }
+
     fun recordPark(reason: String) {
         lastParkReason = reason
     }
@@ -123,6 +182,30 @@ object SemanticDiagnostics {
 
     fun recordEmbedFailure() {
         embedFailures.incrementAndGet()
+    }
+
+    /** Record how many image-model sessions this process has abandoned to the watchdog, and whether the
+     *  background index has stopped for the rest of the process because of them. */
+    fun recordAbandonedSessions(count: Int, halted: Boolean) {
+        abandonedSessions = count
+        indexHalted = halted
+    }
+
+    /** Note one more cloud photo tombstoned because its source can never load. */
+    fun recordPermanentSkip() {
+        permanentSkips.incrementAndGet()
+    }
+
+    /** Add the photos a pass settled again after the process had already settled them as often as a loop allows. */
+    fun recordRescanLoops(count: Int) {
+        if (count > 0) rescanLoops.addAndGet(count)
+    }
+
+    /** Record, at a pass end, how many photos wait out a retry backoff and how many the pass left over
+     *  its download budget. */
+    fun recordSourceBacklog(transientWaiting: Int, overBudget: Int) {
+        this.transientWaiting = transientWaiting
+        this.overBudget = overBudget
     }
 
     fun recordFgsStart() {
@@ -175,6 +258,12 @@ object SemanticDiagnostics {
         lastParkReason = "none"
         watchdogTimeouts.set(0)
         embedFailures.set(0)
+        abandonedSessions = 0
+        indexHalted = false
+        permanentSkips.set(0)
+        rescanLoops.set(0)
+        transientWaiting = 0
+        overBudget = 0
         fgsStartMs.set(0L)
         fgsTimeouts.set(0)
         lastSearchEmbedMs = -1L
@@ -182,13 +271,23 @@ object SemanticDiagnostics {
         lastSearchScanned = 0
         lastSearchShown = 0
         recentSearches.clear()
+        textReading = false
+        textRead.set(0)
+        textToRead.set(0)
+        textReadsHere.set(0)
+        textCloudLoads.set(0)
+        textFailures.set(0)
+        textDeferrals.set(0)
     }
 
     /** Live numbers-only block for the copied diagnostics: index state + progress + throughput + stalls,
-     *  the foreground-service runtime, and the search timings that reveal how the ranker scales with the
-     *  library. Nothing here identifies a photo or a query. */
+     *  the photos left pending or tombstoned by why their source did not load, the abandoned model sessions
+     *  and whether they halted the index, the foreground-service
+     *  runtime, and the search timings that reveal how the ranker scales with the library. Nothing here
+     *  identifies a photo or a query. */
     fun snapshot(): String {
-        val pending = (total - indexed).coerceAtLeast(0)
+        val embedPending = (total - indexed).coerceAtLeast(0)
+        val pending = embedPending + textToRead.get()
         val now = SystemClock.elapsedRealtime()
         val adv = lastAdvanceMs.get()
         val lastAdvance = if (adv == 0L) "never" else "${((now - adv) / 1000L).coerceAtLeast(0L)}s ago"
@@ -203,12 +302,25 @@ object SemanticDiagnostics {
         return buildString {
             append("state=").append(state).append('\n')
             append("indexed=").append(indexed).append('/').append(total)
-            append(" pending=").append(pending).append('\n')
+            append(" pending=").append(pending)
+            append(" (embed ").append(embedPending).append(", text ").append(textToRead.get()).append(")\n")
+            append("text=").append(if (textReading) "on" else "off")
+            append(" read=").append(textRead.get()).append(" toRead=").append(textToRead.get())
+            append(" readsHere=").append(textReadsHere.get())
+            append(" cloudLoads=").append(textCloudLoads.get())
+            append(" failures=").append(textFailures.get())
+            append(" leftForLater=").append(textDeferrals.get()).append('\n')
             append("throughput=").append(throughputSnapshot()).append('\n')
             append("lastAdvance=").append(lastAdvance).append('\n')
             append("watchdogSkips=").append(watchdogTimeouts.get())
             append(" embedFailures=").append(embedFailures.get()).append('\n')
+            append("permanentSkipped=").append(permanentSkips.get())
+            append(" transientWaiting=").append(transientWaiting)
+            append(" overBudget=").append(overBudget)
+            append(" rescanLoops=").append(rescanLoops.get()).append('\n')
             append("lastPark=").append(lastParkReason).append('\n')
+            append("abandonedSessions=").append(abandonedSessions)
+            append(" indexHalted=").append(if (indexHalted) "yes" else "no").append('\n')
             append("fgsRuntime=").append(fgsRuntime)
             append(" fgsTimeouts=").append(fgsTimeouts.get()).append('\n')
             append("search=").append(lastSearch)

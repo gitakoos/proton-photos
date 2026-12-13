@@ -36,7 +36,10 @@ import androidx.room.Index
  * face rail uses), held as a plain blob in the app-private, backup-excluded database, never synced
  * anywhere, matching how a decrypted GPS fix already sits plain in `photo_location`. [modelVersion]
  * records which embedding model produced the vector, so a model bump drops the stale-model rows and
- * re-embeds. [indexedAt] is the wall-clock time the row was written.
+ * re-embeds. [indexedAt] is the wall-clock time the row was written. A zero-vector tombstone for a photo
+ * the walk could not read keeps why in [skipReason] (a [eu.akoos.photos.util.SourceSkipReason] code) and
+ * the Drive revision it read in [skipRevision], so a new revision is read again; both are null on a real
+ * vector.
  *
  * Not a data class: the generated equality would compare [embedding] by reference, so the members are
  * spelled out below with content equality over the blob.
@@ -52,6 +55,8 @@ class ImageEmbeddingEntity(
     val embedding: ByteArray,
     val modelVersion: Int,
     val indexedAt: Long,
+    val skipReason: Int? = null,
+    val skipRevision: String? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -60,7 +65,9 @@ class ImageEmbeddingEntity(
             photoKey == other.photoKey &&
             embedding.contentEquals(other.embedding) &&
             modelVersion == other.modelVersion &&
-            indexedAt == other.indexedAt
+            indexedAt == other.indexedAt &&
+            skipReason == other.skipReason &&
+            skipRevision == other.skipRevision
     }
 
     override fun hashCode(): Int {
@@ -69,6 +76,8 @@ class ImageEmbeddingEntity(
         result = 31 * result + embedding.contentHashCode()
         result = 31 * result + modelVersion
         result = 31 * result + indexedAt.hashCode()
+        result = 31 * result + (skipReason ?: 0)
+        result = 31 * result + (skipRevision?.hashCode() ?: 0)
         return result
     }
 }

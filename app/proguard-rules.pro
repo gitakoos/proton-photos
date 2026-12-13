@@ -51,6 +51,13 @@
 -keep class com.proton.gopenpgp.** { *; }
 -dontwarn com.proton.gopenpgp.**
 
+# ── Proton Drive SDK (JNI-backed native binding) ──────────────────────────
+# Its internal Jni* classes carry native methods called from the .so, and its
+# entry points are reached only behind SdkGate, so R8 shrink must not drop or
+# rename them.
+-keep class me.proton.drive.sdk.** { *; }
+-dontwarn me.proton.drive.sdk.**
+
 # ── Hilt — generated code expects original class names ────────────────────
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$ViewWithFragmentComponentManagerHolder
 -keep class * extends androidx.lifecycle.ViewModel { <init>(...); }
@@ -64,7 +71,7 @@
 }
 
 # ── Room — entities + DAOs use generated subclasses ──────────────────────
--keep class * extends androidx.room.RoomDatabase
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
 -keepclassmembers @androidx.room.TypeConverter class * { *; }
@@ -87,6 +94,10 @@
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 
+# ── JPEG XL decoder ──────────────────────────────────────────────────────
+# No consumer rules ship with it, and its native code looks up its classes by name.
+-keep class com.awxkee.jxlcoder.** { *; }
+
 # ── App-side: Workers (HiltWorker reflection) + Application class ────────
 -keep class eu.akoos.photos.App { *; }
 -keep class * extends androidx.work.ListenableWorker { <init>(...); }
@@ -97,19 +108,4 @@
 -keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
 -dontwarn kotlinx.coroutines.flow.**
 
-# ── Strip ALL android.util.Log calls in release ──────────────────────────
-# Privacy hardening: the upload + download + reconcile pipelines emit plaintext
-# filenames, filesystem paths, Drive linkIds, user signer emails, and short
-# prefixes of encrypted key material at Log.d/i/w/e level. Stripping every
-# Log call in release means an attacker with `adb logcat` access on an unlocked
-# device sees nothing about the user's photos, account, or Drive layout.
-# Debug builds keep all logs for development.
--assumenosideeffects class android.util.Log {
-    public static *** v(...);
-    public static *** d(...);
-    public static *** i(...);
-    public static *** w(...);
-    public static *** e(...);
-    public static *** wtf(...);
-    public static *** println(...);
-}
+# The release Log-stripping rule lives in proguard-strip-logs.pro (added by the release build type).

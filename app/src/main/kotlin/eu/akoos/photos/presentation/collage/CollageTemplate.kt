@@ -22,6 +22,8 @@
 
 package eu.akoos.photos.presentation.collage
 
+import kotlin.math.roundToInt
+
 /**
  * A cell's rectangle within the collage canvas, as fractions of the canvas in `[0f, 1f]`, with
  * `(0, 0)` at the top-left. Kept framework-free (not an `android.graphics.RectF`) so the whole
@@ -65,6 +67,7 @@ fun freeformCollageTemplate() = CollageTemplate("freeform", emptyList(), freefor
 enum class CollageAspect(val ratioW: Int, val ratioH: Int) {
     SQUARE(1, 1),
     PORTRAIT_4_5(4, 5),
+    PORTRAIT_3_4(3, 4),
     PORTRAIT_9_16(9, 16),
     LANDSCAPE_3_2(3, 2),
     LANDSCAPE_16_9(16, 9);
@@ -76,24 +79,130 @@ enum class CollageAspect(val ratioW: Int, val ratioH: Int) {
 /** Fewest photos a collage can hold. */
 const val COLLAGE_MIN_PHOTOS = 2
 
-/** Most photos a GRID collage can hold in this version. Above this the selection can still be trimmed. */
-const val COLLAGE_MAX_PHOTOS = 6
+/** Most photos a GRID collage can hold. Above this the selection can still be trimmed. */
+const val COLLAGE_MAX_PHOTOS = 9
 
 /** Most photos a FREEFORM collage can hold: freeform places photos by hand, so it takes more than a
  *  grid's fixed cells. Above this the add button stops. */
 const val COLLAGE_FREEFORM_MAX = 12
 
+/** Highest level of the corner slider. */
+const val COLLAGE_CORNER_MAX = 50
+
+/** The long sides offered when saving, largest first; the first is the default. */
+val COLLAGE_EXPORT_EDGES = listOf(3000, 2048, 1024)
+
+/** The default long side of the saved collage. */
+val COLLAGE_EXPORT_EDGE = COLLAGE_EXPORT_EDGES.first()
+
 /**
- * The candidate layouts for [count] photos, the most balanced one first (so `first()` is a good
- * default). Returns an empty list when [count] is outside `[COLLAGE_MIN_PHOTOS, COLLAGE_MAX_PHOTOS]`.
- * Every template returned holds exactly [count] cells and tiles the canvas with no gaps or overlaps.
+ * The corner radius in pixels for a corner slider [level] on a [canvasW] x [canvasH] canvas: the level in
+ * four-hundredths of the canvas's short side, at most half of the cell's short side, so the same level
+ * looks the same at every canvas size.
+ */
+fun collageCornerRadiusPx(level: Int, canvasW: Float, canvasH: Float, cellW: Float, cellH: Float): Float {
+    val l = level.coerceIn(0, COLLAGE_CORNER_MAX)
+    return minOf(l / 400f * minOf(canvasW, canvasH), minOf(cellW, cellH) / 2f).coerceAtLeast(0f)
+}
+
+/**
+ * [cell] in pixels on a [canvasW] x [canvasH] canvas with [gap] pixels between cells and the same
+ * [gap] as the outer margin, so every gap around and between photos is equally wide.
+ */
+fun collageCellPixels(cell: CollageCell, canvasW: Float, canvasH: Float, gap: Float): CollageCell {
+    val edge = 0.0005f
+    return CollageCell(
+        left = if (cell.left < edge) gap else cell.left * canvasW + gap / 2f,
+        top = if (cell.top < edge) gap else cell.top * canvasH + gap / 2f,
+        right = if (cell.right > 1f - edge) canvasW - gap else cell.right * canvasW - gap / 2f,
+        bottom = if (cell.bottom > 1f - edge) canvasH - gap else cell.bottom * canvasH - gap / 2f,
+    )
+}
+
+/** The saved canvas for [ratio] (width / height), its longer side [longSide] pixels, as (width, height). */
+fun collageOutputSize(ratio: Float, longSide: Int): Pair<Int, Int> = if (ratio >= 1f) {
+    longSide to (longSide / ratio).roundToInt().coerceAtLeast(1)
+} else {
+    (longSide * ratio).roundToInt().coerceAtLeast(1) to longSide
+}
+
+/**
+ * The candidate layouts for [count] photos; `first()` is the default. Returns an empty list when [count] is
+ * outside `[COLLAGE_MIN_PHOTOS, COLLAGE_MAX_PHOTOS]`. Every template returned holds exactly [count] cells
+ * and tiles the canvas with no gaps or overlaps. The desktop app offers the same list in the same order.
  */
 fun collageTemplatesFor(count: Int): List<CollageTemplate> = when (count) {
-    2 -> listOf(cols(2), rows(2), colsSplit(0.62f), rowsSplit(0.62f))
-    3 -> listOf(cols(3), rows(3), bigLeftTwoRight(), twoTopOneBottom(), bigRightTwoLeft(), oneTopTwoBottom())
-    4 -> listOf(grid(2, 2), bigLeftThreeRight(), oneTopThreeBottom(), threeTopOneBottom(), cols(4), rows(4))
-    5 -> listOf(twoTopThreeBottom(), threeTopTwoBottom(), oneBigTopFourBottom(), oneBigLeftFourRight())
-    6 -> listOf(grid(2, 3), grid(3, 2), twoTopFourBottom(), oneBigTopFiveBottom())
+    2 -> listOf(
+        cols("cols-1-1", 1, 1),
+        rows("rows-1-1", 1, 1),
+        cols("cols-2to1", 1, 1, weights = listOf(2.0, 1.0)),
+        cols("cols-1to2", 1, 1, weights = listOf(1.0, 2.0)),
+        rows("rows-2to1", 1, 1, weights = listOf(2.0, 1.0)),
+        cols("cols2_62", 1, 1, weights = listOf(0.62, 0.38)),
+        rows("rows2_62", 1, 1, weights = listOf(0.62, 0.38)),
+    )
+    3 -> listOf(
+        rows("rows-1-1-1", 1, 1, 1),
+        cols("cols-1-1-1", 1, 1, 1),
+        hero(3, HeroSide.LEFT),
+        hero(3, HeroSide.RIGHT),
+        hero(3, HeroSide.TOP),
+        rows("rows-1-2", 1, 2),
+        rows("rows-2-1", 2, 1),
+        cols("bigLeft2Right", 1, 2),
+        cols("bigRight2Left", 2, 1),
+    )
+    4 -> listOf(
+        rows("rows-2-2", 2, 2),
+        rows("rows-1-1-1-1", 1, 1, 1, 1),
+        cols("cols-1-1-1-1", 1, 1, 1, 1),
+        hero(4, HeroSide.LEFT),
+        hero(4, HeroSide.TOP),
+        rows("rows-1-3", 1, 3),
+        cols("cols-1-3", 1, 3),
+        rows("3top1bottom", 3, 1),
+    )
+    5 -> listOf(
+        rows("rows-2-3", 2, 3),
+        rows("rows-3-2", 3, 2),
+        cols("cols-2-3", 2, 3),
+        hero(5, HeroSide.LEFT),
+        hero(5, HeroSide.TOP),
+        rows("rows-1-2-2", 1, 2, 2),
+    )
+    6 -> listOf(
+        rows("rows-3-3", 3, 3),
+        rows("rows-2-2-2", 2, 2, 2),
+        rows("rows-2-4", 2, 4),
+        hero(6, HeroSide.LEFT),
+        hero(6, HeroSide.TOP),
+        rows("rows-1-2-3", 1, 2, 3),
+        rows("1bigTop5", 1, 5, weights = listOf(0.55, 0.45)),
+    )
+    7 -> listOf(
+        rows("rows-3-4", 3, 4),
+        rows("rows-2-3-2", 2, 3, 2),
+        rows("rows-1-3-3", 1, 3, 3),
+        cols("cols-3-4", 3, 4),
+        hero(7, HeroSide.LEFT),
+        hero(7, HeroSide.TOP),
+    )
+    8 -> listOf(
+        rows("rows-4-4", 4, 4),
+        rows("rows-2-2-2-2", 2, 2, 2, 2),
+        rows("rows-3-2-3", 3, 2, 3),
+        rows("rows-1-3-4", 1, 3, 4),
+        hero(8, HeroSide.LEFT),
+        hero(8, HeroSide.TOP),
+    )
+    9 -> listOf(
+        rows("rows-3-3-3", 3, 3, 3),
+        rows("rows-4-5", 4, 5),
+        rows("rows-2-3-4", 2, 3, 4),
+        rows("rows-2-2-2-3", 2, 2, 2, 3),
+        hero(9, HeroSide.LEFT),
+        hero(9, HeroSide.TOP),
+    )
     else -> emptyList()
 }
 
@@ -101,180 +210,65 @@ fun collageTemplatesFor(count: Int): List<CollageTemplate> = when (count) {
 fun defaultCollageTemplate(count: Int): CollageTemplate? = collageTemplatesFor(count).firstOrNull()
 
 // ── Layout builders ──────────────────────────────────────────────────────────
-// All coordinates are canvas fractions; every builder returns an exact tiling of the unit square.
+// Worked in doubles and in the desktop app's order of operations, so both apps get the same fractions.
 
-private fun cell(left: Float, top: Float, right: Float, bottom: Float) = CollageCell(left, top, right, bottom)
-
-/** [n] equal-height horizontal strips, top to bottom. */
-private fun rows(n: Int): CollageTemplate {
-    val h = 1f / n
-    return CollageTemplate("rows$n", (0 until n).map { cell(0f, it * h, 1f, (it + 1) * h) })
+private data class Area(val x0: Double, val y0: Double, val x1: Double, val y1: Double) {
+    fun toCell() = CollageCell(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat())
 }
 
-/** [n] equal-width vertical strips, left to right. */
-private fun cols(n: Int): CollageTemplate {
-    val w = 1f / n
-    return CollageTemplate("cols$n", (0 until n).map { cell(it * w, 0f, (it + 1) * w, 1f) })
-}
+private val FULL = Area(0.0, 0.0, 1.0, 1.0)
+private const val HERO_SHARE = 0.6
 
-/** A [rows] x [cols] uniform grid, filled row by row. */
-private fun grid(rows: Int, cols: Int): CollageTemplate {
-    val w = 1f / cols
-    val h = 1f / rows
-    val cells = ArrayList<CollageCell>(rows * cols)
-    for (r in 0 until rows) {
-        for (c in 0 until cols) {
-            cells += cell(c * w, r * h, (c + 1) * w, (r + 1) * h)
-        }
+/** [weights] cut `lo..hi` into consecutive spans in that proportion, the last one ending exactly at [hi]. */
+private fun spans(lo: Double, hi: Double, weights: List<Double>): List<Pair<Double, Double>> {
+    val total = weights.sum()
+    var at = lo
+    return weights.mapIndexed { i, w ->
+        val start = at
+        at = if (i == weights.lastIndex) hi else at + (hi - lo) * w / total
+        start to at
     }
-    return CollageTemplate("grid${rows}x$cols", cells)
 }
 
-/** One tall photo on the left half, two stacked on the right. */
-private fun bigLeftTwoRight() = CollageTemplate(
-    "bigLeft2Right",
-    listOf(
-        cell(0f, 0f, 0.5f, 1f),
-        cell(0.5f, 0f, 1f, 0.5f),
-        cell(0.5f, 0.5f, 1f, 1f),
-    ),
-)
+private fun ones(n: Int) = List(n) { 1.0 }
 
-/** Two photos across the top half, one wide photo along the bottom half. */
-private fun twoTopOneBottom() = CollageTemplate(
-    "2top1bottom",
-    listOf(
-        cell(0f, 0f, 0.5f, 0.5f),
-        cell(0.5f, 0f, 1f, 0.5f),
-        cell(0f, 0.5f, 1f, 1f),
-    ),
-)
+/** Rows stacked top to bottom, `counts[i]` equal cells in row i; [heights] weights the rows. */
+private fun rowsIn(area: Area, counts: List<Int>, heights: List<Double> = ones(counts.size)): List<Area> =
+    spans(area.y0, area.y1, heights).flatMapIndexed { r, (y0, y1) ->
+        spans(area.x0, area.x1, ones(counts[r])).map { (x0, x1) -> Area(x0, y0, x1, y1) }
+    }
 
-/** One tall photo on the left 60%, three stacked on the right 40%. */
-private fun bigLeftThreeRight(): CollageTemplate {
-    val split = 0.6f
-    val h = 1f / 3f
-    return CollageTemplate(
-        "bigLeft3Right",
-        listOf(
-            cell(0f, 0f, split, 1f),
-            cell(split, 0f, 1f, h),
-            cell(split, h, 1f, 2f * h),
-            cell(split, 2f * h, 1f, 1f),
-        ),
-    )
+/** Columns side by side, `counts[i]` equal cells in column i; [widths] weights the columns. */
+private fun colsIn(area: Area, counts: List<Int>, widths: List<Double> = ones(counts.size)): List<Area> =
+    spans(area.x0, area.x1, widths).flatMapIndexed { c, (x0, x1) ->
+        spans(area.y0, area.y1, ones(counts[c])).map { (y0, y1) -> Area(x0, y0, x1, y1) }
+    }
+
+private fun rows(id: String, vararg counts: Int, weights: List<Double>? = null) =
+    CollageTemplate(id, rowsIn(FULL, counts.toList(), weights ?: ones(counts.size)).map { it.toCell() })
+
+private fun cols(id: String, vararg counts: Int, weights: List<Double>? = null) =
+    CollageTemplate(id, colsIn(FULL, counts.toList(), weights ?: ones(counts.size)).map { it.toCell() })
+
+private enum class HeroSide { LEFT, RIGHT, TOP }
+
+/** [n] cells split over at most two rows, the first row the longer. */
+private fun twoRows(n: Int): List<Int> = if (n <= 4) listOf(n) else listOf((n + 1) / 2, n / 2)
+
+/** One large photo on a side, the other [n] - 1 beside or under it. */
+private fun hero(n: Int, side: HeroSide): CollageTemplate {
+    val k = n - 1
+    val id = "hero-${side.name.lowercase()}-$n"
+    if (side == HeroSide.TOP) {
+        val big = Area(0.0, 0.0, 1.0, HERO_SHARE)
+        return CollageTemplate(id, (listOf(big) + rowsIn(Area(0.0, HERO_SHARE, 1.0, 1.0), twoRows(k))).map { it.toCell() })
+    }
+    // A tall stack of more than four would be slivers, so it takes two columns.
+    val counts = if (k <= 4) List(k) { 1 } else List((k + 1) / 2) { i -> if (i * 2 + 1 < k) 2 else 1 }
+    val cells = if (side == HeroSide.LEFT) {
+        listOf(Area(0.0, 0.0, HERO_SHARE, 1.0)) + rowsIn(Area(HERO_SHARE, 0.0, 1.0, 1.0), counts)
+    } else {
+        listOf(Area(1.0 - HERO_SHARE, 0.0, 1.0, 1.0)) + rowsIn(Area(0.0, 0.0, 1.0 - HERO_SHARE, 1.0), counts)
+    }
+    return CollageTemplate(id, cells.map { it.toCell() })
 }
-
-/** Two photos across the top half, three across the bottom half. */
-private fun twoTopThreeBottom(): CollageTemplate {
-    val t = 1f / 3f
-    return CollageTemplate(
-        "2top3bottom",
-        listOf(
-            cell(0f, 0f, 0.5f, 0.5f),
-            cell(0.5f, 0f, 1f, 0.5f),
-            cell(0f, 0.5f, t, 1f),
-            cell(t, 0.5f, 2f * t, 1f),
-            cell(2f * t, 0.5f, 1f, 1f),
-        ),
-    )
-}
-
-/** One wide photo across the top 60%, four across the bottom 40%. */
-private fun oneBigTopFourBottom() = CollageTemplate(
-    "1big4bottom",
-    listOf(
-        cell(0f, 0f, 1f, 0.6f),
-        cell(0f, 0.6f, 0.25f, 1f),
-        cell(0.25f, 0.6f, 0.5f, 1f),
-        cell(0.5f, 0.6f, 0.75f, 1f),
-        cell(0.75f, 0.6f, 1f, 1f),
-    ),
-)
-
-/** Two columns, the left taking [split] of the width. */
-private fun colsSplit(split: Float) =
-    CollageTemplate("cols2_${(split * 100).toInt()}", listOf(cell(0f, 0f, split, 1f), cell(split, 0f, 1f, 1f)))
-
-/** Two rows, the top taking [split] of the height. */
-private fun rowsSplit(split: Float) =
-    CollageTemplate("rows2_${(split * 100).toInt()}", listOf(cell(0f, 0f, 1f, split), cell(0f, split, 1f, 1f)))
-
-/** Two stacked on the left, one tall on the right. */
-private fun bigRightTwoLeft() = CollageTemplate(
-    "bigRight2Left",
-    listOf(cell(0f, 0f, 0.5f, 0.5f), cell(0f, 0.5f, 0.5f, 1f), cell(0.5f, 0f, 1f, 1f)),
-)
-
-/** One wide photo on the top half, two on the bottom half. */
-private fun oneTopTwoBottom() = CollageTemplate(
-    "1top2bottom",
-    listOf(cell(0f, 0f, 1f, 0.5f), cell(0f, 0.5f, 0.5f, 1f), cell(0.5f, 0.5f, 1f, 1f)),
-)
-
-/** One wide photo on the top half, three across the bottom half. */
-private fun oneTopThreeBottom(): CollageTemplate {
-    val t = 1f / 3f
-    return CollageTemplate(
-        "1top3bottom",
-        listOf(
-            cell(0f, 0f, 1f, 0.5f),
-            cell(0f, 0.5f, t, 1f), cell(t, 0.5f, 2f * t, 1f), cell(2f * t, 0.5f, 1f, 1f),
-        ),
-    )
-}
-
-/** Three across the top half, one wide photo on the bottom half. */
-private fun threeTopOneBottom(): CollageTemplate {
-    val t = 1f / 3f
-    return CollageTemplate(
-        "3top1bottom",
-        listOf(
-            cell(0f, 0f, t, 0.5f), cell(t, 0f, 2f * t, 0.5f), cell(2f * t, 0f, 1f, 0.5f),
-            cell(0f, 0.5f, 1f, 1f),
-        ),
-    )
-}
-
-/** Three across the top half, two on the bottom half. */
-private fun threeTopTwoBottom(): CollageTemplate {
-    val t = 1f / 3f
-    return CollageTemplate(
-        "3top2bottom",
-        listOf(
-            cell(0f, 0f, t, 0.5f), cell(t, 0f, 2f * t, 0.5f), cell(2f * t, 0f, 1f, 0.5f),
-            cell(0f, 0.5f, 0.5f, 1f), cell(0.5f, 0.5f, 1f, 1f),
-        ),
-    )
-}
-
-/** One tall photo on the left 60%, four stacked on the right 40%. */
-private fun oneBigLeftFourRight(): CollageTemplate {
-    val q = 0.25f
-    return CollageTemplate(
-        "1bigLeft4Right",
-        listOf(
-            cell(0f, 0f, 0.6f, 1f),
-            cell(0.6f, 0f, 1f, q), cell(0.6f, q, 1f, 2f * q), cell(0.6f, 2f * q, 1f, 3f * q), cell(0.6f, 3f * q, 1f, 1f),
-        ),
-    )
-}
-
-/** Two across the top half, four across the bottom half. */
-private fun twoTopFourBottom() = CollageTemplate(
-    "2top4bottom",
-    listOf(
-        cell(0f, 0f, 0.5f, 0.5f), cell(0.5f, 0f, 1f, 0.5f),
-        cell(0f, 0.5f, 0.25f, 1f), cell(0.25f, 0.5f, 0.5f, 1f), cell(0.5f, 0.5f, 0.75f, 1f), cell(0.75f, 0.5f, 1f, 1f),
-    ),
-)
-
-/** One wide photo across the top 55%, five across the bottom 45%. */
-private fun oneBigTopFiveBottom() = CollageTemplate(
-    "1bigTop5",
-    listOf(
-        cell(0f, 0f, 1f, 0.55f),
-        cell(0f, 0.55f, 0.2f, 1f), cell(0.2f, 0.55f, 0.4f, 1f), cell(0.4f, 0.55f, 0.6f, 1f),
-        cell(0.6f, 0.55f, 0.8f, 1f), cell(0.8f, 0.55f, 1f, 1f),
-    ),
-)

@@ -83,6 +83,7 @@ fun MonthGrid(
     bucket: MonthBucket,
     onDayClick: (DayBucket) -> Unit,
     expanded: Boolean = false,
+    showTitle: Boolean = true,
 ) {
     val colors = AppColors.current
     val cal = Calendar.getInstance().apply {
@@ -124,14 +125,16 @@ fun MonthGrid(
             .padding(horizontal = 20.dp, vertical = 12.dp)
     }
     Column(modifier = outerModifier) {
-        Text(
-            text = monthLabel,
-            color = colors.fgPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.44).sp,
-            modifier = Modifier.padding(bottom = 12.dp),
-        )
+        if (showTitle) {
+            Text(
+                text = monthLabel,
+                color = colors.fgPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.44).sp,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
 
         // Weekday header strip (Mon/Tue/...): one row, faint text, evenly spaced.
         Row(

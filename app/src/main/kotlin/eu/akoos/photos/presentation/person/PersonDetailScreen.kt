@@ -22,7 +22,14 @@
 
 package eu.akoos.photos.presentation.person
 
+import eu.akoos.photos.domain.usecase.samePersonName
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,12 +55,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallMerge
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PhotoAlbum
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -78,28 +92,55 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.common.glassSource
+import eu.akoos.photos.presentation.common.rememberAddLabelsAction
 import eu.akoos.photos.presentation.common.ConfirmDialog
+import eu.akoos.photos.presentation.common.ConfirmSheet
 import eu.akoos.photos.presentation.common.EditFieldSheet
 import eu.akoos.photos.presentation.common.IconBubble
+import eu.akoos.photos.presentation.common.PrimarySlot
+import eu.akoos.photos.presentation.common.ReturnToViewerPhoto
 import eu.akoos.photos.presentation.common.SelectionAction
+import eu.akoos.photos.presentation.common.SelectionDrawer
+import eu.akoos.photos.presentation.common.SelectionShareState
+import eu.akoos.photos.presentation.common.addToAlbumResultText
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
+import eu.akoos.photos.presentation.gallery.GalleryAddToAlbumDialog
+import eu.akoos.photos.presentation.gallery.GalleryMultiDeleteDialog
+import eu.akoos.photos.presentation.gallery.GalleryNewAlbumDialog
+import eu.akoos.photos.presentation.gallery.selectAllCountFor
+import eu.akoos.photos.presentation.gallery.selectionGridBottomPadding
+import eu.akoos.photos.presentation.location.LocationGridRow
+import eu.akoos.photos.presentation.location.LocationMonthHeader
+import eu.akoos.photos.presentation.location.locationGridRows
+import eu.akoos.photos.presentation.lock.LocalAppLock
+import eu.akoos.photos.presentation.lock.runWhenOpen
+import eu.akoos.photos.presentation.people.AddToPersonFaceSheet
 import eu.akoos.photos.presentation.common.floatingHeaderContentTopPadding
 import eu.akoos.photos.presentation.gallery.PersonTile
 import eu.akoos.photos.presentation.gallery.PersonUi
 import eu.akoos.photos.presentation.gallery.PhotoCell
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
+import eu.akoos.photos.presentation.people.NameOrMergeSheet
+import eu.akoos.photos.presentation.people.NameOrMergeSubject
 import eu.akoos.photos.presentation.people.PersonPickerSheet
+import eu.akoos.photos.presentation.people.rememberGroupSubject
 import eu.akoos.photos.presentation.common.FloatingHeader
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.FgMute
+import eu.akoos.photos.presentation.util.monthYearFormat
+import java.util.Date
+import java.util.TimeZone
 
 /**
  * Full-screen detail for one clustered person: a photo grid over every item they appear in, built
  * from the same [PhotoCell] + [photoCellInputsFor] path the other detail grids use, so a tap opens
- * the viewer with the right synced / cloud state. The floating pill header carries a back button, an
- * add action (once the person is named) that opens a picker to attach missing photos, and an edit
- * action that renames the person. Long-pressing a photo enters selection, where the header switches to
- * a count and a remove action that takes the picked photos off this person for good.
+ * the viewer with the right synced / cloud state. The floating pill header carries a back button and
+ * an overflow menu: a named person is renamed, merged, or given more photos there, and an unnamed group
+ * is named or merged into someone through the shared [NameOrMergeSheet], the same sheet every other
+ * surface opens for it. Long-pressing a photo enters selection, where the header switches to a count
+ * and a remove action that takes the picked photos off this person for good.
  */
 @Composable
 fun PersonDetailScreen(
@@ -117,6 +158,8 @@ fun PersonDetailScreen(
     onLoadMergeCandidates: () -> Unit = {},
     onMergeName: (String) -> Unit = {},
     onIgnorePerson: () -> Unit = {},
+    /** Hides this person from People and every suggestion; the caller leaves the page once it is done. */
+    onHidePerson: () -> Unit = {},
     /** The app's own "might be the same person" prompt, or null when there is nothing to suggest. */
     mergeSuggestion: PersonUi? = null,
     onAcceptSuggestion: (Long) -> Unit = {},
@@ -125,8 +168,12 @@ fun PersonDetailScreen(
     /** Opens the suggested candidate's own grid, so the user can look past the tiny face crop before
      *  deciding merge vs. different person. */
     onPreviewCandidate: (Long) -> Unit = {},
+    /** Leaves this page once its unnamed group was merged into the person with the given id, so that
+     *  person's page takes its place. */
+    onMergedInto: (Long) -> Unit = {},
     /** Opens the sweep that looks for more photos of this person among the ones no face was found on. */
     onFindMore: () -> Unit = {},
+    viewModel: PersonDetailViewModel = hiltViewModel(),
 ) {
     val appColors = AppColors.current
     val gridState = rememberLazyGridState()
@@ -140,11 +187,14 @@ fun PersonDetailScreen(
         }
     }
     var showRename by remember { mutableStateOf(false) }
+    var showUnnameConfirm by remember { mutableStateOf(false) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
     var showIgnoreConfirm by remember { mutableStateOf(false) }
+    var showHideConfirm by remember { mutableStateOf(false) }
     var showNotPersonConfirm by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var showMergePicker by remember { mutableStateOf(false) }
+    var showNameOrMerge by remember { mutableStateOf(false) }
     var showMoveSelectionPicker by remember { mutableStateOf(false) }
     var pendingCover by remember { mutableStateOf<String?>(null) }
     var pendingMerge by remember { mutableStateOf<PersonUi?>(null) }
@@ -152,36 +202,90 @@ fun PersonDetailScreen(
     // reassign faces in a way that is not cleanly undone, so each confirms first (like the merge picker).
     var pendingRenameMerge by remember { mutableStateOf<String?>(null) }
     var pendingMove by remember { mutableStateOf<PersonUi?>(null) }
-    var selection by remember { mutableStateOf(emptySet<String>()) }
+    // The picked photos live in the shared selection controller, so the drawer's share, add-to-album,
+    // add-to-person and delete act on them; the page reads them as stable ids.
+    val selectedItems by viewModel.selectedItems.collectAsStateWithLifecycle()
+    val selection: Set<String> = remember(selectedItems) { selectedItems.mapTo(HashSet()) { it.stableId } }
     val selecting = selection.isNotEmpty()
+    fun setSelection(ids: Set<String>) = viewModel.setSelection(state.items.filter { it.stableId in ids }.toSet())
+    fun clearSelection() = viewModel.clearSelection()
 
     fun toggle(key: String) {
-        selection = if (key in selection) selection - key else selection + key
+        setSelection(if (key in selection) selection - key else selection + key)
     }
+    val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
+    val isDeleting by viewModel.isDeleting.collectAsStateWithLifecycle()
+    val cloudAlbums by viewModel.albums.collectAsStateWithLifecycle()
+    val shareState by viewModel.sel.shareState.collectAsStateWithLifecycle()
+    val pendingDeleteIntent by viewModel.pendingDeleteIntent.collectAsStateWithLifecycle()
+    var showAddToAlbumSheet by remember { mutableStateOf(false) }
+    var showCreateAlbumInline by remember { mutableStateOf(false) }
+    var showAddToPersonSheet by remember { mutableStateOf(false) }
+    var showDeleteSheet by remember { mutableStateOf(false) }
+    var showShareChoice by remember { mutableStateOf(false) }
 
     // Curation can empty a person: its last photos moved to someone else, removed, or marked not a
     // person, and the Unsorted bucket empties the same way once every face is placed. An emptied grid
     // is a dead end once photos have shown, so hand back to the caller's back target the moment it goes
-    // empty. A person still loading or opened already empty never pops.
+    // empty. A person still loading or opened already empty never pops, and neither does a page that one
+    // of its own actions is already taking away, or that the name-or-merge sheet is open over.
     var hadPhotos by remember { mutableStateOf(false) }
-    var leftOnEmpty by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
     // Load the other named people up front (not only when a picker opens), so renaming this person onto
     // an existing name can be recognised as a merge and confirmed rather than folding the two silently.
     LaunchedEffect(Unit) { onLoadMergeCandidates() }
-    LaunchedEffect(state.isLoading, state.items.isEmpty()) {
-        if (state.items.isNotEmpty()) {
-            hadPhotos = true
-        } else if (hadPhotos && !state.isLoading && !leftOnEmpty) {
-            leftOnEmpty = true
+    LaunchedEffect(state.isLoading, state.items.isEmpty(), showNameOrMerge) {
+        if (state.items.isNotEmpty()) hadPhotos = true
+        if (leavesEmptiedPage(state.items.isEmpty(), hadPhotos, state.isLoading, leaving, showNameOrMerge)) {
+            leaving = true
             onBack()
         }
     }
 
-    BackHandler(enabled = selecting) { selection = emptySet() }
+    BackHandler(enabled = selecting) { clearSelection() }
 
     // Bulk actions for the current photo selection. They ride in the top header while selecting (the same
     // place the review list puts its whole-cluster actions), instead of a separate bottom bar.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val addLabelsAction = rememberAddLabelsAction(
+        items = remember(state.items, selection) { state.items.filter { it.stableId in selection } },
+        onDone = { msg ->
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            clearSelection()
+        },
+    )
     val personSelectionActions = buildList {
+        val sharing = shareState as? SelectionShareState.Working
+        add(
+            SelectionAction(
+                icon = Icons.Default.Share,
+                label = stringResource(R.string.sel_label_share),
+                working = sharing != null,
+                progress = sharing?.let { if (it.total > 0) it.done.toFloat() / it.total else 0f },
+                enabled = sharing == null,
+                onClick = { if (selection.size >= 2) showShareChoice = true else viewModel.shareSelected() },
+                slot = PrimarySlot.Share,
+            ),
+        )
+        // Add-to-album needs a Drive destination, so it stays behind a signed-in session.
+        if (isSignedIn) {
+            add(
+                SelectionAction(
+                    icon = Icons.Default.PhotoAlbum,
+                    label = stringResource(R.string.gallery_add_to_album),
+                    onClick = { showAddToAlbumSheet = true },
+                    slot = PrimarySlot.Organize,
+                ),
+            )
+        }
+        // Adding the photos to another person runs on-device, so a guest has it too.
+        add(
+            SelectionAction(
+                icon = Icons.Default.Person,
+                label = stringResource(R.string.gallery_add_to_person),
+                onClick = { showAddToPersonSheet = true },
+            ),
+        )
         // Choosing a cover needs exactly one photo picked AND a named person (the cover is stored against
         // the name); an unnamed cluster has nowhere to keep it.
         if (selection.size == 1 && state.personName != null) {
@@ -193,19 +297,19 @@ fun PersonDetailScreen(
                 ),
             )
         }
-        // Merge the picked photos into another person (an existing one, or a new name to split them off):
-        // the photo-level twin of the whole-cluster merge, so it shares that icon and wording rather than
-        // reading as a separate "move".
+        // Move the picked photos onto another person (an existing one, or a new name to split them off). The
+        // whole-group merge in the menu folds a group away; this moves only the selected photos, so it says so.
         add(
             SelectionAction(
-                icon = Icons.Default.CallMerge,
-                label = stringResource(R.string.person_merge_action),
+                icon = Icons.Default.SwapHoriz,
+                label = stringResource(R.string.person_move_to_person_action),
                 onClick = {
                     onLoadMergeCandidates()
                     showMoveSelectionPicker = true
                 },
             ),
         )
+        addLabelsAction?.let(::add)
         // Removing photos only makes sense for a named person; an unnamed cluster has no person to keep
         // the photos off of.
         if (state.personName != null) {
@@ -218,7 +322,7 @@ fun PersonDetailScreen(
             )
         }
         // Dropping the picked faces from People for good is offered on the Unsorted pile and any unnamed
-        // cluster, so junk faces can be rejected in place; a named person keeps "Remove from person".
+        // cluster, so junk faces can be rejected in place; a named person keeps "Not this person".
         if (state.isOther || state.personName == null) {
             add(
                 SelectionAction(
@@ -228,15 +332,70 @@ fun PersonDetailScreen(
                 ),
             )
         }
+        add(
+            SelectionAction(
+                icon = Icons.Default.DeleteOutline,
+                label = stringResource(R.string.sel_label_delete),
+                tint = eu.akoos.photos.presentation.theme.ErrorColor,
+                enabled = !isDeleting,
+                onClick = { showDeleteSheet = true },
+                slot = PrimarySlot.Delete,
+            ),
+        )
     }
 
+    // The system share sheet, once the selection's files are ready; it waits for the app lock.
+    val shareChooserTitle = stringResource(R.string.share_chooser_title)
+    val appLock = LocalAppLock.current
+    LaunchedEffect(Unit) {
+        viewModel.shareIntent.collect { intent ->
+            appLock.runWhenOpen {
+                runCatching { context.startActivity(eu.akoos.photos.util.ShareIntentBuilder.chooser(context, intent, shareChooserTitle)) }
+            }
+        }
+    }
+    if (showShareChoice) {
+        eu.akoos.photos.presentation.common.SelectionShareChoiceSheet(
+            itemCount = selectedItems.size,
+            onDismiss = { showShareChoice = false },
+            onSendToApp = { viewModel.shareSelected() },
+            onSendAsZip = { viewModel.sel.shareSelectedAsZip() },
+        )
+    }
+    eu.akoos.photos.presentation.common.ZipShareSheets(viewModel.sel.zipShare)
+    // An action that did not do all it said says so; the message already reads for the user.
+    LaunchedEffect(Unit) {
+        viewModel.actionFailure.collect {
+            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    // The system dialog a delete of other apps' files needs (Android 11+), once the controller asks for it.
+    val deletePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) viewModel.onDeletePermissionGranted()
+        else viewModel.clearPendingDeleteIntent()
+    }
+    LaunchedEffect(pendingDeleteIntent) {
+        val pi = pendingDeleteIntent ?: return@LaunchedEffect
+        appLock.runWhenOpen {
+            runCatching {
+                deletePermissionLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+            }.onFailure { viewModel.clearPendingDeleteIntent() }
+        }
+    }
+
+    // The grid as the selection drawer frosts it, when the frosted pills are on.
+    val glass = rememberGlassBackdrop(appColors.pageBg)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(appColors.pageBg),
     ) {
         when {
-            state.isLoading -> CircularProgressIndicator(
+            // An action taking the page away empties the grid before the page leaves; until then it
+            // reads as working rather than as a person with no photos.
+            showsPersonSpinner(state.isLoading, state.items.isEmpty(), leaving) -> CircularProgressIndicator(
                 color = Accent,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -249,6 +408,34 @@ fun PersonDetailScreen(
             else -> {
                 val cols = eu.akoos.photos.presentation.gallery.rememberDefaultGridColumns()
                 val seamless = eu.akoos.photos.presentation.gallery.rememberSeamlessGrid()
+                // Long-press a photo then drag to sweep a range, the way the timeline and albums select. The
+                // hint and merge rows at the top carry no photo key, so they are never part of a sweep.
+                val selectableIds = remember(state.items) { state.items.map { it.stableId } }
+                val gridRows = remember(state.items) {
+                    val fmt = monthYearFormat()
+                    locationGridRows(state.items, TimeZone.getDefault(), keyOf = { it.stableId }) { fmt.format(Date(it)) }
+                }
+                val idToIndex = remember(selectableIds) { selectableIds.withIndex().associate { (i, id) -> id to i } }
+                eu.akoos.photos.presentation.gallery.RequestVisibleThumbnails(gridState, state.items) { it.stableId }
+                val returnGroups = remember(gridRows) { photosByMonth(gridRows) }
+                ReturnToViewerPhoto(
+                    gridState = gridState,
+                    groups = returnGroups,
+                    headerPerGroup = true,
+                    leadingSlots = (if (state.isOther && !selecting) 1 else 0) +
+                        (if (mergeSuggestion != null && !selecting) 1 else 0),
+                    keyOf = { it.stableId },
+                )
+                // Armed at the long-press anchor so the cell's release-tap does not toggle it straight back off.
+                val tapGuard = remember { mutableStateOf(false) }
+                val dragSelectModifier = eu.akoos.photos.presentation.gallery.rememberDragMultiSelectModifier(
+                    gridState = gridState,
+                    items = selectableIds,
+                    indexByKey = idToIndex,
+                    selected = selection,
+                    onSelectionChange = { setSelection(it) },
+                    tapGuard = tapGuard,
+                )
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(cols),
                     state = gridState,
@@ -260,11 +447,11 @@ fun PersonDetailScreen(
                         start = if (seamless) 0.dp else 20.dp,
                         end = if (seamless) 0.dp else 20.dp,
                         top = floatingHeaderContentTopPadding(),
-                        bottom = 24.dp,
+                        bottom = selectionGridBottomPadding(24.dp, selecting),
                     ),
                     horizontalArrangement = Arrangement.spacedBy(if (seamless) 2.dp else 6.dp),
                     verticalArrangement = Arrangement.spacedBy(if (seamless) 2.dp else 6.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.glassSource(glass).fillMaxSize().then(dragSelectModifier),
                 ) {
                     // The Unsorted bucket explains itself at the top of its grid, so it is never mistaken
                     // for a person the app thinks it recognised.
@@ -295,7 +482,19 @@ fun PersonDetailScreen(
                             )
                         }
                     }
-                    items(items = state.items, key = { it.stableId }) { item ->
+                    // A header over each month, as on a place's page and the desktop, so a person's photos
+                    // read as a story through the years rather than one unbroken wall.
+                    items(
+                        items = gridRows,
+                        key = { row -> row.key },
+                        span = { row -> GridItemSpan(if (row is LocationGridRow.Header) maxLineSpan else 1) },
+                        contentType = { row -> row is LocationGridRow.Header },
+                    ) { row ->
+                        if (row is LocationGridRow.Header) {
+                            LocationMonthHeader(label = row.label, seamless = seamless)
+                            return@items
+                        }
+                        val item = (row as LocationGridRow.Photo).item
                         val inputs = remember(item) { photoCellInputsFor(item) }
                         PhotoCell(
                             imageData = inputs.imageData,
@@ -313,35 +512,49 @@ fun PersonDetailScreen(
                             typeBadgeCdRes = inputs.typeBadgeCdRes,
                             columns = cols,
                             cornerRadius = if (seamless) 0.dp else 10.dp,
-                            onClick = { if (selecting) toggle(item.stableId) else onOpenPhoto(item) },
-                            onLongClick = { toggle(item.stableId) },
+                            focus = state.focus[item.stableId],
+                            onClick = {
+                                // Skip the release-tap that follows a long-press select; it would
+                                // otherwise toggle the just-anchored photo back off.
+                                if (tapGuard.value) tapGuard.value = false
+                                else if (selecting) toggle(item.stableId)
+                                else onOpenPhoto(item)
+                            },
+                            // Long-press and drag are handled by the grid-level drag-select.
+                            onLongClick = null,
                         )
                     }
                 }
             }
         }
 
+        // The picked photos' actions are the shared pull-up drawer, as on the timeline, search and a place's
+        // page, with this page's own (cover, merge, remove, not a person) beside them.
+        val selectAllCount = selectAllCountFor(total = state.items.size, selected = selection.size)
+        SelectionDrawer(
+            backdrop = glass,
+            visible = selecting,
+            items = remember(selectedItems) { selectedItems.toList() },
+            actions = personSelectionActions,
+            onDismiss = { clearSelection() },
+            // Scrolling the grid collapses the drawer, so carrying on through the photos needs no pull first.
+            contentScrollingProvider = { gridState.isScrollInProgress },
+            modifier = Modifier.align(Alignment.BottomCenter),
+            selectAllCount = selectAllCount,
+            onSelectAll = if (selectAllCount != null) {
+                { viewModel.selectAllPhotos() }
+            } else {
+                null
+            },
+        )
+
         // Selection puts its bulk actions in the top header (like the review list); browse mode shows the
         // person's own add + edit + overflow there instead. The two never show at once.
         if (selecting) {
             FloatingHeader(
+                backdrop = glass,
                 title = stringResource(R.string.album_picker_selected, selection.size),
-                onBack = { selection = emptySet() },
-                trailing = {
-                    personSelectionActions.forEachIndexed { index, action ->
-                        IconBubble(
-                            icon = action.icon,
-                            contentDescription = action.label,
-                            onClick = action.onClick,
-                            diameter = 40.dp,
-                            iconSize = 18.dp,
-                            background = appColors.pillBg,
-                            borderColor = appColors.pillBorder,
-                            tint = appColors.fgPrimary,
-                            modifier = if (index == 0) Modifier else Modifier.padding(start = 8.dp),
-                        )
-                    }
-                },
+                onBack = { clearSelection() },
             )
         } else {
             // Show the person's photo tally beside the name so the header states how many photos this holds.
@@ -358,6 +571,7 @@ fun PersonDetailScreen(
                 baseTitle
             }
             FloatingHeader(
+                backdrop = glass,
                 title = headerTitle,
                 onBack = onBack,
                 trailing = {
@@ -383,7 +597,9 @@ fun PersonDetailScreen(
                                 containerColor = appColors.cardBg,
                                 border = BorderStroke(0.5.dp, appColors.pillBorder),
                             ) {
-                                // Name an unnamed cluster, or rename a named person, through one item.
+                                // Renames a named person. For an unnamed group it is the one entry that
+                                // names it or merges it into someone: the name-or-merge sheet, the same
+                                // one every other surface opens for a nameless group.
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -404,9 +620,29 @@ fun PersonDetailScreen(
                                     },
                                     onClick = {
                                         menuOpen = false
-                                        showRename = true
+                                        if (state.personName == null) {
+                                            // Re-reads the group's face tile, the face the sheet shows.
+                                            onLoadMergeCandidates()
+                                            showNameOrMerge = state.personId != null
+                                        } else {
+                                            showRename = true
+                                        }
                                     },
                                 )
+                                // Takes a named person's name away, as saving an empty Rename does, said out
+                                // loud: the photos stay and the group goes back to the faces to review.
+                                if (state.personName != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.person_remove_name), color = appColors.fgPrimary) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Clear, contentDescription = null, tint = appColors.fgDim)
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            showUnnameConfirm = true
+                                        },
+                                    )
+                                }
                                 // Add photos: named only, since a manual add is stored against the name so
                                 // it survives a rescan.
                                 if (state.personName != null) {
@@ -453,29 +689,43 @@ fun PersonDetailScreen(
                                         },
                                     )
                                 }
+                                // Named only: an unnamed group merges through the name-or-merge sheet.
+                                if (state.personName != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(R.string.person_merge),
+                                                color = appColors.fgPrimary,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.CallMerge,
+                                                contentDescription = null,
+                                                tint = appColors.fgDim,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuOpen = false
+                                            onLoadMergeCandidates()
+                                            showMergePicker = true
+                                        },
+                                    )
+                                }
+                                // Hides a person, named or not, from People and every suggestion; its photos and faces stay.
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(R.string.person_merge),
-                                            color = appColors.fgPrimary,
-                                        )
-                                    },
+                                    text = { Text(stringResource(R.string.person_hide), color = appColors.fgPrimary) },
                                     leadingIcon = {
-                                        Icon(
-                                            Icons.Default.CallMerge,
-                                            contentDescription = null,
-                                            tint = appColors.fgDim,
-                                        )
+                                        Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = appColors.fgDim)
                                     },
                                     onClick = {
                                         menuOpen = false
-                                        onLoadMergeCandidates()
-                                        showMergePicker = true
+                                        showHideConfirm = true
                                     },
                                 )
                                 // Only for an unnamed cluster: dismissing a whole named, confirmed person
                                 // as "not a person" makes no sense. A named person's stray photos are
-                                // taken off through "Remove from this person" in selection mode instead.
+                                // taken off through "Not this person" in selection mode instead.
                                 if (state.personName == null) {
                                     DropdownMenuItem(
                                         text = {
@@ -520,7 +770,7 @@ fun PersonDetailScreen(
                 // Renaming onto a name another person holds is a merge (same name = same person), so it
                 // confirms first instead of silently folding two people together. A new name just renames.
                 val trimmed = entered.trim()
-                if (trimmed.isNotEmpty() && mergeCandidates.any { it.displayName == trimmed }) {
+                if (trimmed.isNotEmpty() && mergeCandidates.any { samePersonName(it.displayName, trimmed) }) {
                     pendingRenameMerge = trimmed
                 } else {
                     onRename(entered)
@@ -538,7 +788,7 @@ fun PersonDetailScreen(
             destructive = true,
             onConfirm = {
                 onRemovePhotos(selection)
-                selection = emptySet()
+                clearSelection()
                 showRemoveConfirm = false
             },
             onDismiss = { showRemoveConfirm = false },
@@ -554,7 +804,7 @@ fun PersonDetailScreen(
             onConfirm = {
                 onSetCover(key)
                 pendingCover = null
-                selection = emptySet()
+                clearSelection()
             },
             onDismiss = { pendingCover = null },
         )
@@ -580,6 +830,96 @@ fun PersonDetailScreen(
         )
     }
 
+    // An unnamed group is named, or merged into someone, through the shared sheet. It asks about the
+    // group's face as the people lists draw it (a person glyph until that is read) with the photo count
+    // the header shows. "See photos" just closes it, since this page is those photos. A new name keeps
+    // the group's id and the page follows it in place; a merge leaves no group behind, so the person it
+    // joined takes this page's place.
+    val groupId = state.personId
+    if (showNameOrMerge && groupId != null) {
+        val tile = state.tile
+        val subject = if (tile != null) {
+            rememberGroupSubject(tile.copy(faceCount = state.items.size))
+        } else {
+            NameOrMergeSubject.Group(
+                personId = groupId,
+                photoCount = state.items.size,
+                coverSource = null,
+                faceBox = null,
+            )
+        }
+        NameOrMergeSheet(
+            subject = subject,
+            onDismiss = { showNameOrMerge = false },
+            onDone = { resultId ->
+                val mergedInto = pageAfterGroupNamed(groupId, resultId)
+                if (mergedInto != null && !leaving) {
+                    leaving = true
+                    onMergedInto(mergedInto)
+                }
+            },
+        )
+    }
+
+    // Bulk delete reuses the gallery's dialog, so the options and the wording stay the same.
+    if (showDeleteSheet && selectedItems.isNotEmpty()) {
+        GalleryMultiDeleteDialog(
+            selectedItems = selectedItems,
+            onDismiss = { showDeleteSheet = false },
+            onDelete = { freeUpSpace, deleteFromCloud ->
+                showDeleteSheet = false
+                viewModel.deleteSelected(freeUpSpace, deleteFromCloud)
+            },
+        )
+    }
+    // Add to album reuses the gallery's picker: cloud-backed photos join now, device-only ones upload first.
+    if (showAddToAlbumSheet && selectedItems.isNotEmpty()) {
+        GalleryAddToAlbumDialog(
+            selectedItems = selectedItems,
+            cloudAlbums = cloudAlbums,
+            onCreateNew = {
+                showAddToAlbumSheet = false
+                showCreateAlbumInline = true
+            },
+            onCloudAlbumSelected = { album ->
+                showAddToAlbumSheet = false
+                viewModel.addSelectedToAlbum(album.linkId) { joined, queued, already ->
+                    android.widget.Toast.makeText(
+                        context, addToAlbumResultText(context.resources, joined, queued, album.name, already),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onDismiss = { showAddToAlbumSheet = false },
+        )
+    }
+    if (showCreateAlbumInline) {
+        GalleryNewAlbumDialog(
+            onDismiss = { showCreateAlbumInline = false },
+            onCreate = { name ->
+                showCreateAlbumInline = false
+                viewModel.createAlbumThenAddSelected(name) { joined, queued, already, error ->
+                    android.widget.Toast.makeText(
+                        context, error ?: addToAlbumResultText(context.resources, joined, queued, name, already),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+    }
+    // Add to person runs the same face-first flow as the timeline, on-device.
+    if (showAddToPersonSheet && selectedItems.isNotEmpty()) {
+        val personPhotos = remember(selectedItems) { selectedItems.toList() }
+        AddToPersonFaceSheet(
+            photos = personPhotos,
+            onDone = {
+                showAddToPersonSheet = false
+                clearSelection()
+            },
+            onDismiss = { showAddToPersonSheet = false },
+        )
+    }
+
     // Move a selection onto another person: pick an existing name to reassign those faces, or type a
     // new name to split them off into a new person.
     if (showMoveSelectionPicker) {
@@ -594,9 +934,23 @@ fun PersonDetailScreen(
             onCreateNew = { name ->
                 showMoveSelectionPicker = false
                 onMoveSelectionToPerson(toMove, name)
-                selection = emptySet()
+                clearSelection()
             },
             onDismiss = { showMoveSelectionPicker = false },
+        )
+    }
+
+    if (showUnnameConfirm) {
+        ConfirmDialog(
+            title = stringResource(R.string.person_remove_name_confirm_title),
+            message = stringResource(R.string.person_remove_name_confirm_body),
+            confirmLabel = stringResource(R.string.person_remove_name),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = {
+                showUnnameConfirm = false
+                onRename("")
+            },
+            onDismiss = { showUnnameConfirm = false },
         )
     }
 
@@ -621,6 +975,9 @@ fun PersonDetailScreen(
             confirmLabel = stringResource(R.string.person_merge_confirm),
             dismissLabel = stringResource(R.string.cancel),
             onConfirm = {
+                // The merge empties this grid and then leaves the page by itself, so the emptied grid
+                // must not leave it a second time.
+                leaving = true
                 onRename(name)
                 pendingRenameMerge = null
             },
@@ -636,22 +993,40 @@ fun PersonDetailScreen(
             dismissLabel = stringResource(R.string.cancel),
             onConfirm = {
                 onMoveSelectionToPerson(selection, target.displayName ?: "")
-                selection = emptySet()
+                clearSelection()
                 pendingMove = null
             },
             onDismiss = { pendingMove = null },
         )
     }
 
+    if (showHideConfirm) {
+        ConfirmSheet(
+            title = state.personName?.let { stringResource(R.string.person_hide_confirm_title, it) }
+                ?: stringResource(R.string.person_hide_confirm_title_group),
+            message = stringResource(R.string.person_hide_confirm_body),
+            confirmLabel = stringResource(R.string.person_hide_confirm),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = {
+                showHideConfirm = false
+                onHidePerson()
+            },
+            onDismiss = { showHideConfirm = false },
+        )
+    }
+
     if (showIgnoreConfirm) {
         ConfirmDialog(
-            title = stringResource(R.string.person_not_a_person_confirm_title),
-            message = stringResource(R.string.person_not_a_person_confirm_body),
+            title = stringResource(R.string.person_not_a_person_title),
+            message = stringResource(R.string.person_not_a_person_body),
             confirmLabel = stringResource(R.string.person_not_a_person_confirm),
             dismissLabel = stringResource(R.string.cancel),
             destructive = true,
             onConfirm = {
                 showIgnoreConfirm = false
+                // Dismissing the group empties this grid and then leaves the page by itself once the
+                // whole dismissal is written, so the emptied grid must not leave it first.
+                leaving = true
                 onIgnorePerson()
             },
             onDismiss = { showIgnoreConfirm = false },
@@ -662,14 +1037,14 @@ fun PersonDetailScreen(
     // the picked faces, sharing the same confirm copy as the whole-cluster dismissal above.
     if (showNotPersonConfirm) {
         ConfirmDialog(
-            title = stringResource(R.string.person_not_a_person_confirm_title),
-            message = stringResource(R.string.person_not_a_person_confirm_body),
+            title = stringResource(R.string.person_not_a_person_title),
+            message = stringResource(R.string.person_not_a_person_body),
             confirmLabel = stringResource(R.string.person_not_a_person_confirm),
             dismissLabel = stringResource(R.string.cancel),
             destructive = true,
             onConfirm = {
                 onMarkSelectionNotPerson(selection)
-                selection = emptySet()
+                clearSelection()
                 showNotPersonConfirm = false
             },
             onDismiss = { showNotPersonConfirm = false },
@@ -783,3 +1158,51 @@ private fun BannerAction(
             .padding(horizontal = 12.dp, vertical = 10.dp),
     )
 }
+
+/**
+ * Whether the page hands back to its caller because its grid is empty: only once photos have shown and
+ * the load has settled, and not when the page is [leaving] already through an action that navigates
+ * away by itself, nor while the name-or-merge sheet is open over it ([sheetOpen]), whose merge empties
+ * the grid on the way to opening the person the group joined.
+ */
+internal fun leavesEmptiedPage(
+    isEmpty: Boolean,
+    hadPhotos: Boolean,
+    isLoading: Boolean,
+    leaving: Boolean,
+    sheetOpen: Boolean,
+): Boolean = isEmpty && hadPhotos && !isLoading && !leaving && !sheetOpen
+
+/**
+ * Whether the page shows its spinner in place of the grid: only while it has no photos to show, during the
+ * first read ([isLoading]) or while an action takes the emptied page away ([leaving]). Photos already shown
+ * stay on screen through a later read, as an album's do.
+ */
+internal fun showsPersonSpinner(isLoading: Boolean, isEmpty: Boolean, leaving: Boolean): Boolean =
+    isEmpty && (isLoading || leaving)
+
+/** The grid's photos in the runs it draws them, one per month header, for landing back on a photo. */
+internal fun photosByMonth(rows: List<LocationGridRow>): List<List<GalleryItem>> {
+    val runs = ArrayList<MutableList<GalleryItem>>()
+    for (row in rows) when (row) {
+        is LocationGridRow.Header -> runs += ArrayList<GalleryItem>()
+        is LocationGridRow.Photo -> runs.lastOrNull()?.add(row.item)
+    }
+    return runs
+}
+
+/**
+ * The person whose page replaces this one once the name-or-merge sheet has placed the page's group
+ * ([pagePersonId]) with [resultPersonId]: that person when the group was merged into them, or null when
+ * the group kept its own id (it was only named), so the page stays.
+ */
+internal fun pageAfterGroupNamed(pagePersonId: Long, resultPersonId: Long): Long? =
+    resultPersonId.takeIf { it >= 0L && it != pagePersonId }
+
+/**
+ * Whether a group's page, left for the person it was merged into ([targetPersonId]), opens that person's
+ * page: not when the page it goes back to is theirs already ([revealedPersonId], null when that page is
+ * not a person's), as when the group was opened from that person's merge suggestion.
+ */
+internal fun opensMergedPerson(revealedPersonId: Long?, targetPersonId: Long): Boolean =
+    revealedPersonId != targetPersonId

@@ -66,8 +66,10 @@ interface PersonManualPhotoDao {
     @Query("DELETE FROM person_manual_photo WHERE userId = :userId AND personName = :personName AND photoKey IN (:photoKeys)")
     suspend fun removeChunk(userId: String, personName: String, photoKeys: List<String>)
 
-    /** Re-key every manual membership when a person is renamed, so the photos follow the new name. */
-    @Query("UPDATE person_manual_photo SET personName = :newName WHERE userId = :userId AND personName = :oldName")
+    /** Re-key every manual membership when a person is renamed or merged, so the photos follow the new name. A
+     *  photo already added to the new name stays there once (OR REPLACE), as a merge of two people holding the
+     *  same photo needs. */
+    @Query("UPDATE OR REPLACE person_manual_photo SET personName = :newName WHERE userId = :userId AND personName = :oldName")
     suspend fun rename(userId: String, oldName: String, newName: String)
 
     @Query("DELETE FROM person_manual_photo WHERE userId = :userId")
@@ -80,4 +82,24 @@ interface PersonManualPhotoDao {
     /** Follows a manually assigned photo to its new key when a device photo is backed up to Drive. */
     @Query("UPDATE person_manual_photo SET photoKey = :newKey WHERE userId = :userId AND photoKey = :oldKey")
     suspend fun rekeyPhoto(userId: String, oldKey: String, newKey: String)
+
+    /**
+     * Follows a manually attached photo to its new key like [rekeyPhoto], for a cloud key that may already
+     * be attached to some of the same names: OR IGNORE keeps that existing row instead of failing on the
+     * duplicate, and the [oldKey] row it leaves behind is dropped, so nothing stays on the old key.
+     */
+    suspend fun mergePhoto(userId: String, oldKey: String, newKey: String) {
+        movePhotoIfFree(userId, oldKey, newKey)
+        deleteForPhoto(userId, oldKey)
+    }
+
+    @Query("UPDATE OR IGNORE person_manual_photo SET photoKey = :newKey WHERE userId = :userId AND photoKey = :oldKey")
+    suspend fun movePhotoIfFree(userId: String, oldKey: String, newKey: String)
+
+    /** The names [photoKey] is manually attached to for the account. */
+    @Query("SELECT personName FROM person_manual_photo WHERE userId = :userId AND photoKey = :photoKey")
+    suspend fun namesForPhoto(userId: String, photoKey: String): List<String>
+
+    @Query("DELETE FROM person_manual_photo WHERE userId = :userId AND photoKey = :photoKey")
+    suspend fun deleteForPhoto(userId: String, photoKey: String)
 }

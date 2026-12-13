@@ -177,17 +177,21 @@ class MimeExtensionsTest {
     }
 
     @Test
-    fun `the two extensions the cache mapping names differently do not round-trip`() {
-        // The cache names a blob from the MIME type and the vault reads a type back from the name,
-        // and the two tables agree for every container the round-trip test above walks. These do
-        // not: the subtype fallback produces ".x-adobe-dng", ".3gpp" and ".mp2t", none of which is
-        // an extension this side answers for.
-        assertEquals("x-adobe-dng", mimeToFileExtension("image/x-adobe-dng"))
-        assertEquals("3gpp", mimeToFileExtension("video/3gpp"))
-        assertEquals("mp2t", mimeToFileExtension("video/mp2t"))
-        for (mime in listOf("image/x-adobe-dng", "video/3gpp", "video/mp2t")) {
-            assertEquals("", mimeFromPath("photo.${mimeToFileExtension(mime)}"))
+    fun `every type in the table names its blob with an extension that reads back as that type`() {
+        assertEquals("dng", mimeToFileExtension("image/x-adobe-dng"))
+        assertEquals("3gp", mimeToFileExtension("video/3gpp"))
+        assertEquals("ts", mimeToFileExtension("video/mp2t"))
+        for (mime in MediaTypes.BY_EXTENSION.values.toSet()) {
+            assertEquals(mime, mimeFromPath("photo.${mimeToFileExtension(mime)}"))
         }
+    }
+
+    @Test
+    fun `the spellings Drive still holds older uploads under name the blob like the table type`() {
+        assertEquals("avi", mimeToFileExtension("video/avi"))
+        assertEquals("ts", mimeToFileExtension("video/mp2ts"))
+        assertEquals("bmp", mimeToFileExtension("image/x-ms-bmp"))
+        assertEquals("dng", mimeToFileExtension("image/dng"))
     }
 
     @Test

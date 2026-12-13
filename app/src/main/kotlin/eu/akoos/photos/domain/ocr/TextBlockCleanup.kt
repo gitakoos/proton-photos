@@ -26,6 +26,7 @@ import eu.akoos.photos.util.FitPoint
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -163,8 +164,9 @@ private fun sameRun(a: TextQuad, b: TextQuad): Boolean {
     if (quadOverlapRatio(a, b) >= MERGE_OVERLAP_RATIO) return true
     val along = readingAxis(dominant(listOf(a, b)))
     val across = FitPoint(-along.y, along.x)
-    return spanOverlapRatio(a, b, across) >= SAME_LINE_BAND_RATIO &&
-        spanOverlapRatio(a, b, along) >= SAME_RUN_SPAN_RATIO
+    if (spanOverlapRatio(a, b, across) < SAME_LINE_BAND_RATIO) return false
+    return spanOverlapRatio(a, b, along) >= SAME_RUN_SPAN_RATIO ||
+        sharedAlong(a, b, along) >= SEAM_OVERLAP_RATIO * min(quadHeight(a), quadHeight(b))
 }
 
 /**
@@ -188,10 +190,10 @@ private fun fused(parts: List<RecognizedTextBlock>): RecognizedTextBlock {
             { it.text },
         ),
     )
-    val segments = segmentsOf(ordered)
+    val segments = segmentsOf(ordered, along)
     val characters = segments.sumOf { it.text.length }
     return RecognizedTextBlock(
-        text = segments.joinToString(" ") { it.text },
+        text = segments.mapIndexed { i, s -> if (i > 0) s.glue + s.text else s.text }.joinToString(""),
         confidence = if (characters <= 0) {
             parts.maxOf { it.confidence }
         } else {
@@ -202,7 +204,7 @@ private fun fused(parts: List<RecognizedTextBlock>): RecognizedTextBlock {
 }
 
 /** One entry per distinct piece of text in [ordered], each holding the surer reading of it. */
-private fun segmentsOf(ordered: List<RecognizedTextBlock>): List<TextSegment> {
+private fun segmentsOf(ordered: List<RecognizedTextBlock>, along: FitPoint): List<TextSegment> {
     val segments = mutableListOf<TextSegment>()
     for (part in ordered) {
         val text = part.text.trim()
@@ -214,17 +216,48 @@ private fun segmentsOf(ordered: List<RecognizedTextBlock>): List<TextSegment> {
         }
         val widened = segments.indexOfFirst { text.contains(it.text, ignoreCase = true) }
         if (widened >= 0) {
-            segments[widened] = TextSegment(text, max(segments[widened].confidence, part.confidence))
+            segments[widened] = segments[widened].copy(
+                text = text,
+                confidence = max(segments[widened].confidence, part.confidence),
+                quad = part.quad,
+            )
             continue
         }
-        segments += TextSegment(text, part.confidence)
+        val previous = segments.lastOrNull()
+        val joint = previous?.let { seam(it, text, part.quad, along) }
+        if (previous != null && joint != null) segments[segments.lastIndex] = previous.copy(text = joint.kept)
+        segments += TextSegment(text, part.confidence, part.quad, joint?.glue ?: " ")
     }
     return segments
 }
 
-private data class TextSegment(val text: String, val confidence: Float) {
+private data class TextSegment(
+    val text: String,
+    val confidence: Float,
+    val quad: TextQuad,
+    val glue: String,
+) {
 
-    fun surerOf(other: Float): TextSegment = TextSegment(text, max(confidence, other))
+    fun surerOf(other: Float): TextSegment = copy(confidence = max(confidence, other))
+}
+
+private data class Seam(val kept: String, val glue: String)
+
+/** Keeps once, on the right, what both runs read in their shared strip (at most what it fits, case-sensitive). */
+private fun seam(left: TextSegment, right: String, rightQuad: TextQuad, along: FitPoint): Seam? {
+    val (leftStart, leftEnd) = spanAlong(left.quad, along)
+    val (rightStart, rightEnd) = spanAlong(rightQuad, along)
+    val shared = leftEnd - rightStart
+    if (shared <= EPSILON || rightEnd <= leftEnd) return null
+    val widestCharacter = max((leftEnd - leftStart) / left.text.length, (rightEnd - rightStart) / right.length)
+    val most = minOf(ceil(shared / widestCharacter).toInt(), left.text.length - 1, right.length - 1)
+    for (count in most downTo 1) {
+        if (!left.text.endsWith(right.substring(0, count))) continue
+        val kept = left.text.dropLast(count)
+        if (kept.last().isWhitespace()) return Seam(kept.trimEnd(), " ")
+        return Seam(kept, if (right[count].isWhitespace()) "" else " ")
+    }
+    return null
 }
 
 /**
@@ -317,6 +350,9 @@ const val SAME_LINE_BAND_RATIO = 0.6f
  */
 const val SAME_RUN_SPAN_RATIO = 0.5f
 
+/** Overlap along the line, as a share of the shorter run's height, that makes two runs one line read twice. */
+const val SEAM_OVERLAP_RATIO = 0.4f
+
 /** Confidence a reading has to reach before its outline is drawn at all. */
 const val MIN_READ_CONFIDENCE = 0.5f
 
@@ -371,6 +407,13 @@ private fun spanAlong(quad: TextQuad, direction: FitPoint): Pair<Float, Float> {
         if (projected > highest) highest = projected
     }
     return lowest to highest
+}
+
+/** How far [a] and [b] run alongside each other along [direction]; negative when there is a gap. */
+private fun sharedAlong(a: TextQuad, b: TextQuad, direction: FitPoint): Float {
+    val (aStart, aEnd) = spanAlong(a, direction)
+    val (bStart, bEnd) = spanAlong(b, direction)
+    return min(aEnd, bEnd) - max(aStart, bStart)
 }
 
 /** How much of the shorter of [a] and [b]'s extents along [direction] the two of them share. */

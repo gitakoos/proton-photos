@@ -38,6 +38,9 @@ import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.R
+import eu.akoos.photos.domain.entity.LinkRole
+import eu.akoos.photos.domain.entity.PhotoPublicLink
+import eu.akoos.photos.presentation.viewer.PublicLinkState
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.PendingInvitation
 import eu.akoos.photos.domain.entity.SharedPhoto
@@ -128,6 +131,13 @@ internal fun sharedRefreshError(
 }
 
 /**
+ * The shared-with-me albums to show after a refresh: what it listed, or the albums already [onScreen]
+ * when it failed, since a failed listing knows nothing that would justify clearing them.
+ */
+internal fun sharedWithMeAfterRefresh(refreshed: Result<List<Album>>, onScreen: List<Album>): List<Album> =
+    refreshed.getOrElse { onScreen }
+
+/**
  * The shared list with the covers a prefetch pass has since resolved filled in.
  *
  * Only the blank tiles change. [resolved] is a cache read taken after the fetch, so letting it write
@@ -152,10 +162,26 @@ class SharedViewModel @Inject constructor(
     private val driveRepo: DrivePhotoRepository,
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
+    private val sharedBackup: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SharedUiState())
     val uiState: StateFlow<SharedUiState> = _uiState.asStateFlow()
+
+    /** True once a load has run to its end, whatever it found. */
+    @Volatile private var loadedOnce = false
+
+    private var ownAlbumsRefreshJob: kotlinx.coroutines.Job? = null
+
+    private var sharedPrefetchJob: kotlinx.coroutines.Job? = null
+
+    private var thumbObserveJob: kotlinx.coroutines.Job? = null
+
+    private val _publicLinkState = MutableStateFlow<PublicLinkState>(PublicLinkState.None)
+    val publicLinkState: StateFlow<PublicLinkState> = _publicLinkState.asStateFlow()
+
+    /** The shared photo the manage-link sheet currently acts on; guards async results. */
+    private var activeLinkPhotoId: String? = null
 
     init {
         loadSharedAlbums()
@@ -168,6 +194,12 @@ class SharedViewModel @Inject constructor(
     }
 
     fun refresh() = loadSharedAlbums()
+
+    /** The user's pull: the shared backup is brought up to date as well, in the background. */
+    fun pullRefresh() {
+        sharedBackup.refresh()
+        refresh()
+    }
 
     fun setFilter(filter: SharedFilter) {
         // Switching tabs leaves selection mode — the shared-by-me photos that drive it
@@ -252,6 +284,15 @@ class SharedViewModel @Inject constructor(
         }
     }
 
+    /** Re-reads only the invitations waiting for an answer, enough to keep the Shared tile's dot current. */
+    fun refreshInvitations() {
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            runCatching { driveRepo.loadPendingInvitations(userId) }
+                .onSuccess { pending -> _uiState.update { it.copy(pendingInvitations = pending) } }
+        }
+    }
+
     fun declineInvitation(invitationId: String) {
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
@@ -286,8 +327,10 @@ class SharedViewModel @Inject constructor(
                         while (attempt < 4) {
                             val delayMs = listOf(800L, 1200L, 2000L, 2500L)[attempt]
                             kotlinx.coroutines.delay(delayMs)
-                            val fresh = runCatching { driveRepo.loadSharedWithMeAlbums(userId) }
-                                .getOrElse { emptyList() }
+                            val fresh = sharedWithMeAfterRefresh(
+                                runCatching { driveRepo.loadSharedWithMeAlbums(userId) },
+                                onScreen = _uiState.value.sharedWithMeAlbums,
+                            )
                             val gainedNew = fresh.any { it.linkId !in previousIds }
                             if (gainedNew || attempt == 3) {
                                 _uiState.update { it.copy(sharedWithMeAlbums = fresh) }
@@ -323,7 +366,9 @@ class SharedViewModel @Inject constructor(
             val painted = sharedTabHasCachedContent(cachedOwn, cachedSharedWithMe)
             _uiState.update { state ->
                 state.copy(
-                    isLoading = !painted,
+                    // A list that is empty because nothing is shared reads the same as one not loaded yet, so
+                    // once a load has finished the screen no longer goes back to the skeleton on every visit.
+                    isLoading = !painted && !loadedOnce,
                     allAlbums = cachedOwn.ifEmpty { state.allAlbums },
                     sharedWithMeAlbums = cachedSharedWithMe.ifEmpty { state.sharedWithMeAlbums },
                 )
@@ -331,10 +376,12 @@ class SharedViewModel @Inject constructor(
 
             // Phase 2: network refresh, online only — else the painted cache stands.
             if (!networkObserver.isOnline.value) {
+                loadedOnce = true
                 _uiState.update { it.copy(isLoading = false) }
                 return@launch
             }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
+                loadedOnce = true
                 _uiState.update { it.copy(isLoading = false) }
                 return@launch
             }
@@ -346,7 +393,9 @@ class SharedViewModel @Inject constructor(
             // to escape this block to the top of the launch.
             runCatching {
                 kotlinx.coroutines.supervisorScope {
-                    val sharedWithMeDeferred = async { driveRepo.loadSharedWithMeAlbums(userId) }
+                    // A failed shared-with-me listing keeps the albums on screen without costing the
+                    // invitations and shared photos that did load.
+                    val sharedWithMeDeferred = async { runCatching { driveRepo.loadSharedWithMeAlbums(userId) } }
                     val pendingDeferred = async { runCatching { driveRepo.loadPendingInvitations(userId) }.getOrElse { emptyList() } }
                     // Shared-by-me photos tolerate their own failure: a hiccup on the shares
                     // feed must not blank the albums section, so it resolves to an empty list.
@@ -359,16 +408,22 @@ class SharedViewModel @Inject constructor(
                 }
             }.fold(
                 onSuccess = { load ->
+                    loadedOnce = true
+                    val sharedWithMe = load.sharedWithMe.getOrNull()
+                    load.sharedWithMe.exceptionOrNull()?.let { e ->
+                        Log.w(TAG, "shared-with-me refresh failed, the cached albums stay: ${e::class.simpleName}")
+                    }
                     _uiState.update { it.copy(
                         isLoading = false,
-                        sharedWithMeAlbums = load.sharedWithMe,
+                        sharedWithMeAlbums = sharedWithMeAfterRefresh(load.sharedWithMe, onScreen = it.sharedWithMeAlbums),
                         pendingInvitations = load.pending,
                         sharedByMePhotos = load.sharedPhotos,
                     ) }
                     observeSharedPhotoThumbnails(load.sharedPhotos.map { it.linkId })
-                    prefetchSharedAlbums(userId, load.sharedWithMe)
+                    if (sharedWithMe != null) prefetchSharedAlbums(userId, sharedWithMe)
                 },
                 onFailure = { e ->
+                    loadedOnce = true
                     // Every list already on screen stays: a refresh that failed knows nothing that
                     // would justify clearing what the cache painted.
                     val isNetworkFailure = friendlyNetworkError(e, networkObserver.isOnline.value, context) != null
@@ -386,8 +441,6 @@ class SharedViewModel @Inject constructor(
             )
         }
     }
-
-    private var ownAlbumsRefreshJob: kotlinx.coroutines.Job? = null
 
     /**
      * The user's own albums, refreshed alongside the tab rather than ahead of it.
@@ -411,8 +464,6 @@ class SharedViewModel @Inject constructor(
                 }
         }
     }
-
-    private var sharedPrefetchJob: kotlinx.coroutines.Job? = null
 
     /**
      * What a shared album needs to be worth looking at before it is opened: the cover its tile draws,
@@ -454,7 +505,7 @@ class SharedViewModel @Inject constructor(
 
     /** Bundle for the parallel shared-tab load so the success branch reads one object. */
     private data class SharedLoad(
-        val sharedWithMe: List<Album>,
+        val sharedWithMe: Result<List<Album>>,
         val pending: List<PendingInvitation>,
         val sharedPhotos: List<SharedPhoto>,
     )
@@ -465,8 +516,6 @@ class SharedViewModel @Inject constructor(
     // shared photos may not have a decrypted thumbnail yet; the grid cells request a decrypt
     // on view, the DAO row updates, and this observation re-emits so the tile fills in without
     // a manual refresh — the same lazy-thumbnail contract the gallery grid uses.
-
-    private var thumbObserveJob: kotlinx.coroutines.Job? = null
 
     private fun observeSharedPhotoThumbnails(linkIds: List<String>) {
         thumbObserveJob?.cancel()
@@ -508,19 +557,6 @@ class SharedViewModel @Inject constructor(
     // and a captured [activeLinkPhotoId] guard so a second tap mid-request can't apply a result
     // to the wrong photo. Only share metadata is ever touched — never photo content.
 
-    sealed class PublicLinkState {
-        data object None : PublicLinkState()
-        data object Loading : PublicLinkState()
-        data class Active(val url: String, val hasPassword: Boolean = false) : PublicLinkState()
-        data class Error(val message: String) : PublicLinkState()
-    }
-
-    private val _publicLinkState = MutableStateFlow<PublicLinkState>(PublicLinkState.None)
-    val publicLinkState: StateFlow<PublicLinkState> = _publicLinkState.asStateFlow()
-
-    /** The shared photo the manage-link sheet currently acts on; guards async results. */
-    private var activeLinkPhotoId: String? = null
-
     /** Open the manage-link sheet for [linkId]: seed it with the existing public link. */
     fun openLinkManager(linkId: String) {
         activeLinkPhotoId = linkId
@@ -530,13 +566,19 @@ class SharedViewModel @Inject constructor(
                 if (activeLinkPhotoId == linkId) _publicLinkState.value = PublicLinkState.None
                 return@launch
             }
-            runCatching { driveRepo.getPhotoShareLink(userId, linkId) }
-                .onSuccess { url ->
+            runCatching { driveRepo.getPhotoPublicLink(userId, linkId) }
+                .onSuccess { link ->
                     if (activeLinkPhotoId != linkId) return@onSuccess
-                    _publicLinkState.value = if (url != null) activeLinkState(url) else PublicLinkState.None
+                    _publicLinkState.value = if (link != null) PublicLinkState.Active(link) else PublicLinkState.None
                 }
-                .onFailure {
-                    if (activeLinkPhotoId == linkId) _publicLinkState.value = PublicLinkState.None
+                .onFailure { e ->
+                    if (activeLinkPhotoId != linkId) return@onFailure
+                    val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
+                    _publicLinkState.value =
+                        PublicLinkState.Error(
+                            friendly ?: context.getString(R.string.share_link_update_failed),
+                            readFailed = true,
+                        )
                 }
         }
     }
@@ -549,16 +591,24 @@ class SharedViewModel @Inject constructor(
     /** Re-mint a link if one was removed and the user taps Create again from the sheet. */
     fun createLink() {
         val linkId = activeLinkPhotoId ?: return
+        if ((_publicLinkState.value as? PublicLinkState.Error)?.readFailed == true) {
+            openLinkManager(linkId)
+            return
+        }
         _publicLinkState.value = PublicLinkState.Loading
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _publicLinkState.value = PublicLinkState.Error(context.getString(R.string.viewer_not_signed_in))
                 return@launch
             }
-            runCatching { driveRepo.createPhotoShareLink(userId, linkId) }
-                .onSuccess { url ->
+            runCatching {
+                val url = driveRepo.createPhotoShareLink(userId, linkId)
+                runCatching { driveRepo.getPhotoPublicLink(userId, linkId) }.getOrNull()
+                    ?: PhotoPublicLink(url, hasCustomPassword = false, expiresAt = null, role = LinkRole.VIEWER)
+            }
+                .onSuccess { link ->
                     if (activeLinkPhotoId != linkId) return@onSuccess
-                    _publicLinkState.value = activeLinkState(url)
+                    _publicLinkState.value = PublicLinkState.Active(link)
                 }
                 .onFailure { e ->
                     if (activeLinkPhotoId != linkId) return@onFailure
@@ -592,7 +642,15 @@ class SharedViewModel @Inject constructor(
         }
     }
 
-    fun setLinkPassword(password: String?) {
+    fun setLinkPassword(password: String?) = updateLink(R.string.share_password_failed) { userId, linkId ->
+        driveRepo.setPhotoLinkPassword(userId, linkId, password)
+    }
+
+    fun setLinkExpiry(expiresAt: Long?) = updateLink(R.string.share_link_update_failed) { userId, linkId ->
+        driveRepo.setPhotoLinkExpiration(userId, linkId, expiresAt)
+    }
+
+    private fun updateLink(failedMessage: Int, change: suspend (UserId, String) -> PhotoPublicLink) {
         val linkId = activeLinkPhotoId ?: return
         _publicLinkState.value = PublicLinkState.Loading
         viewModelScope.launch {
@@ -600,24 +658,24 @@ class SharedViewModel @Inject constructor(
                 _publicLinkState.value = PublicLinkState.Error(context.getString(R.string.viewer_not_signed_in))
                 return@launch
             }
-            runCatching { driveRepo.setPhotoLinkPassword(userId, linkId, password) }
-                .onSuccess { url ->
+            runCatching { change(userId, linkId) }
+                .onSuccess { link ->
                     if (activeLinkPhotoId != linkId) return@onSuccess
-                    _publicLinkState.value = activeLinkState(url)
+                    _publicLinkState.value = PublicLinkState.Active(link)
                 }
                 .onFailure { e ->
                     if (activeLinkPhotoId != linkId) return@onFailure
                     val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
-                    _publicLinkState.value = PublicLinkState.Error(friendly ?: context.getString(R.string.share_password_failed))
+                    val message = friendly ?: context.getString(failedMessage)
+                    // The link may still be there as it was: show it with the error, not as gone.
+                    val still = runCatching { driveRepo.getPhotoPublicLink(userId, linkId) }.getOrNull()
+                    if (activeLinkPhotoId != linkId) return@onFailure
+                    _publicLinkState.value =
+                        if (still != null) PublicLinkState.Active(still, message) else PublicLinkState.Error(message)
                 }
         }
     }
 
     /** The live public-link URL when one is active, for the sheet's copy-to-clipboard. */
     fun currentPublicLinkUrl(): String? = (_publicLinkState.value as? PublicLinkState.Active)?.url
-
-    /** A random anyone-with-the-link URL carries its password in the `#fragment`; a custom-
-     *  password URL is bare, so the absence of a fragment means a password is required. */
-    private fun activeLinkState(url: String): PublicLinkState.Active =
-        PublicLinkState.Active(url = url, hasPassword = !url.contains('#'))
 }

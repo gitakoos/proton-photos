@@ -23,19 +23,24 @@
 package eu.akoos.photos.domain.usecase
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.domain.entity.UserId
+import eu.akoos.photos.data.db.dao.TestDatabase
+import eu.akoos.photos.data.label.PhotoLabelRepository
 import eu.akoos.photos.data.repository.drive.UploadXAttrMetadata
 import eu.akoos.photos.domain.entity.CloudPhoto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +55,11 @@ import java.io.File
  * stubbed by [RecordingExifRewriter]; the risk being tested is the ordering and the album safety, both
  * exercised against the shared [FakeDrivePhotoRepository].
  */
+/** A link check that finds every link live. */
+internal fun liveLinks(live: Boolean = true): CloudLinkCheck = mockk {
+    io.mockk.coEvery { isLive(any(), any()) } returns live
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WriteCloudPhotoMetadataUseCaseTest {
@@ -61,6 +71,10 @@ class WriteCloudPhotoMetadataUseCaseTest {
     private lateinit var accountManager: AccountManager
     private lateinit var rewriter: RecordingExifRewriter
     private lateinit var useCase: WriteCloudPhotoMetadataUseCase
+    private lateinit var labelDb: TestDatabase
+    private lateinit var labels: PhotoLabelRepository
+    private lateinit var carryOver: CarryOverToReplacement
+    private val faces: RekeyPhotoFacesUseCase = mockk(relaxed = true)
 
     @Before
     fun setUp() {
@@ -69,8 +83,17 @@ class WriteCloudPhotoMetadataUseCaseTest {
         accountManager = mockk()
         every { accountManager.getPrimaryUserId() } returns flowOf(userId)
         rewriter = RecordingExifRewriter()
-        useCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, rewriter)
+        labelDb = Room.inMemoryDatabaseBuilder(context, TestDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .build()
+        labels = PhotoLabelRepository(labelDb.photoLabelDao(), accountManager)
+        carryOver = CarryOverToReplacement(cloud, noListingRow(), labels, faces, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        useCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, rewriter, carryOver, liveLinks())
     }
+
+    @After
+    fun tearDown() = labelDb.close()
 
     private fun cloudPhoto(linkId: String, captureSec: Long = 1_600_000_000L) = CloudPhoto(
         linkId = linkId,
@@ -144,6 +167,57 @@ class WriteCloudPhotoMetadataUseCaseTest {
     }
 
     @Test
+    fun `a completed correction moves the original's labels to the new link`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        labels.setLabels("orig", listOf("Beach", "family"))
+
+        val result = useCase(original, newCaptureMs = 1_700_000_000_000L, location = LocationEdit.Unchanged)
+
+        assertEquals(WriteCloudPhotoMetadataUseCase.Result.Success, result)
+        val newLinkId = cloud.uploadedLinkIds.single()
+        assertEquals(listOf("Beach", "family"), labelDb.photoLabelDao().labelsOfPhoto(userId.id, newLinkId).map { it.label })
+        assertTrue(labelDb.photoLabelDao().labelsOfPhoto(userId.id, "orig").isEmpty())
+    }
+
+    @Test
+    fun `a completed correction keeps a favourite and moves the faces to the new copy`() = runTest {
+        val original = cloudPhoto("orig").copy(tags = setOf(0))
+        cloud.add(original)
+
+        val result = useCase(original, newCaptureMs = 1_700_000_000_000L, location = LocationEdit.Unchanged)
+
+        assertEquals(WriteCloudPhotoMetadataUseCase.Result.Success, result)
+        val newLinkId = cloud.uploadedLinkIds.single()
+        assertEquals(listOf(newLinkId to true), cloud.favoriteCalls)
+        coVerify { faces.invoke(userId.id, "orig", newLinkId, any()) }
+    }
+
+    @Test
+    fun `a correction of a photo that was no favourite sets none`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+
+        useCase(original, newCaptureMs = 1_700_000_000_000L, location = LocationEdit.Unchanged)
+
+        assertTrue(cloud.favoriteCalls.isEmpty())
+    }
+
+    @Test
+    fun `a correction that keeps the original keeps its labels on it`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        cloud.albumIdsByPhoto = mapOf("orig" to setOf("albumA"))
+        cloud.failAddPhotosOnce = true
+        labels.setLabels("orig", listOf("Beach"))
+
+        val result = useCase(original, newCaptureMs = 1_700_000_000_000L, location = LocationEdit.Unchanged)
+
+        assertTrue(result is WriteCloudPhotoMetadataUseCase.Result.Failed)
+        assertEquals(listOf("Beach"), labelDb.photoLabelDao().labelsOfPhoto(userId.id, "orig").map { it.label })
+    }
+
+    @Test
     fun `a transient upload failure is flagged transient`() = runTest {
         val original = cloudPhoto("orig")
         cloud.add(original)
@@ -189,6 +263,20 @@ class WriteCloudPhotoMetadataUseCaseTest {
         assertTrue("must report failure", result is WriteCloudPhotoMetadataUseCase.Result.Failed)
         assertTrue("nothing may be uploaded", cloud.uploadedItems.isEmpty())
         assertFalse("deleteFiles must never run", cloud.callLog.contains("DELETE"))
+        assertTrue("original must survive", cloud.photos.value.any { it.linkId == "orig" })
+    }
+
+    @Test
+    fun `a removed place left in the file fails the edit and keeps the original`() = runTest {
+        val original = cloudPhoto("orig")
+        cloud.add(original)
+        rewriter.failWith = PlaceLeftInFileException("the removed place could not be taken out of the file")
+
+        val result = useCase(original, newCaptureMs = null, location = LocationEdit.Clear)
+
+        assertTrue("must report failure", result is WriteCloudPhotoMetadataUseCase.Result.Failed)
+        assertFalse((result as WriteCloudPhotoMetadataUseCase.Result.Failed).transient)
+        assertTrue("nothing may be uploaded", cloud.uploadedItems.isEmpty())
         assertTrue("original must survive", cloud.photos.value.any { it.linkId == "orig" })
     }
 
@@ -311,7 +399,7 @@ class WriteCloudPhotoMetadataUseCaseTest {
         val videoRewriter = RecordingExifRewriter(
             UploadXAttrMetadata(displayWidth = 1920, displayHeight = 1080, durationMillis = 5_000L),
         )
-        val videoUseCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, videoRewriter)
+        val videoUseCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, videoRewriter, carryOver, liveLinks())
         val newCaptureMs = 1_700_000_000_000L
 
         val result = videoUseCase(original, newCaptureMs = newCaptureMs, location = LocationEdit.Unchanged)
@@ -343,7 +431,7 @@ class WriteCloudPhotoMetadataUseCaseTest {
         // The rewriter's xAttr carries no duration (the probe found none), so the item duration falls back
         // to the video's already-known cloud duration rather than landing at 0.
         val videoRewriter = RecordingExifRewriter(UploadXAttrMetadata(displayWidth = 1280, displayHeight = 720))
-        val videoUseCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, videoRewriter)
+        val videoUseCase = WriteCloudPhotoMetadataUseCase(context, cloud, accountManager, videoRewriter, carryOver, liveLinks())
 
         val result = videoUseCase(original, newCaptureMs = 1_700_000_000_000L, location = LocationEdit.Unchanged)
 
@@ -356,6 +444,8 @@ class WriteCloudPhotoMetadataUseCaseTest {
     private class RecordingExifRewriter(
         private val result: UploadXAttrMetadata = UploadXAttrMetadata(displayWidth = 4000, displayHeight = 3000),
     ) : CloudPhotoExifRewriter {
+
+        var failWith: Exception? = null
 
         data class Call(
             val mimeType: String,
@@ -380,6 +470,7 @@ class WriteCloudPhotoMetadataUseCaseTest {
             copyright: String?,
         ): UploadXAttrMetadata {
             calls += Call(mimeType, writeCaptureMs, xAttrCaptureMs, location, description, artist, copyright)
+            failWith?.let { throw it }
             return result
         }
 

@@ -84,10 +84,13 @@ import coil.compose.AsyncImage
 import eu.akoos.photos.R
 import eu.akoos.photos.data.transfer.TransferCenter
 import eu.akoos.photos.presentation.common.floatingHeaderContentTopPadding
+import eu.akoos.photos.presentation.common.glassSource
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
 import eu.akoos.photos.presentation.settings.components.RowDivider
 import eu.akoos.photos.presentation.settings.components.SectionLabel
 import eu.akoos.photos.presentation.settings.components.SettingsCard
 import eu.akoos.photos.presentation.common.FloatingHeader
+import eu.akoos.photos.presentation.settings.compression.compressingLabel
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.FgMute
@@ -95,6 +98,7 @@ import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.BuildConfig
 import eu.akoos.photos.presentation.theme.PillBorder
+import eu.akoos.photos.presentation.util.formatBytes
 
 enum class ActivityTab { Uploads, Downloads, History }
 
@@ -119,15 +123,19 @@ fun ActivityScreen(
     // The photos in flight right now, so the queue grid below the progress panel doesn't repeat
     // a photo that the panel is already showing as uploading.
     val activeUploadUris = state.uploadEvents
-        .filter { it.status == UploadEventStatus.Uploading || it.status == UploadEventStatus.Encrypting }
+        .filter { it.status.inFlight }
         .map { it.uri }
         .toSet()
+    // Photos cancelled one by one leave the card at once, running or still queued.
+    val cancelledUris = state.cancelledUploadUris
     // After a user stop the still-pending photos are suppressed from the active-transfer card (they
     // stay pending in the DB for a later auto-backup); the item in transit keeps showing via
     // uploadEvents until it finishes. Cleared automatically when a new batch starts uploading.
     val queuedUris = if (state.uploadStopped) emptyList()
-        else state.pendingUris.filterNot { it in activeUploadUris }
+        else state.pendingUris.filterNot { it in activeUploadUris || it in cancelledUris }
 
+    // The page as its floating header frosts it, when the frosted pills are on.
+    val glass = rememberGlassBackdrop(colors.pageBg)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -136,275 +144,300 @@ fun ActivityScreen(
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val contentTop = floatingHeaderContentTopPadding()
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = contentTop, bottom = navBottom + 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            // ── Uploads / Downloads / History switch ─────────────────────────────
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    ActivityTabSwitch(tab = tab, onTab = { tab = it })
-                    // Debug-only preview: fills all three tabs with sample transfers so the cards can
-                    // be inspected without a real upload/download (which finishes before this opens).
-                    if (BuildConfig.DEBUG) {
-                        val testOn by viewModel.testMode.collectAsStateWithLifecycle()
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (testOn) "Test mode: ON" else "Test mode",
-                            color = if (testOn) colors.accent else colors.fgMute,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { viewModel.toggleTestMode() }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
+        Box(Modifier.fillMaxSize().glassSource(glass)) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                contentPadding = PaddingValues(top = contentTop, bottom = navBottom + 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // ── Uploads / Downloads / History switch ─────────────────────────────
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        ActivityTabSwitch(tab = tab, onTab = { tab = it })
+                        // Debug-only preview: fills all three tabs with sample transfers so the cards can
+                        // be inspected without a real upload/download (which finishes before this opens).
+                        if (BuildConfig.DEBUG) {
+                            val testOn by viewModel.testMode.collectAsStateWithLifecycle()
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (testOn) "Test mode: ON" else "Test mode",
+                                color = if (testOn) colors.accent else colors.fgMute,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { viewModel.toggleTestMode() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
                     }
-                    Spacer(Modifier.height(16.dp))
                 }
-            }
 
-            if (tab == ActivityTab.Uploads) {
-                // One row per photo: thumbnail on the left, a status pill saying what is happening to
-                // the file, and a live bar, all in this screen's card style. The ones encrypting or
-                // uploading come first, then the ones still waiting; each drops out as it finishes.
-                val activeUploads = state.uploadEvents.filter {
-                    it.status == UploadEventStatus.Uploading || it.status == UploadEventStatus.Encrypting
-                }
-                // Why nothing is moving, above the queue rather than below it. The upload workers
-                // require the battery not to be low, so under that floor the system never starts
-                // them and no progress is reported at all: this screen is where the photos are
-                // visibly waiting, so it is where the reason belongs.
-                if (state.backupHeldByBattery) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column {
-                            SettingsCard {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Filled.BatteryAlert,
-                                        contentDescription = null,
-                                        tint = colors.fgMute,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        stringResource(R.string.activity_waiting_battery),
-                                        color = colors.fgDim,
-                                        fontSize = 13.sp,
-                                    )
+                if (tab == ActivityTab.Uploads) {
+                    // One row per photo: thumbnail on the left, a status pill saying what is happening to
+                    // the file, and a live bar, all in this screen's card style. The ones encrypting or
+                    // uploading come first, then the ones still waiting; each drops out as it finishes.
+                    val activeUploads = state.uploadEvents.filter { it.status.inFlight && it.uri !in cancelledUris }
+                    // Cancelled photos count toward neither side of the header.
+                    val uploadedSoFar = (state.uploadDone - state.uploadCancelled).coerceAtLeast(0)
+                    // Why nothing is moving, above the queue rather than below it. The upload workers
+                    // require the battery not to be low, so under that floor the system never starts
+                    // them and no progress is reported at all: this screen is where the photos are
+                    // visibly waiting, so it is where the reason belongs.
+                    if (state.backupHeldByBattery) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SettingsCard {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.BatteryAlert,
+                                            contentDescription = null,
+                                            tint = colors.fgMute,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            stringResource(R.string.activity_waiting_battery),
+                                            color = colors.fgDim,
+                                            fontSize = 13.sp,
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.height(16.dp))
                             }
-                            Spacer(Modifier.height(16.dp))
                         }
                     }
-                }
-                val hasBackupCard = activeUploads.isNotEmpty() || queuedUris.isNotEmpty()
-                if (hasBackupCard || state.uploadTransfers.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column {
-                            SectionLabel(stringResource(R.string.activity_uploading))
-                            Spacer(Modifier.height(8.dp))
-                            // Backup pipeline: the encrypting/uploading photos and the queued ones, in
-                            // one card with a cancel for the whole burst.
-                            if (hasBackupCard) {
-                                SettingsCard {
-                                    BatchCancelHeader(
-                                        label = stringResource(R.string.activity_uploading),
-                                        done = state.uploadDone,
-                                        total = state.uploadDone + activeUploads.size + queuedUris.size,
-                                        cancelable = true,
-                                        onCancel = { viewModel.cancelUpload() },
-                                    )
-                                    RowDivider()
-                                    activeUploads.forEachIndexed { i, evt ->
-                                        val frac = if (evt.sizeBytes > 0L) {
-                                            (evt.doneBytes.toFloat() / evt.sizeBytes).coerceIn(0f, 1f)
-                                        } else {
-                                            null
-                                        }
-                                        val label = if (evt.status == UploadEventStatus.Encrypting) {
-                                            stringResource(R.string.upload_status_encrypting)
-                                        } else {
-                                            stringResource(R.string.upload_status_uploading)
-                                        }
-                                        TransferPhotoRow(uri = evt.uri, stateLabel = label, progress = frac)
-                                        if (i < activeUploads.lastIndex || queuedUris.isNotEmpty()) RowDivider()
-                                    }
-                                    queuedUris.forEachIndexed { i, uri ->
-                                        TransferPhotoRow(
-                                            uri = uri,
-                                            stateLabel = stringResource(R.string.upload_status_queued),
-                                            progress = null,
-                                        )
-                                        if (i < queuedUris.lastIndex) RowDivider()
-                                    }
-                                }
-                            }
-                            // TransferCenter upload batches: a metadata-edit batch (named, many photos)
-                            // or the editor's single save-copy upload. One card per batch with the batch's
-                            // real count and its photos in flight, mirroring the Downloads thumbnail cards.
-                            state.uploadTransfers.forEach { t ->
-                                // Per-photo rows for a metadata batch: each photo shows its OWN status
-                                // (keyed by its linkId in itemKeys) and drops off when it finishes. Other
-                                // upload transfers (the editor's save-copy) fall back to the remaining
-                                // thumbnails under one "uploading" label.
-                                val rows: List<Pair<String, String?>> = if (t.itemKeys.isNotEmpty()) {
-                                    t.items.indices.mapNotNull { i ->
-                                        val key = t.itemKeys.getOrNull(i) ?: return@mapNotNull null
-                                        val status = t.itemStatus[key] ?: return@mapNotNull null
-                                        t.items[i] to status
-                                    }
-                                } else {
-                                    t.items.drop(t.done).map { it to null }
-                                }
+                    val hasBackupCard = activeUploads.isNotEmpty() || queuedUris.isNotEmpty()
+                    if (hasBackupCard || state.uploadTransfers.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SectionLabel(stringResource(R.string.activity_uploading))
                                 Spacer(Modifier.height(8.dp))
-                                SettingsCard {
-                                    BatchCancelHeader(
-                                        label = t.name ?: stringResource(R.string.activity_uploading),
-                                        done = t.done,
-                                        total = t.total,
-                                        cancelable = t.cancelable,
-                                        onCancel = { viewModel.cancelTransfer(t.id) },
-                                    )
-                                    if (rows.isNotEmpty()) {
+                                // Backup pipeline: the encrypting/uploading photos and the queued ones, in
+                                // one card with a cancel for the whole burst.
+                                if (hasBackupCard) {
+                                    SettingsCard {
+                                        BatchCancelHeader(
+                                            label = stringResource(R.string.activity_uploading),
+                                            done = uploadedSoFar,
+                                            total = uploadedSoFar + activeUploads.size + queuedUris.size,
+                                            cancelable = true,
+                                            onCancel = { viewModel.cancelUpload() },
+                                        )
                                         RowDivider()
-                                        rows.forEachIndexed { i, (uri, status) ->
+                                        activeUploads.forEachIndexed { i, evt ->
+                                            val frac = when {
+                                                evt.status == UploadEventStatus.Compressing -> evt.compressFraction
+                                                evt.sizeBytes > 0L -> (evt.doneBytes.toFloat() / evt.sizeBytes).coerceIn(0f, 1f)
+                                                else -> null
+                                            }
+                                            val label = when (evt.status) {
+                                                UploadEventStatus.Compressing -> compressingLabel(
+                                                    evt.compressFraction, evt.compressCodecMime, evt.compressSpeedX,
+                                                )
+                                                UploadEventStatus.Encrypting -> stringResource(R.string.upload_status_encrypting)
+                                                else -> stringResource(R.string.upload_status_uploading)
+                                            }
+                                            TransferPhotoRow(
+                                                uri = evt.uri,
+                                                stateLabel = label,
+                                                progress = frac,
+                                                onCancel = { viewModel.cancelUploadItem(evt.uri) },
+                                                cancelDescription = stringResource(R.string.activity_cancel_upload_item),
+                                            )
+                                            if (i < activeUploads.lastIndex || queuedUris.isNotEmpty()) RowDivider()
+                                        }
+                                        // Only the next few waiting photos get a row: the card sits in one grid item, so a
+                                        // row for each of thousands queued was all composed and measured together, and
+                                        // the screen stopped answering. The header above carries the full count.
+                                        val shownQueued = queuedUris.take(QUEUED_ROWS_SHOWN)
+                                        shownQueued.forEachIndexed { i, uri ->
                                             TransferPhotoRow(
                                                 uri = uri,
-                                                stateLabel = status
-                                                    ?: stringResource(R.string.upload_status_uploading),
+                                                stateLabel = stringResource(R.string.upload_status_queued),
                                                 progress = null,
+                                                onCancel = { viewModel.cancelUploadItem(uri) },
+                                                cancelDescription = stringResource(R.string.activity_cancel_upload_item),
                                             )
-                                            if (i < rows.lastIndex) RowDivider()
+                                            if (i < shownQueued.lastIndex) RowDivider()
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
-                } else {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyLabel(stringResource(R.string.activity_empty))
-                    }
-                }
-            } else if (tab == ActivityTab.Downloads) {
-                // Downloads: album jobs (WorkManager, cancelable) + gallery batches (TransferCenter).
-                if (state.downloads.isNotEmpty() || state.galleryDownloads.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column {
-                            SectionLabel(stringResource(R.string.activity_downloading))
-                            Spacer(Modifier.height(8.dp))
-                            // Album downloads plus any gallery batch that has no per-photo thumbnails
-                            // fall back to a single labelled progress row, kept in one shared card.
-                            val simpleGalleryDownloads = state.galleryDownloads.filter { it.items.isEmpty() }
-                            if (state.downloads.isNotEmpty() || simpleGalleryDownloads.isNotEmpty()) {
-                                SettingsCard {
-                                    state.downloads.forEachIndexed { i, dl ->
-                                        DownloadRow(dl, onCancel = { viewModel.cancelDownload(dl.id) })
-                                        if (i < state.downloads.lastIndex || simpleGalleryDownloads.isNotEmpty()) RowDivider()
+                                // TransferCenter upload batches: a metadata-edit batch (named, many photos)
+                                // or the editor's single save-copy upload. One card per batch with the batch's
+                                // real count and its photos in flight, mirroring the Downloads thumbnail cards.
+                                state.uploadTransfers.forEach { t ->
+                                    // Per-photo rows for a metadata batch: each photo shows its OWN status
+                                    // (keyed by its linkId in itemKeys) and drops off when it finishes. Other
+                                    // upload transfers (the editor's save-copy) fall back to the remaining
+                                    // thumbnails under one "uploading" label.
+                                    val rows: List<Pair<String, String?>> = if (t.itemKeys.isNotEmpty()) {
+                                        t.items.indices.mapNotNull { i ->
+                                            val key = t.itemKeys.getOrNull(i) ?: return@mapNotNull null
+                                            val status = t.itemStatus[key] ?: return@mapNotNull null
+                                            t.items[i] to status
+                                        }
+                                    } else {
+                                        t.items.drop(t.done).map { it to null }
                                     }
-                                    simpleGalleryDownloads.forEachIndexed { i, t ->
-                                        TransferRow(stringResource(R.string.activity_photos), t.done, t.total)
-                                        if (i < simpleGalleryDownloads.lastIndex) RowDivider()
-                                    }
-                                }
-                            }
-                            // Gallery selection batches with thumbnails: one card per batch, listing
-                            // the photos still in flight as individual rows. The first t.done photos
-                            // are already saved and drop off the front.
-                            state.galleryDownloads.filter { it.items.isNotEmpty() }.forEach { t ->
-                                val remaining = t.items.drop(t.done)
-                                if (remaining.isNotEmpty()) {
                                     Spacer(Modifier.height(8.dp))
                                     SettingsCard {
-                                        // Batch header: how many photos are left, plus a cancel that
-                                        // stops the whole download at once.
                                         BatchCancelHeader(
-                                            label = stringResource(R.string.activity_downloading_state),
+                                            label = t.name ?: stringResource(R.string.activity_uploading),
                                             done = t.done,
                                             total = t.total,
                                             cancelable = t.cancelable,
                                             onCancel = { viewModel.cancelTransfer(t.id) },
                                         )
-                                        RowDivider()
-                                        remaining.forEachIndexed { i, item ->
-                                            TransferPhotoRow(
-                                                uri = item,
-                                                stateLabel = stringResource(R.string.activity_downloading_state),
-                                                progress = null,
-                                            )
-                                            if (i < remaining.lastIndex) RowDivider()
+                                        if (rows.isNotEmpty()) {
+                                            RowDivider()
+                                            rows.forEachIndexed { i, (uri, status) ->
+                                                TransferPhotoRow(
+                                                    uri = uri,
+                                                    stateLabel = status
+                                                        ?: stringResource(R.string.upload_status_uploading),
+                                                    progress = null,
+                                                )
+                                                if (i < rows.lastIndex) RowDivider()
+                                            }
                                         }
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(24.dp))
+                        }
+                    } else {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyLabel(stringResource(R.string.activity_empty))
                         }
                     }
-                }
-
-                // Offline pinning batches.
-                if (state.offlineTransfers.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column {
-                            SectionLabel(stringResource(R.string.activity_offline))
-                            Spacer(Modifier.height(8.dp))
-                            SettingsCard {
-                                state.offlineTransfers.forEachIndexed { i, t ->
-                                    TransferRow(stringResource(R.string.activity_photos), t.done, t.total)
-                                    if (i < state.offlineTransfers.lastIndex) RowDivider()
+                } else if (tab == ActivityTab.Downloads) {
+                    // Downloads: album jobs (WorkManager, cancelable) + gallery batches (TransferCenter).
+                    if (state.downloads.isNotEmpty() || state.galleryDownloads.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SectionLabel(stringResource(R.string.activity_downloading))
+                                Spacer(Modifier.height(8.dp))
+                                // Album downloads plus any gallery batch that has no per-photo thumbnails
+                                // fall back to a single labelled progress row, kept in one shared card.
+                                val simpleGalleryDownloads = state.galleryDownloads.filter { it.items.isEmpty() }
+                                if (state.downloads.isNotEmpty() || simpleGalleryDownloads.isNotEmpty()) {
+                                    SettingsCard {
+                                        state.downloads.forEachIndexed { i, dl ->
+                                            DownloadRow(dl, onCancel = { viewModel.cancelDownload(dl.id) })
+                                            if (i < state.downloads.lastIndex || simpleGalleryDownloads.isNotEmpty()) RowDivider()
+                                        }
+                                        simpleGalleryDownloads.forEachIndexed { i, t ->
+                                            TransferRow(stringResource(R.string.activity_photos), t.done, t.total)
+                                            if (i < simpleGalleryDownloads.lastIndex) RowDivider()
+                                        }
+                                    }
                                 }
+                                // Gallery selection batches with thumbnails: one card per batch, listing
+                                // the photos still in flight as individual rows. The first t.done photos
+                                // are already saved and drop off the front.
+                                val queuedLabel = stringResource(R.string.upload_status_queued)
+                                state.galleryDownloads.filter { it.items.isNotEmpty() }.forEach { t ->
+                                    val remaining = galleryDownloadRows(t, queuedLabel)
+                                    if (remaining.isNotEmpty()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        SettingsCard {
+                                            // Batch header: how many photos are left, plus a cancel that
+                                            // stops the whole download at once.
+                                            BatchCancelHeader(
+                                                label = stringResource(R.string.activity_downloading_state),
+                                                done = t.done,
+                                                total = t.total,
+                                                cancelable = t.cancelable,
+                                                onCancel = { viewModel.cancelTransfer(t.id) },
+                                            )
+                                            RowDivider()
+                                            remaining.forEachIndexed { i, row ->
+                                                val key = row.key
+                                                TransferPhotoRow(
+                                                    uri = row.uri,
+                                                    stateLabel = row.status
+                                                        ?: stringResource(R.string.activity_downloading_state),
+                                                    progress = null,
+                                                    onCancel = if (key != null) {
+                                                        { viewModel.cancelTransferItem(t.id, key) }
+                                                    } else {
+                                                        null
+                                                    },
+                                                    cancelDescription = stringResource(R.string.activity_cancel_download_item),
+                                                )
+                                                if (i < remaining.lastIndex) RowDivider()
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(24.dp))
                             }
-                            Spacer(Modifier.height(24.dp))
                         }
                     }
-                }
 
-                if (state.downloads.isEmpty() && state.galleryDownloads.isEmpty() && state.offlineTransfers.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyLabel(stringResource(R.string.activity_empty))
+                    // Offline pinning batches.
+                    if (state.offlineTransfers.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SectionLabel(stringResource(R.string.activity_offline))
+                                Spacer(Modifier.height(8.dp))
+                                SettingsCard {
+                                    state.offlineTransfers.forEachIndexed { i, t ->
+                                        TransferRow(stringResource(R.string.activity_photos), t.done, t.total)
+                                        if (i < state.offlineTransfers.lastIndex) RowDivider()
+                                    }
+                                }
+                                Spacer(Modifier.height(24.dp))
+                            }
+                        }
                     }
-                }
-            } else {
-                // History tab: recent finished transfers, newest first.
-                if (state.history.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyLabel(stringResource(R.string.activity_history_empty))
+
+                    if (state.downloads.isEmpty() && state.galleryDownloads.isEmpty() && state.offlineTransfers.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyLabel(stringResource(R.string.activity_empty))
+                        }
                     }
                 } else {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column {
-                            SettingsCard {
-                                state.history.forEachIndexed { i, e ->
-                                    HistoryRow(e)
-                                    if (i < state.history.lastIndex) RowDivider()
+                    // History tab: recent finished transfers, newest first.
+                    if (state.history.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyLabel(stringResource(R.string.activity_history_empty))
+                        }
+                    } else {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SettingsCard {
+                                    state.history.forEachIndexed { i, e ->
+                                        HistoryRow(e)
+                                        if (i < state.history.lastIndex) RowDivider()
+                                    }
                                 }
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    stringResource(R.string.activity_history_clear),
+                                    color = FgMute,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { viewModel.clearHistory() }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                stringResource(R.string.activity_history_clear),
-                                color = FgMute,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { viewModel.clearHistory() }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            )
                         }
                     }
                 }
             }
         }
 
-        FloatingHeader(title = stringResource(R.string.activity_title), onBack = onBack)
+        FloatingHeader(backdrop = glass, title = stringResource(R.string.activity_title), onBack = onBack)
     }
 }
 
@@ -566,15 +599,24 @@ private fun HistoryRow(e: TransferCenter.HistoryEntry) {
         ) {
             Icon(icon, contentDescription = null, tint = FgMute, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
-            Text(
-                label,
-                color = FgPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-            )
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    label,
+                    color = FgPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // On its own line, so the label's ellipsis never hides it.
+                if (e.kind == TransferCenter.Kind.UPLOAD.name && e.savedBytes > 0L) {
+                    Text(
+                        stringResource(R.string.activity_hist_saved, formatBytes(e.savedBytes)),
+                        color = colors.fgDim,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
             Text(ago, color = FgMute, fontSize = 12.sp)
             if (canExpand) {
                 Icon(
@@ -607,6 +649,26 @@ private fun HistoryRow(e: TransferCenter.HistoryEntry) {
     }
 }
 
+/** One row of a gallery download card: the photo's thumbnail, its status (null reads as downloading)
+ *  and, when the batch can stop photos one by one, the key its cancel passes back. */
+private data class DownloadPhotoRow(val uri: String, val status: String?, val key: String?)
+
+/**
+ * The photos of a gallery download still to show. A batch that tracks each photo lists the ones not
+ * yet over, the downloading ones first and then those labelled [queuedLabel], capped like the upload
+ * queue. A batch without per-photo state falls back to the photos past its done count.
+ */
+private fun galleryDownloadRows(t: TransferCenter.Active, queuedLabel: String): List<DownloadPhotoRow> {
+    if (t.itemKeys.isEmpty()) return t.items.drop(t.done).map { DownloadPhotoRow(it, null, null) }
+    val rows = t.items.indices.mapNotNull { i ->
+        val key = t.itemKeys.getOrNull(i) ?: return@mapNotNull null
+        val status = t.itemStatus[key] ?: return@mapNotNull null
+        DownloadPhotoRow(t.items[i], status, key.takeIf { t.itemCancelable })
+    }
+    val (waiting, running) = rows.partition { it.status == queuedLabel }
+    return (running + waiting).take(QUEUED_ROWS_SHOWN)
+}
+
 /** One photo in a transfer batch: thumbnail on the left, a status pill, an optional live bar, and an
  *  optional cancel button. Shared by the Uploads tab and the per-photo gallery downloads. */
 @Composable
@@ -615,6 +677,7 @@ private fun TransferPhotoRow(
     stateLabel: String,
     progress: Float?,
     onCancel: (() -> Unit)? = null,
+    cancelDescription: String = stringResource(R.string.cancel),
 ) {
     val colors = AppColors.current
     Row(
@@ -667,7 +730,7 @@ private fun TransferPhotoRow(
         if (onCancel != null) {
             Icon(
                 Icons.Default.Close,
-                contentDescription = stringResource(R.string.cancel),
+                contentDescription = cancelDescription,
                 tint = colors.fgMute,
                 modifier = Modifier
                     .padding(start = 10.dp)
@@ -765,3 +828,6 @@ private fun EmptyLabel(text: String) {
         Text(text, color = FgMute, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
+
+/** Waiting photos the Activity screen draws a row for; the rest are counted in the card's header. */
+private const val QUEUED_ROWS_SHOWN = 30

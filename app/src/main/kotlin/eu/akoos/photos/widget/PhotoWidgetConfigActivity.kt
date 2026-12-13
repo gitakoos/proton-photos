@@ -27,7 +27,6 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -80,29 +79,46 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import dagger.hilt.android.AndroidEntryPoint
 import eu.akoos.photos.R
 import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.ThemePrefsBoot
+import eu.akoos.photos.data.preferences.resolveThemeModeKey
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.entity.LocalAlbum
 import eu.akoos.photos.presentation.common.SelectionCheckPop
+import eu.akoos.photos.presentation.common.photoVideoCountText
 import eu.akoos.photos.presentation.common.selectPressScale
+import eu.akoos.photos.presentation.lock.AppLockGate
+import eu.akoos.photos.presentation.lock.AppLockGateState
+import eu.akoos.photos.presentation.lock.AppLockSession
 import eu.akoos.photos.presentation.settings.ThemeMode
 import eu.akoos.photos.presentation.settings.ThemePalette
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.ProtonPhotosTheme
 import kotlinx.coroutines.flow.map
 import java.io.File
+import javax.inject.Inject
 
+/**
+ * The widget setup. It shows the photo library and every album, so it sits behind the app lock like the
+ * main screen, on the same unlock session; a FragmentActivity, since the unlock prompt needs one.
+ */
 @AndroidEntryPoint
-class PhotoWidgetConfigActivity : ComponentActivity() {
+class PhotoWidgetConfigActivity : FragmentActivity() {
+
+    @Inject lateinit var lockSession: AppLockSession
+
+    private val lockGate by lazy { AppLockGateState(lockSession) }
 
     private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
@@ -118,25 +134,25 @@ class PhotoWidgetConfigActivity : ComponentActivity() {
             ?.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        // Exported for the launcher, so any app can start it with any id. Only an id the host binds to
+        // this app's own widget opens the picker. Checked before anything is drawn and before the
+        // ViewModel exists, since creating it starts reading the library.
+        if (!WidgetIdGuard.isOwn(this, appWidgetId)) {
             finish()
             return
         }
 
+        lockGate.followSettings(this)
+
         setContent {
-            // Mirror MainActivity: respect the user's THEME_MODE + THEME_PALETTE so the
+            // Mirror MainHostActivity: respect the user's THEME_MODE + THEME_PALETTE so the
             // widget config screen renders in the same theme/accent as the rest of the app.
             val themeKeyFlow = remember {
                 settingsDataStore.data.map { prefs ->
-                    prefs[SettingsKeys.THEME_MODE]
-                        ?: when (prefs[SettingsKeys.DARK_MODE]) {
-                            true  -> "dark"
-                            false -> "light"
-                            null  -> "dark"
-                        }
+                    resolveThemeModeKey(prefs[SettingsKeys.THEME_MODE], prefs[SettingsKeys.DARK_MODE])
                 }
             }
-            val themeKey by themeKeyFlow.collectAsState(initial = "dark")
+            val themeKey by themeKeyFlow.collectAsState(initial = ThemePrefsBoot.read(this@PhotoWidgetConfigActivity))
             val themeMode = ThemeMode.fromKey(themeKey)
             val systemDark = isSystemInDarkTheme()
             val useDark = when (themeMode) {
@@ -152,39 +168,69 @@ class PhotoWidgetConfigActivity : ComponentActivity() {
             val palette = ThemePalette.fromKey(paletteKey)
 
             ProtonPhotosTheme(darkTheme = useDark, palette = palette) {
-                val viewModel: PhotoWidgetConfigViewModel = hiltViewModel()
-                val state by viewModel.state.collectAsStateWithLifecycle()
-                val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
-
-                // Pre-fill the form from the widget's existing Glance state. Lets the
-                // user re-edit a placed widget instead of remove + re-add.
-                LaunchedEffect(appWidgetId) { viewModel.loadFor(appWidgetId) }
-
-                LaunchedEffect(state.saved) {
-                    if (state.saved) {
-                        setResult(
-                            Activity.RESULT_OK,
-                            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
-                        )
-                        finish()
-                    }
+                // Back while locked cancels the setup. The picker is composed only once the gate has
+                // opened, so its ViewModel, and every source that reads the library, waits for the unlock.
+                AppLockGate(state = lockGate, onLeave = { finish() }, keepContentUnderLock = false) {
+                    WidgetPicker()
                 }
-
-                WidgetConfigScreen(
-                    state    = state,
-                    isSignedIn = isSignedIn,
-                    onMode   = viewModel::setMode,
-                    onInterval = viewModel::setInterval,
-                    onUris   = viewModel::setSelectedUris,
-                    onAlbum  = viewModel::setAlbum,
-                    onCloudSelection = viewModel::setSelectedLinkIds,
-                    onCloudAlbum = viewModel::setCloudAlbum,
-                    onRequestCloudThumb = viewModel::requestCloudThumbnailDecrypt,
-                    onSave   = { viewModel.save(appWidgetId) },
-                    onCancel = { finish() },
-                )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lockGate.onStart()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lockGate.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        lockGate.onPause(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // A rotation recreates this screen in the foreground, which is not leaving the app.
+        if (!isChangingConfigurations) lockGate.onStop()
+    }
+
+    @Composable
+    private fun WidgetPicker() {
+        val viewModel: PhotoWidgetConfigViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
+
+        // Pre-fill the form from the widget's existing Glance state. Lets the
+        // user re-edit a placed widget instead of remove + re-add.
+        LaunchedEffect(appWidgetId) { viewModel.loadFor(appWidgetId) }
+
+        LaunchedEffect(state.saved) {
+            if (state.saved) {
+                setResult(
+                    Activity.RESULT_OK,
+                    Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
+                )
+                finish()
+            }
+        }
+
+        WidgetConfigScreen(
+            state    = state,
+            isSignedIn = isSignedIn,
+            onMode   = viewModel::setMode,
+            onInterval = viewModel::setInterval,
+            onUris   = viewModel::setSelectedUris,
+            onAlbum  = viewModel::setAlbum,
+            onCloudSelection = viewModel::setSelectedLinkIds,
+            onCloudAlbum = viewModel::setCloudAlbum,
+            onRequestCloudThumb = viewModel::requestCloudThumbnailDecrypt,
+            onSave   = { viewModel.save(appWidgetId) },
+            onCancel = { finish() },
+        )
     }
 }
 
@@ -315,12 +361,6 @@ private fun WidgetConfigScreen(
                         WidgetMode.CLOUD_SELECTED -> {
                             Spacer(Modifier.height(4.dp))
                             SectionLabel(stringResource(R.string.widget_section_choose_cloud_photos))
-                            if (state.selectedLinkIds.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.widget_cloud_photos_selected, state.selectedLinkIds.size),
-                                    color = colors.fgDim, fontSize = 13.sp,
-                                )
-                            }
                         }
                         WidgetMode.ALBUM, WidgetMode.CLOUD_ALBUM -> {
                             Spacer(Modifier.height(4.dp))
@@ -329,12 +369,6 @@ private fun WidgetConfigScreen(
                         WidgetMode.SELECTED -> {
                             Spacer(Modifier.height(4.dp))
                             SectionLabel(stringResource(R.string.widget_mode_selected))
-                            if (state.selectedUris.isNotEmpty()) {
-                                Text(
-                                    stringResource(R.string.widget_photos_selected, state.selectedUris.size),
-                                    color = colors.fgDim, fontSize = 13.sp,
-                                )
-                            }
                         }
                         WidgetMode.ALL_PHOTOS -> {
                             Spacer(Modifier.height(4.dp))
@@ -432,7 +466,7 @@ private fun WidgetConfigScreen(
                                         }
                                     }
                                     SelectedTray(
-                                        headerText = stringResource(R.string.widget_cloud_photos_selected, state.selectedLinkIds.size),
+                                        headerText = pluralStringResource(R.plurals.widget_cloud_photos_selected, state.selectedLinkIds.size, state.selectedLinkIds.size),
                                         models = selectedModels,
                                         onRemove = { linkId -> onCloudSelection(state.selectedLinkIds - linkId) },
                                     )
@@ -517,7 +551,7 @@ private fun WidgetConfigScreen(
                                         state.selectedUris.map { uri -> uri to (Uri.parse(uri) as Any?) }
                                     }
                                     SelectedTray(
-                                        headerText = stringResource(R.string.widget_photos_selected, state.selectedUris.size),
+                                        headerText = pluralStringResource(R.plurals.widget_photos_selected, state.selectedUris.size, state.selectedUris.size),
                                         models = selectedModels,
                                         onRemove = { uri -> onUris(state.selectedUris - uri) },
                                     )
@@ -736,7 +770,7 @@ private fun SelectedTray(
     models: List<Pair<String, Any?>>,
     onRemove: (String) -> Unit,
 ) {
-    if (models.isEmpty()) return
+    // Shown empty too, so the grid below never jumps down when the first photo is picked.
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -744,7 +778,7 @@ private fun SelectedTray(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SectionLabel(headerText)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(64.dp)) {
             items(models, key = { it.first }) { (id, model) ->
                 SelectedTrayThumb(model = model, onRemove = { onRemove(id) })
             }
@@ -889,8 +923,9 @@ private fun AlbumRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(album.name, color = colors.fgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            val videoCount = remember(album.items) { album.items.count { it.mimeType.startsWith("video/") } }
             Text(
-                stringResource(R.string.sync_photo_count, album.itemCount),
+                photoVideoCountText(album.itemCount - videoCount, videoCount),
                 color = colors.fgMute,
                 fontSize = 12.sp,
             )
@@ -968,7 +1003,7 @@ private fun CloudAlbumRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(album.name, color = colors.fgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(
-                stringResource(R.string.sync_photo_count, album.photoCount),
+                pluralStringResource(R.plurals.count_items_plural, album.photoCount, album.photoCount),
                 color = colors.fgMute,
                 fontSize = 12.sp,
             )

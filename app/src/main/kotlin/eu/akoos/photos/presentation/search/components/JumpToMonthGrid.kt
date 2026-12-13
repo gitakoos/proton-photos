@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +45,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
-import eu.akoos.photos.presentation.gallery.LocalThumbnailUrls
+import eu.akoos.photos.presentation.common.ShimmerBox
+import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
+import eu.akoos.photos.presentation.gallery.rememberSeamlessGrid
 import eu.akoos.photos.presentation.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -121,16 +125,20 @@ fun MonthTileRow(
     onMonthClick: (year: Int, month: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The tiles lay out exactly as the results grid does, so a tile is the same size here as there.
+    val seamless = rememberSeamlessGrid()
+    val gap = if (seamless) 2.dp else 4.dp
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .padding(bottom = 8.dp),
+            .padding(horizontal = if (seamless) 0.dp else 6.dp)
+            .padding(bottom = gap),
     ) {
         row.forEach { bucket ->
             MonthTile(
                 bucket = bucket,
+                corner = if (seamless) 0.dp else 10.dp,
                 onClick = { onMonthClick(bucket.year, bucket.month) },
                 modifier = Modifier.weight(1f),
             )
@@ -143,18 +151,37 @@ fun MonthTileRow(
     }
 }
 
+/** [MonthTileRow] while the library loads: three shimmering tiles in the same places. */
+@Composable
+fun MonthTileRowSkeleton(modifier: Modifier = Modifier) {
+    val seamless = rememberSeamlessGrid()
+    val gap = if (seamless) 2.dp else 4.dp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (seamless) 0.dp else 6.dp)
+            .padding(bottom = gap),
+    ) {
+        repeat(3) {
+            ShimmerBox(modifier = Modifier.weight(1f).aspectRatio(1f), cornerRadius = if (seamless) 0.dp else 10.dp)
+        }
+    }
+}
+
 @Composable
 private fun MonthTile(
     bucket: MonthBucket,
+    corner: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppColors.current
-    val thumbUrls = LocalThumbnailUrls.current.value
+    val storeUrl by rememberStoreThumbnailUrl((bucket.coverItem as? GalleryItem.CloudOnly)?.cloud?.linkId)
     val imageModel: Any? = when (val item = bucket.coverItem) {
         is GalleryItem.LocalOnly -> android.net.Uri.parse(item.local.uri)
         is GalleryItem.Synced    -> android.net.Uri.parse(item.local.uri)
-        is GalleryItem.CloudOnly -> thumbUrls[item.cloud.linkId] ?: item.cloud.thumbnailUrl
+        is GalleryItem.CloudOnly -> storeUrl ?: item.cloud.thumbnailUrl
     }
     val label = remember(bucket.year, bucket.month) {
         val cal = Calendar.getInstance().apply {
@@ -162,13 +189,14 @@ private fun MonthTile(
             set(Calendar.MONTH, bucket.month - 1)
             set(Calendar.DAY_OF_MONTH, 1)
         }
-        SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(cal.time)
+        val locale = Locale.getDefault()
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMM"), locale).format(cal.time)
     }
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(corner))
             .background(colors.bg2)
             .clickable(onClick = onClick),
     ) {

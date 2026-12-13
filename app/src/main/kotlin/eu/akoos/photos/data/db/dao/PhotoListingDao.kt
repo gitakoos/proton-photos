@@ -26,12 +26,49 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
+import eu.akoos.photos.data.db.entity.CloudPlaceCounts
+import eu.akoos.photos.data.db.entity.LinkIdName
+import eu.akoos.photos.data.db.entity.LinkRevision
 import kotlinx.coroutines.flow.Flow
+import eu.akoos.photos.data.db.entity.PhotoListingDisplayRow
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.db.entity.PhotoListingLite
 import eu.akoos.photos.data.db.entity.PhotoPickerRow
 import eu.akoos.photos.data.db.entity.ThumbnailUrlSeed
+
+/** The columns reconcile pairs a device file on: the link, its content hash, and the name, capture
+ *  second and size the name matchers compare. */
+data class PhotoPairingRow(
+    val linkId: String,
+    val contentHash: String?,
+    val captureTime: Long,
+    val displayName: String,
+    val sizeBytes: Long,
+)
+
+/** What a full refresh compares a listed photo against to tell whether its stored row is still current,
+ *  without the row's crypto material. */
+data class ListingRefreshStamp(
+    val linkId: String,
+    val revisionId: String,
+    val contentHash: String?,
+    val captureTime: Long,
+    val tagsCsv: String,
+    val thumbnailUrl: String?,
+    val nameFingerprint: String?,
+    /** The row carries everything the lazy thumbnail decrypt needs: its URL, content key packet and node key. */
+    val lazyThumbnailReady: Boolean,
+)
+
+/** One user's own stream as the backup figures Settings shows: its photos, its videos, and their total
+ *  size in bytes. */
+data class OwnStreamTotals(
+    val photos: Int,
+    val videos: Int,
+    val bytes: Long,
+)
 
 @Dao
 interface PhotoListingDao {
@@ -69,12 +106,15 @@ interface PhotoListingDao {
      * ceiling on a large library. The crypto stays in the table for the per-linkId decrypt lookup.
      *
      * thumbnailUrl is DELIBERATELY not selected. A decrypt-completion writes it via [updateThumbnailUrl];
-     * Room invalidation is table-level, so that write re-runs this query either way. Dropping the column
-     * makes each re-emission byte-identical, so the distinctUntilChanged in GetGalleryItemsUseCase drops
-     * it before the merge/group rebuild; carrying it would make every thumbnail that lands during a
-     * sustained scroll a distinct emission forcing a whole-library rebuild, the churn that tripped OOM on
-     * a large account. The fresh URL reaches the cell through the in-memory [ThumbnailUrlStore] instead;
-     * the column stays in the table for persistence and next-launch seeding.
+     * Room invalidation is table-level, so that write signals a re-read either way. Dropping the column
+     * makes each re-read equal to the last, so the shared timeline copy does not publish it again and
+     * the merge/group rebuild never runs for it; carrying it would make every thumbnail that lands during
+     * a sustained scroll a distinct emission forcing a whole-library rebuild, the churn that tripped OOM
+     * on a large account. The fresh URL reaches the cell through the in-memory [ThumbnailUrlStore]
+     * instead; the column stays in the table for persistence and next-launch seeding.
+     *
+     * As a Room flow this re-runs the whole query on every write to the table. The timeline reads the
+     * same rows through [getOwnStreamLite] instead, into one copy the whole app shares.
      */
     @Query(
         "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
@@ -82,6 +122,74 @@ interface PhotoListingDao {
             "isChildOfAlbum = 0 ORDER BY captureTime DESC",
     )
     fun observeOwnStreamLite(userId: String): Flow<List<PhotoListingLite>>
+
+    /**
+     * [observeOwnStreamLite]'s rows, read once: the timeline feed's read. PhotoStreamService runs it
+     * after a write to the table has settled and at a bounded rate, however fast the writes come.
+     *
+     * The statement is [observeOwnStreamLite]'s character for character, so the rows come back in the
+     * same order, ties on the capture time included.
+     *
+     * One transaction, so a listing larger than one cursor window is read from one snapshot. Outside
+     * one, each window refill runs the query again, and a write landing between two windows shifts
+     * the rows: one comes back twice, which the grid keys by link and throws on, and another is lost.
+     */
+    @Transaction
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
+            "contentHash, tagsCsv, durationMs FROM photo_listing WHERE userId = :userId AND " +
+            "isChildOfAlbum = 0 ORDER BY captureTime DESC",
+    )
+    suspend fun getOwnStreamLite(userId: String): List<PhotoListingLite>
+
+    /** [getOwnStreamLite]'s rows captured from [fromCaptureTime] until before [untilCaptureTime] (seconds), on the (userId, captureTime) index. */
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
+            "contentHash, tagsCsv, durationMs FROM photo_listing WHERE userId = :userId AND " +
+            "isChildOfAlbum = 0 AND captureTime >= :fromCaptureTime AND captureTime < :untilCaptureTime " +
+            "ORDER BY captureTime DESC",
+    )
+    suspend fun getOwnStreamLiteCaptured(userId: String, fromCaptureTime: Long, untilCaptureTime: Long): List<PhotoListingLite>
+
+    /** [getOwnStreamLite]'s rows among [linkIds]; callers pass at most `SQL_CHUNK_SIZE`. */
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, revisionId, " +
+            "contentHash, tagsCsv, durationMs FROM photo_listing WHERE userId = :userId AND " +
+            "isChildOfAlbum = 0 AND linkId IN (:linkIds)",
+    )
+    suspend fun getOwnStreamLiteByLinkIds(userId: String, linkIds: List<String>): List<PhotoListingLite>
+
+    /**
+     * Reconcile's cloud side: the rows of [observeOwnStreamLite] in the same order, as the
+     * [PhotoPairingRow] columns only, read once.
+     *
+     * The WHERE and ORDER BY must stay identical to [observeOwnStreamLite]'s. The pairing lookups keep
+     * the last of the rows that share a key, so this order decides which twin a shared content hash or
+     * name resolves to. One transaction, for the reason [getOwnStreamLite] gives: a row the read skips
+     * is a cloud copy reconcile cannot see.
+     */
+    @Transaction
+    @Query(
+        "SELECT linkId, contentHash, captureTime, displayName, sizeBytes FROM photo_listing " +
+            "WHERE userId = :userId AND isChildOfAlbum = 0 ORDER BY captureTime DESC",
+    )
+    suspend fun getOwnStreamPairingRows(userId: String): List<PhotoPairingRow>
+
+    /**
+     * [getOwnStreamLite]'s rows as three numbers instead of a list: the videos among them, every other
+     * row as a photo, and their summed size. The WHERE is the listing's own, so the figures are too.
+     *
+     * GLOB rather than LIKE: LIKE folds ASCII case, while a video is a case-sensitive `video/` prefix,
+     * the test the listing's readers apply. Room re-runs this on every write to the table, each run a
+     * pass over the user's rows.
+     */
+    @Query(
+        "SELECT COUNT(*) - COUNT(CASE WHEN mimeType GLOB 'video/*' THEN 1 END) AS photos, " +
+            "COUNT(CASE WHEN mimeType GLOB 'video/*' THEN 1 END) AS videos, " +
+            "COALESCE(SUM(sizeBytes), 0) AS bytes " +
+            "FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0",
+    )
+    fun observeOwnStreamTotals(userId: String): Flow<OwnStreamTotals>
 
     /**
      * The home-screen widget picker's grid: own-stream photos newest first, as the link id and the
@@ -155,6 +263,37 @@ interface PhotoListingDao {
     @Query("SELECT tagsCsv FROM photo_listing WHERE linkId = :linkId LIMIT 1")
     suspend fun getTagsCsv(linkId: String): String?
 
+    /** [getTagsCsv] as a stream, for a screen that has to follow a tag written after it opened. */
+    @Query("SELECT tagsCsv FROM photo_listing WHERE linkId = :linkId LIMIT 1")
+    fun observeTagsCsv(linkId: String): Flow<String?>
+
+    /**
+     * The volume-listed rows (stream photos of [volumeId], not album children, which the listing never names)
+     * whose tags hold [tag], with their tags: the rows a tag-filtered listing speaks for.
+     */
+    @Query(
+        "SELECT linkId, tagsCsv FROM photo_listing WHERE userId = :userId AND volumeId = :volumeId " +
+            "AND isChildOfAlbum = 0 AND (',' || tagsCsv || ',') LIKE '%,' || :tag || ',%'",
+    )
+    suspend fun getListedRowsWithTag(userId: String, volumeId: String, tag: Int): List<LinkTags>
+
+    /** The tags of the rows named in [linkIds] (chunked by the caller). */
+    @Query("SELECT linkId, tagsCsv FROM photo_listing WHERE linkId IN (:linkIds)")
+    suspend fun getTags(linkIds: List<String>): List<LinkTags>
+
+    /** Rewrites one row's tags, the column every tag write mirrors into. */
+    @Query("UPDATE photo_listing SET tagsCsv = :tagsCsv WHERE linkId = :linkId")
+    suspend fun setTagsCsv(linkId: String, tagsCsv: String)
+
+    /** Which of [linkIds] the user's cloud listing holds. Callers slice [linkIds] with
+     *  [eu.akoos.photos.util.flatMapSqlChunks], one host variable per link. */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
+    suspend fun listedLinkIds(userId: String, linkIds: List<String>): List<String>
+
+    /** [listedLinkIds], re-read whenever the listing changes. Bind at most one SQL chunk of [linkIds]. */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND linkId IN (:linkIds)")
+    fun observeListedLinkIds(userId: String, linkIds: List<String>): Flow<List<String>>
+
     /** Returns all linkIds currently stored for a user. Used by the smart-merge refresh strategy. */
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId")
     suspend fun getAllLinkIds(userId: String): List<String>
@@ -192,6 +331,15 @@ interface PhotoListingDao {
     @Query("SELECT * FROM photo_listing WHERE linkId IN (:linkIds)")
     suspend fun getByLinkIds(linkIds: List<String>): List<PhotoListingEntity>
 
+    /** [getByLinkIds] narrowed to the columns a full refresh weighs a row's freshness on. Callers chunk
+     *  [linkIds]. */
+    @Query(
+        "SELECT linkId, revisionId, contentHash, captureTime, tagsCsv, thumbnailUrl, nameFingerprint, " +
+            "(serverThumbnailUrl IS NOT NULL AND contentKeyPacket IS NOT NULL AND encNodeKey IS NOT NULL) " +
+            "AS lazyThumbnailReady FROM photo_listing WHERE linkId IN (:linkIds)"
+    )
+    suspend fun getRefreshStamps(linkIds: List<String>): List<ListingRefreshStamp>
+
     /**
      * Which of [contentHashes] this user's library already holds.
      *
@@ -212,6 +360,41 @@ interface PhotoListingDao {
     @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND contentHash = :contentHash LIMIT 1")
     suspend fun linkIdByContentHash(userId: String, contentHash: String): String?
 
+    /** The link of an own-stream photo of this user's named one of [names] and captured in the second
+     *  [captureSec], or null. The (userId, captureTime) index narrows it to that second. */
+    @Query(
+        "SELECT linkId FROM photo_listing WHERE userId = :userId AND captureTime = :captureSec " +
+            "AND isChildOfAlbum = 0 AND displayName IN (:names) LIMIT 1",
+    )
+    suspend fun linkIdByNameAndCapture(userId: String, names: List<String>, captureSec: Long): String?
+
+    /** The own-stream photos of this user named, case aside, one of [lowerNames] (already lower-cased).
+     *  Callers chunk the input at 500, under SQLite's bind-variable limit. */
+    @Query(
+        "SELECT linkId, displayName, captureTime FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0 " +
+            "AND lower(displayName) IN (:lowerNames)",
+    )
+    suspend fun ownStreamByLowerNames(userId: String, lowerNames: List<String>): List<LinkIdName>
+
+    /** At most [limit] own-stream photos of this user captured in the second [captureSec], whatever their name. */
+    @Query(
+        "SELECT linkId FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0 " +
+            "AND captureTime = :captureSec LIMIT :limit",
+    )
+    suspend fun ownStreamLinkIdsCapturedAt(userId: String, captureSec: Long, limit: Int): List<String>
+
+    /** One own-stream photo of this user named exactly [name] whose Drive content hash is [contentHash], or
+     *  null. A single lookup that returns at most one link, never the listing itself. */
+    @Query(
+        "SELECT linkId FROM photo_listing WHERE userId = :userId AND isChildOfAlbum = 0 " +
+            "AND displayName = :name AND contentHash = :contentHash LIMIT 1",
+    )
+    suspend fun ownStreamLinkByNameAndHash(userId: String, name: String, contentHash: String): String?
+
+    /** Whether this user's library holds a row for [linkId]. */
+    @Query("SELECT EXISTS(SELECT 1 FROM photo_listing WHERE userId = :userId AND linkId = :linkId)")
+    suspend fun hasLink(userId: String, linkId: String): Boolean
+
     /** Writes [contentHash] onto a just-uploaded link when the row is present and carries none yet, so a
      *  later import recognises the same bytes and dedups them. The WHERE guard makes it a no-op once a
      *  hash is present, so it never overwrites the value a full library refresh resolves; a row not yet
@@ -222,15 +405,27 @@ interface PhotoListingDao {
     )
     suspend fun seedContentHash(userId: String, linkId: String, contentHash: String)
 
-    /** Live observation for a specific set of linkIds — used by album detail screen. Callers chunk
+    /** Live observation for a specific set of linkIds (album detail, a hidden album, an import run, the
+     *  shared-by-me feed), as the display columns only: see [PhotoListingDisplayRow]. Callers chunk
      *  [linkIds] and restate this ORDER BY when merging the slices back together. */
-    @Query("SELECT * FROM photo_listing WHERE linkId IN (:linkIds) ORDER BY captureTime DESC")
-    fun observeByLinkIds(linkIds: List<String>): Flow<List<PhotoListingEntity>>
+    @Query(
+        "SELECT linkId, shareId, volumeId, captureTime, displayName, mimeType, sizeBytes, thumbnailUrl, " +
+            "revisionId, contentHash, tagsCsv, durationMs FROM photo_listing WHERE linkId IN (:linkIds) " +
+            "ORDER BY captureTime DESC",
+    )
+    fun observeDisplayRowsByLinkIds(linkIds: List<String>): Flow<List<PhotoListingDisplayRow>>
 
     /** Writes JUST the thumbnailUrl — a full-row upsert would race a concurrent metadata refresh
      *  and could overwrite the freshly-decrypted URL with a stale null. */
     @Query("UPDATE photo_listing SET thumbnailUrl = :url WHERE linkId = :linkId")
     suspend fun updateThumbnailUrl(linkId: String, url: String)
+
+    /** [updateThumbnailUrl] for a batch in one transaction, so the timeline query re-runs once for the
+     *  whole batch instead of once per row. */
+    @Transaction
+    suspend fun updateThumbnailUrls(urls: Map<String, String>) {
+        for ((linkId, url) in urls) updateThumbnailUrl(linkId, url)
+    }
 
     /** linkId → already-decrypted thumbnailUrl for every own-stream row that carries one. Read once at
      *  startup to prime [ThumbnailUrlStore] so previously-decrypted cells paint immediately without a
@@ -238,6 +433,10 @@ interface PhotoListingDao {
      *  projection, so it never materialises the crypto blobs. */
     @Query("SELECT linkId, thumbnailUrl FROM photo_listing WHERE userId = :userId AND thumbnailUrl IS NOT NULL")
     suspend fun getThumbnailUrlSeed(userId: String): List<ThumbnailUrlSeed>
+
+    /** Every Drive video of the user's library with the revision it is listed at. */
+    @Query("SELECT linkId, revisionId FROM photo_listing WHERE userId = :userId AND mimeType LIKE 'video/%' AND revisionId != ''")
+    suspend fun videoRevisions(userId: String): List<LinkRevision>
 
     /** Nulls every cached `file://` path after the on-disk thumbnails are deleted, re-enabling the
      *  lazy decrypt path (the scheduler skips rows whose thumbnailUrl is still non-null). */
@@ -267,6 +466,40 @@ interface PhotoListingDao {
     /** Marks rows as GPS-processed so the backfill never revisits them, whether or not a fix was found. */
     @Query("UPDATE photo_listing SET gpsChecked = 1 WHERE linkId IN (:linkIds)")
     suspend fun markGpsChecked(linkIds: List<String>)
+
+    /** Puts rows into GPS backfill state [state], one of [eu.akoos.photos.data.db.entity.GpsCheck]. */
+    @Query("UPDATE photo_listing SET gpsChecked = :state WHERE linkId IN (:linkIds)")
+    suspend fun setGpsCheck(linkIds: List<String>, state: Int)
+
+    /** Sets the user's rows whose key could not be decrypted (state 8) back to unchecked, for one more try. */
+    @Query("UPDATE photo_listing SET gpsChecked = 0 WHERE userId = :userId AND gpsChecked = 8")
+    suspend fun releaseGpsKeyPending(userId: String)
+
+    /** The user's rows the GPS backfill passed over while they were hidden (state 3). */
+    @Query("SELECT linkId FROM photo_listing WHERE userId = :userId AND gpsChecked = 3")
+    suspend fun gpsSkippedHiddenLinkIds(userId: String): List<String>
+
+    /** The user's own-volume rows whose XAttr was read (state 1, or 5 and 6 with failed file reads counted)
+     *  without leaving a location, in linkId order after [afterLinkId], so a walk that passes some over
+     *  still moves on. */
+    @Query(
+        "SELECT * FROM photo_listing WHERE userId = :userId AND volumeId = :volumeId AND gpsChecked IN (1, 5, 6) " +
+            "AND revisionId != '' AND linkId > :afterLinkId " +
+            "AND NOT EXISTS (SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId) " +
+            "ORDER BY linkId LIMIT :limit",
+    )
+    suspend fun getXAttrReadWithoutLocation(userId: String, volumeId: String, afterLinkId: String, limit: Int): List<PhotoListingEntity>
+
+    /** The user's built cloud rows, those the map has a place for, and those the GPS walk checked (states
+     *  1, 2 and 4 to 7) without finding one, for the diagnostics report. */
+    @Query(
+        "SELECT COUNT(*) AS total, " +
+            "COALESCE(SUM(EXISTS (SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId)), 0) AS located, " +
+            "COALESCE(SUM(gpsChecked IN (1, 2, 4, 5, 6, 7) AND NOT EXISTS " +
+            "(SELECT 1 FROM photo_location WHERE photo_location.id = photo_listing.linkId)), 0) AS checkedWithout " +
+            "FROM photo_listing WHERE userId = :userId AND revisionId != ''",
+    )
+    suspend fun cloudPlaceCounts(userId: String): CloudPlaceCounts
 
     /** Page of VIDEO rows whose duration hasn't been recovered yet, newest first, which bounds the
      *  duration backfill so it never re-walks a photo whose duration is already known. Matches only
@@ -308,3 +541,6 @@ interface PhotoListingDao {
     @Query("UPDATE photo_listing SET durationMs = :durationMs WHERE linkId = :linkId")
     suspend fun updateDurationMs(linkId: String, durationMs: Long)
 }
+
+/** A photo row's link id and its stored tag CSV. */
+data class LinkTags(val linkId: String, val tagsCsv: String)

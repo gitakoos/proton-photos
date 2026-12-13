@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.data.repository.drive
 
+import eu.akoos.photos.util.safeFileId
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -43,17 +44,25 @@ import eu.akoos.photos.crypto.DecryptPriority
 import eu.akoos.photos.crypto.DecryptPriorityContext
 import eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.api.dto.ThumbnailEntryDto
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.localcrypto.CacheFiles
+import eu.akoos.photos.data.ml.VideoPreviewStore
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
+import eu.akoos.photos.data.sdk.SdkListingException
+import eu.akoos.photos.data.sdk.SdkThumbnailMissingException
+import eu.akoos.photos.data.sdk.SdkListingOps
+import eu.akoos.photos.data.sdk.SdkRoute
+import eu.akoos.photos.data.sdk.SdkRouting
 import eu.akoos.photos.util.DeviceHealthPolicy
-import eu.akoos.photos.util.HEALTH_PAUSE_POLL_MS
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import me.proton.drive.sdk.entity.ThumbnailType
 
 private const val TAG = "ThumbDecryptSched"
 
@@ -115,6 +124,9 @@ class ThumbnailDecryptScheduler @Inject constructor(
     private val thumbnailUrlStore: ThumbnailUrlStore,
     @ApplicationContext private val context: Context,
     private val deviceHealth: DeviceHealthPolicy,
+    private val sdkRouting: SdkRouting,
+    private val sdkListingOps: SdkListingOps,
+    private val videoPreviews: VideoPreviewStore,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -271,7 +283,7 @@ class ThumbnailDecryptScheduler @Inject constructor(
      * sorts ahead of older work; if the linkId is already queued at [Band.PREFETCH] it is
      * promoted to VISIBLE in place. Returns immediately — the actual work runs on a worker
      * and surfaces to the UI through the existing Flow on [PhotoListingDao.observeAll] /
-     * [PhotoListingDao.observeByLinkIds].
+     * [PhotoListingDao.observeDisplayRowsByLinkIds].
      */
     fun request(userId: UserId, photo: PhotoListingEntity) {
         bumpGeneration()
@@ -305,6 +317,19 @@ class ThumbnailDecryptScheduler @Inject constructor(
                 val row = runCatching { photoListingDao.getByLinkId(linkId) }.getOrNull() ?: continue
                 enqueue(userId, row, Band.PREFETCH)
             }
+        }
+    }
+
+    /**
+     * [pinCovers] for one face cover a tile is showing now: kept from LRU eviction like an album cover,
+     * and decrypted at [Band.VISIBLE] since the tile waits on it. Face grouping decrypts the HD
+     * thumbnail only, so on a large library most person covers have no gallery thumbnail until asked.
+     */
+    fun requestPinnedCover(userId: UserId, linkId: String) {
+        scope.launch {
+            if (pinnedCoverLinkIds.size < MAX_PINNED_COVERS) pinnedCoverLinkIds.add(linkId)
+            val row = runCatching { photoListingDao.getByLinkId(linkId) }.getOrNull() ?: return@launch
+            request(userId, row)
         }
     }
 
@@ -346,7 +371,7 @@ class ThumbnailDecryptScheduler @Inject constructor(
                     // Defer this background walk while the phone is hot, low on battery, or in the power saver; it
                     // resumes on its own once conditions clear. Not gated on interaction: it runs quietly in the
                     // background and does not compete with the UI.
-                    while (!deviceHealth.backgroundWorkAllowed()) delay(HEALTH_PAUSE_POLL_MS)
+                    deviceHealth.awaitBackgroundWorkAllowed()
                     val batch = runCatching {
                         photoListingDao.getUndecryptedThumbnailsBefore(userId.id, beforeTime, BACKFILL_PAGE_SIZE)
                     }.getOrElse { e -> Log.w(TAG, "backfillAll: query failed: ${e.message}"); break@page }
@@ -391,7 +416,10 @@ class ThumbnailDecryptScheduler @Inject constructor(
         // here. The authoritative short-circuit for a warm-but-unpersisted row is cachedThumbnailUrl()
         // below, so this stays correct even if a future caller ever passed a projection without it.
         if (photo.thumbnailUrl != null) return
-        if (photo.serverThumbnailUrl == null) return
+        if (photo.serverThumbnailUrl == null) {
+            showKeptVideoPreview(userId, photo)
+            return
+        }
         if (photo.contentKeyPacket == null) return
         if (photo.encNodeKey == null) return
         if (photo.encNodePassphrase == null) return
@@ -403,14 +431,13 @@ class ThumbnailDecryptScheduler @Inject constructor(
         // re-point the row at the cached file — a cheap DB write, no JNI — so the cell binds.
         cachedThumbnailUrl(linkId)?.let { url ->
             // Paint the cell now: the timeline projection no longer carries thumbnailUrl, so the store
-            // is what repaints this tile; the DB write is for persistence + next-launch seeding.
-            thumbnailUrlStore.put(linkId, url)
+            // is what repaints this tile; the batched DB write is for next-launch seeding.
+            thumbnailUrlStore.persist(linkId, url)
             scope.launch {
-                runCatching { photoListingDao.updateThumbnailUrl(linkId, url) }
                 // Touch so a re-viewed thumbnail counts as young and survives LRU eviction —
                 // otherwise the warm-up's decrypt order, not actual use, decides what gets dropped.
                 runCatching {
-                    File(File(context.cacheDir, "thumbnails"), "thumb_$linkId.jpg")
+                    File(File(context.cacheDir, "thumbnails"), "thumb_${safeFileId(linkId)}.jpg")
                         .setLastModified(System.currentTimeMillis())
                 }
             }
@@ -429,6 +456,38 @@ class ThumbnailDecryptScheduler @Inject constructor(
             available.trySend(Unit)
         }
     }
+
+    /** Shows the preview this device keeps of [photo], a video Drive holds no thumbnail of, when it has one. */
+    private fun showKeptVideoPreview(userId: UserId, photo: PhotoListingEntity) {
+        if (!photo.mimeType.startsWith("video/")) return
+        val linkId = photo.linkId
+        if (!enqueued.add(linkId)) return
+        scope.launch {
+            try {
+                videoPreviewThumbnailUrl(thumbnailDir(), videoPreviews, userId.id, photo)?.let { url ->
+                    thumbnailUrlStore.persist(linkId, url)
+                    if (eu.akoos.photos.BuildConfig.DEBUG) Log.i(TAG, "video preview kept on this device shown for $linkId")
+                }
+            } finally {
+                enqueued.remove(linkId)
+            }
+        }
+    }
+
+    /** Writes [jpeg], the preview just made of video [linkId], as its `thumb_<linkId>.jpg` and shows it at once. */
+    fun showVideoPreview(linkId: String, jpeg: ByteArray) {
+        scope.launch {
+            val target = File(thumbnailDir(), "thumb_${safeFileId(linkId)}.jpg")
+            runCatching { CacheFiles.write(target, jpeg, tempPrefix = "thumb_dec_${safeFileId(linkId)}_") }
+                .onSuccess {
+                    thumbnailUrlStore.persist(linkId, "file://${target.absolutePath}")
+                    if (eu.akoos.photos.BuildConfig.DEBUG) Log.i(TAG, "video preview shown for $linkId")
+                }
+                .onFailure { Log.w(TAG, "video preview $linkId not written: ${it.message}") }
+        }
+    }
+
+    private fun thumbnailDir() = File(context.cacheDir, "thumbnails")
 
     /** Upgrade an already-queued [linkId] from PREFETCH to VISIBLE and re-stamp its
      *  generation so it sorts with the active burst. No-op if it is already running or
@@ -584,7 +643,7 @@ class ThumbnailDecryptScheduler @Inject constructor(
      *  on disk, or null when no decrypt has produced it yet. Mirrors the cache path + URL
      *  shape [ThumbnailHelpers.downloadAndDecryptBinary] writes. */
     private fun cachedThumbnailUrl(linkId: String): String? {
-        val f = File(File(context.cacheDir, "thumbnails"), "thumb_$linkId.jpg")
+        val f = File(File(context.cacheDir, "thumbnails"), "thumb_${safeFileId(linkId)}.jpg")
         return if (f.exists() && f.length() > 0) "file://${f.absolutePath}" else null
     }
 
@@ -635,18 +694,17 @@ class ThumbnailDecryptScheduler @Inject constructor(
             if (!ok || total <= cap) return
 
             val target = (cap / 10) * 9
-            entries.sortBy { it.mtime }
             val evicted = ArrayList<String>()
-            for (e in entries) {
+            for (e in evictionOrder(entries, pinnedCoverLinkIds, { it.linkId }, { it.mtime })) {
                 if (total <= target) break
-                // Never evict a pinned album / Collection cover, even if it is the oldest file.
-                if (e.linkId in pinnedCoverLinkIds) continue
                 if (runCatching { java.nio.file.Files.deleteIfExists(e.path) }.getOrDefault(false)) {
                     total -= e.size
                     evicted += e.linkId
                 }
             }
             if (evicted.isNotEmpty()) {
+                // A queued write must not put an evicted file's URL back after the rows are nulled.
+                thumbnailUrlStore.forgetPending(evicted)
                 runCatching { evicted.chunked(500).forEach { photoListingDao.clearThumbnailUrlsByLinkIds(it) } }
                     .onFailure { Log.w(TAG, "trim: clearing ${evicted.size} rows failed: ${it.message}") }
                 // Drop the evicted URLs from the store too so their cells stop pointing at deleted files
@@ -723,26 +781,44 @@ class ThumbnailDecryptScheduler @Inject constructor(
      *  cache isn't re-trimmed on every subsequent decrypt once it first reaches the cap. */
     private fun trimTargetBytes(): Long = (maxThumbCacheBytes() / 10) * 9
 
+    /**
+     * A grid thumbnail comes from the row's stored CDN url, or with [SdkRoute.THUMBNAILS] on from the Drive
+     * SDK's Type 1 thumbnail, written to the same `thumb_<linkId>.jpg` file. The SDK answers only for a photo
+     * on this user's own photos volume that no album holds: an album's loader may store the HD Type 2 url on
+     * its photos' rows, which the SDK's Type 1 would not match, and a shared album's photos live on another
+     * volume. A row the app's own path would skip is skipped the same way. Any SDK failure, including a photo
+     * without a Type 1 thumbnail, decrypts from the stored url instead.
+     */
     private suspend fun decryptOne(userId: UserId, photo: PhotoListingEntity, background: Boolean) {
         val linkId = photo.linkId
-        val fileUrl = decryptThumbnailToFile(
+        val serverUrl = photo.serverThumbnailUrl ?: return
+        val contentKeyPacket = photo.contentKeyPacket ?: return
+        val encNodeKey = photo.encNodeKey ?: return
+        val encNodePass = photo.encNodePassphrase ?: return
+        val parentLinkId = photo.parentLinkId ?: return
+        val sdkAnswers = sdkRouting.isOn(SdkRoute.THUMBNAILS) &&
+            photo.volumeId == shareService.volumeId() &&
+            !albumPhotoMembershipDao.isInAnyAlbum(linkId)
+        val fileUrl = sdkRouting.run(
+            SdkRoute.THUMBNAILS,
+            viaSdk = { thumbnailViaSdk(userId, photo.volumeId, linkId, ThumbnailType.THUMBNAIL, "thumb_${safeFileId(linkId)}.jpg") },
+            on = sdkAnswers,
+        ) { null } ?: decryptThumbnailToFile(
             userId = userId,
             linkId = linkId,
             volumeId = photo.volumeId,
-            serverUrl = photo.serverThumbnailUrl ?: return,
+            serverUrl = serverUrl,
             serverToken = photo.serverThumbnailToken,
-            contentKeyPacketBase64 = photo.contentKeyPacket ?: return,
-            encNodeKey = photo.encNodeKey ?: return,
-            encNodePass = photo.encNodePassphrase ?: return,
-            parentLinkId = photo.parentLinkId ?: return,
+            contentKeyPacketBase64 = contentKeyPacket,
+            encNodeKey = encNodeKey,
+            encNodePass = encNodePass,
+            parentLinkId = parentLinkId,
             background = background,
         ) ?: return
-        // Repaint just this cell through the in-memory store (the timeline projection no longer
-        // carries thumbnailUrl, so a per-row DB write no longer re-emits the whole library). The DB
-        // write persists the URL for next-launch seeding.
-        thumbnailUrlStore.put(linkId, fileUrl)
-        runCatching { photoListingDao.updateThumbnailUrl(linkId, fileUrl) }
-            .onFailure { Log.w(TAG, "decryptOne $linkId: DB update failed: ${it.message}") }
+        // Repaint just this cell through the in-memory store. The store queues the URL for a batched
+        // DB write (a per-row write would make Room re-read the whole timeline), which seeds the next
+        // launch.
+        thumbnailUrlStore.persist(linkId, fileUrl)
     }
 
     /**
@@ -818,8 +894,8 @@ class ThumbnailDecryptScheduler @Inject constructor(
         val detail = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(linkId))[linkId] ?: return null
         val thumbs = detail.link.fileProperties?.activeRevision?.thumbnails
             ?: detail.photo?.activeRevision?.thumbnails
-        val tid = if (preferType == 2) {
-            thumbs?.firstOrNull { it.type == 2 }?.thumbnailId ?: return null
+        val tid = if (preferType == HD_THUMBNAIL_TYPE) {
+            listedThumbnails(detail)?.firstOrNull { it.type == HD_THUMBNAIL_TYPE }?.thumbnailId ?: return null
         } else {
             thumbs?.firstOrNull { it.type == 1 }?.thumbnailId
                 ?: thumbs?.firstOrNull { it.type == 2 }?.thumbnailId
@@ -866,7 +942,8 @@ class ThumbnailDecryptScheduler @Inject constructor(
      * `thumb_<linkId>.jpg` cache. Rides the same [semaphore] permit as the bounded Type 1 variant.
      *
      * Returns the decrypted file path, or null when the revision carries no Type 2 thumbnail (an
-     * older upload) or the fetch/decrypt fails, so the caller can fall back to the Type 1 path.
+     * older upload, or a video Drive holds no thumbnail for) or the fetch/decrypt fails, so the caller can
+     * fall back to the Type 1 path.
      */
     suspend fun decryptHdThumbnailToFileBounded(
         userId: UserId,
@@ -877,8 +954,21 @@ class ThumbnailDecryptScheduler @Inject constructor(
         encNodePass: String,
         parentLinkId: String,
     ): String? = semaphore.withPermit {
+        // With [SdkRoute.THUMBNAILS] on, a photo on this user's own photos volume takes the SDK's HD (Type 2)
+        // thumbnail into the same file. A photo whose details list no HD thumbnail is answered as such; any
+        // other SDK failure takes the path below.
+        if (volumeId == shareService.volumeId() && sdkRouting.isOn(SdkRoute.THUMBNAILS)) {
+            sdkRouting.run(
+                SdkRoute.THUMBNAILS,
+                viaSdk = {
+                    sdkThumbnailOrNone(HD_THUMBNAIL_TYPE, fetch = {
+                        thumbnailViaSdk(userId, volumeId, linkId, ThumbnailType.PREVIEW, "thumb_hd_${safeFileId(linkId)}.jpg")
+                    }) { listedThumbnails(linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(linkId))[linkId]) }
+                },
+            ) { null }?.let { return@withPermit it.fileUrl }
+        }
         val cacheDir = File(context.cacheDir, "thumbnails").also { it.mkdirs() }
-        val hdInfo = runCatching { fetchFreshThumbnailInfo(userId, linkId, volumeId, preferType = 2) }
+        val hdInfo = runCatching { fetchFreshThumbnailInfo(userId, linkId, volumeId, preferType = HD_THUMBNAIL_TYPE) }
             .getOrNull() ?: return@withPermit null
         val parentKey = getParentKeyBytes(userId, parentLinkId, volumeId) ?: run {
             Log.w(TAG, "decryptHdThumbnailToFile $linkId: parent key for $parentLinkId unavailable")
@@ -897,8 +987,24 @@ class ThumbnailDecryptScheduler @Inject constructor(
             sessionKey = sessionKey,
             linkId = linkId,
             cacheDir = cacheDir,
-            fileName = "thumb_hd_$linkId.jpg",
+            fileName = "thumb_hd_${safeFileId(linkId)}.jpg",
         )
+    }
+
+    /**
+     * The decrypted [type] thumbnail of [linkId] through the Drive SDK, written to [fileName] in the thumbnail
+     * cache through a work temp, as a file:// url. A file already there answers without asking the SDK, as
+     * it does on the app's own path.
+     */
+    private suspend fun thumbnailViaSdk(
+        userId: UserId,
+        volumeId: String,
+        linkId: String,
+        type: ThumbnailType,
+        fileName: String,
+    ): String {
+        val cacheDir = File(context.cacheDir, "thumbnails").also { it.mkdirs() }
+        return cachedThumbnailFile(cacheDir, fileName, linkId) { sdkListingOps.thumbnail(userId, volumeId, linkId, type) }
     }
 
     /**
@@ -1035,4 +1141,75 @@ class ThumbnailDecryptScheduler @Inject constructor(
          *  budget. Real album + Collection cover counts sit far below this; it is only a backstop. */
         const val MAX_PINNED_COVERS = 2000
     }
+}
+
+/**
+ * The cached thumbnails a trim may delete, oldest first. A pinned cover (an album, Collection or face
+ * cover) is never among them, even when it is the oldest file.
+ */
+internal fun <T> evictionOrder(
+    entries: List<T>,
+    pinned: Set<String>,
+    linkIdOf: (T) -> String,
+    mtimeOf: (T) -> Long,
+): List<T> = entries.filter { linkIdOf(it) !in pinned }.sortedBy(mtimeOf)
+
+/** The `thumb_<linkId>.jpg` url of a no-thumbnail video's kept preview, rewritten from [previews] if the cache lost it. */
+internal fun videoPreviewThumbnailUrl(
+    cacheDir: File,
+    previews: VideoPreviewStore,
+    account: String,
+    photo: PhotoListingEntity,
+    write: (File, ByteArray) -> Unit = { file, bytes ->
+        CacheFiles.write(file, bytes, tempPrefix = "thumb_dec_${safeFileId(photo.linkId)}_")
+    },
+): String? {
+    if (photo.serverThumbnailUrl != null || !photo.mimeType.startsWith("video/") || photo.revisionId.isBlank()) return null
+    if (!previews.has(account, photo.linkId, photo.revisionId)) return null
+    val target = File(cacheDir, "thumb_${safeFileId(photo.linkId)}.jpg")
+    if (!(target.isFile && target.length() > 0L)) {
+        val bytes = previews.read(account, photo.linkId, photo.revisionId) ?: return null
+        runCatching { write(target, bytes) }
+        if (!(target.isFile && target.length() > 0L)) return null
+    }
+    return "file://${target.absolutePath}"
+}
+
+/** What the SDK answered for a thumbnail: the file:// url of the file it wrote, or null when Drive holds none. */
+class SdkThumbnailAnswer(val fileUrl: String?)
+
+/**
+ * The SDK's thumbnail of type [type] through [fetch]. When the SDK gives none and the photo's details
+ * ([listed]) list no thumbnail of that type, that is the answer, not a failure; when they list one, or
+ * cannot be read, the SDK's failure stands, so the app's own path answers instead.
+ */
+internal suspend fun sdkThumbnailOrNone(
+    type: Int,
+    fetch: suspend () -> String,
+    listed: suspend () -> List<ThumbnailEntryDto>?,
+): SdkThumbnailAnswer =
+    try {
+        SdkThumbnailAnswer(fetch())
+    } catch (missing: SdkThumbnailMissingException) {
+        val thumbnails = runCatching { listed() }.getOrNull()
+        if (thumbnails == null || thumbnails.any { it.type == type }) throw missing
+        SdkThumbnailAnswer(null)
+    }
+
+/**
+ * The file:// url of [fileName] in [cacheDir], fetching its bytes with [fetch] only when the file is missing
+ * or empty. The bytes are written encrypted through a `thumb_dec_` work temp, which the temp sweep covers, so a
+ * reader never sees a half-written thumbnail.
+ */
+internal suspend fun cachedThumbnailFile(cacheDir: File, fileName: String, linkId: String, fetch: suspend () -> ByteArray): String {
+    val target = File(cacheDir, fileName)
+    if (target.exists() && target.length() > 0) return "file://${target.absolutePath}"
+    val bytes = fetch()
+    try {
+        eu.akoos.photos.data.localcrypto.CacheFiles.write(target, bytes, tempPrefix = "thumb_dec_${safeFileId(linkId)}_")
+    } catch (e: java.io.IOException) {
+        // Another writer of the same thumbnail may have published it first.
+        if (!(target.exists() && target.length() > 0)) throw SdkListingException("the thumbnail could not be written")
+    }
+    return "file://${target.absolutePath}"
 }

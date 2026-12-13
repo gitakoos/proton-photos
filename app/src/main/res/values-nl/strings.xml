@@ -5,12 +5,11 @@
     <!-- Onboarding wizard (first-launch, post-sign-in) -->
     <string name="onboarding_back">Terug</string>
     <string name="onboarding_continue">Doorgaan</string>
-    <string name="onboarding_skip">Nu overslaan</string>
+    <string name="onboarding_not_now">Niet nu</string>
+    <string name="onboarding_get_started">Aan de slag</string>
     <string name="onboarding_allow">Toestaan</string>
     <string name="onboarding_open_settings">Instellingen openen</string>
-    <string name="onboarding_permission_granted">Verleend</string>
     <string name="onboarding_finish">Mijn galerij openen</string>
-    <string name="onboarding_recommended">Aanbevolen</string>
 
     <string name="onboarding_welcome_title">Welkom bij Photos for Proton</string>
     <string name="onboarding_welcome_subtitle">Je foto\'s en video\'s, end-to-end versleuteld op Proton Drive. Stel een paar voorkeuren in zodat de app past bij hoe jij hem wilt gebruiken.</string>
@@ -18,9 +17,9 @@
     <string name="onboarding_backup_title">Kies wat je wilt back-uppen</string>
     <string name="onboarding_backup_subtitle">Je kunt dit altijd wijzigen in Instellingen.</string>
     <string name="onboarding_backup_everything">Alles back-uppen</string>
-    <string name="onboarding_backup_everything_desc">Alle foto\'s en video\'s op je apparaat, minus de mappen die je later uitsluit.</string>
+    <string name="onboarding_backup_everything_desc">Alle foto\'s en video\'s op dit apparaat. Op het volgende scherm kun je mappen uitsluiten.</string>
     <string name="onboarding_backup_folders">Specifieke mappen kiezen</string>
-    <string name="onboarding_backup_folders_desc">Kies in Instellingen welke mappen je wilt back-uppen. Er wordt niets geüpload tot je kiest.</string>
+    <string name="onboarding_backup_folders_desc">Alleen de mappen die je op het volgende scherm kiest.</string>
     <string name="onboarding_backup_nothing">Voorlopig niets</string>
     <string name="onboarding_backup_nothing_desc">Bekijk wat al op Proton Drive staat zonder nieuwe foto\'s te back-uppen.</string>
 
@@ -40,7 +39,7 @@
     <string name="onboarding_photos_subtitle">Leestoegang tot je foto\'s en video\'s is nodig om ze te versleutelen en naar Drive te back-uppen.</string>
 
     <string name="onboarding_manage_media_title">Media beheren</string>
-    <string name="onboarding_manage_media_subtitle">Sterk aanbevolen. Hiermee kan de app foto\'s en video\'s op je apparaat bewerken, verwijderen en hernoemen zonder telkens een systeemvenster ter bevestiging. Gebruikt voor bewerken in de app, terug opslaan op apparaat, de prullenbakflow en Verwijderen na back-up. Tik om de systeeminstellingen te openen.</string>
+    <string name="onboarding_manage_media_subtitle">Sterk aanbevolen. De app kan foto\'s op dit apparaat bewerken, verwijderen en hernoemen zonder elke keer om bevestiging te vragen.</string>
     <string name="onboarding_folders_include_title">Mappen om te back-uppen</string>
     <string name="onboarding_folders_include_subtitle">Kies welke mappen naar Drive geüpload moeten worden. Items in andere mappen blijven alleen op dit apparaat.</string>
     <string name="onboarding_folders_exclude_title">Mappen om over te slaan</string>
@@ -53,7 +52,6 @@
 
     <string name="onboarding_about_title">Onafhankelijke externe client</string>
     <string name="onboarding_about_subtitle">Gemaakt door één ontwikkelaar. Niet verbonden met Proton AG. Broncode beschikbaar, GPL-gelicentieerd, geen eigen telemetrie.</string>
-    <string name="onboarding_about_author_subtitle">Persoonlijke site van de ontwikkelaar.</string>
     <string name="onboarding_about_github_subtitle">Volledige broncode op GitHub.</string>
 
     <string name="onboarding_appearance_title">Maak het je eigen</string>
@@ -66,7 +64,15 @@
     <string name="onboarding_lock_timeout_label">Opnieuw vergrendelen na</string>
 
     <string name="onboarding_done_title">Je bent helemaal klaar</string>
-    <string name="onboarding_done_subtitle">Je instellingen zijn opgeslagen. Alles hier kun je later aanpassen op de pagina Instellingen.</string>
+    <string name="onboarding_done_subtitle">Dit wordt ingesteld. Je kunt alles later wijzigen in Instellingen.</string>
+    <string name="onboarding_done_backup_everything">Back-up: alle foto\'s en video\'s</string>
+    <plurals name="onboarding_done_backup_folders">
+        <item quantity="one">Back-up: %d map</item>
+        <item quantity="other">Back-up: %d mappen</item>
+    </plurals>
+    <string name="onboarding_done_backup_nothing">Back-up: voorlopig uit</string>
+    <string name="onboarding_done_ml">Download na de installatie: %s</string>
+    <string name="onboarding_done_lock">App-vergrendeling: aan</string>
 
     <!-- Auth / Sign-in landing -->
     <string name="sign_in_subtitle">Privé, end-to-end versleutelde fotoback-up.</string>
@@ -81,17 +87,18 @@
     <string name="gallery_tab_photos">Foto\'s</string>
     <string name="gallery_tab_albums">Albums</string>
     <string name="gallery_tab_shared">Gedeeld</string>
-    <!-- Selection counter variants split by media type. The toolbar uses these instead of
-         gallery_selected_count when the selection contains a non-trivial mix, so the user
-         sees at a glance how many photos vs videos they're about to act on. -->
-    <string name="selection_photos_only">%d foto\'s</string>
-    <string name="selection_videos_only">%d video\'s</string>
-    <string name="selection_mixed">%1$d foto\'s, %2$d video\'s</string>
 
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Kon de afbeelding niet laden</string>
-    <string name="editor_saved_as_copy">Kopie opgeslagen in Photos for Proton</string>
+    <string name="editor_saved_as_copy">Opgeslagen als kopie</string>
+    <string name="editor_save_as_copy">Opslaan als kopie</string>
+    <string name="editor_replace_original">Origineel vervangen</string>
+    <string name="editor_replaced">Het origineel is vervangen</string>
+    <string name="editor_replace_kept_title">Origineel behouden</string>
+    <string name="editor_replace_kept_original">Opgeslagen als kopie. Het origineel is behouden omdat de kopie niet aan elk album kon worden toegevoegd.</string>
+    <string name="editor_replace_kept_not_replaced">Opgeslagen als kopie. Het origineel is bewaard omdat het niet kon worden vervangen.</string>
+    <string name="editor_video_replace_coerced_to_copy">Dit videoformaat kan niet worden vervangen. De bewerking is opgeslagen als MP4-kopie en het origineel is behouden.</string>
     <string name="editor_external_load_error">Kon dat bestand niet openen</string>
     <string name="editor_saved_as_copy_toast">Origineel is alleen-lezen, als kopie opgeslagen in je galerij</string>
     <string name="editor_overwrite_coerced_to_copy">Dit bestandsformaat kan niet direct worden overschreven. Het origineel is behouden en de bewerking is opgeslagen als een nieuwe JPEG-kopie.</string>
@@ -99,6 +106,8 @@
     <string name="editor_error_not_signed_in">Je bent niet aangemeld</string>
     <string name="editor_error_download_failed">Kon de afbeelding niet downloaden</string>
     <string name="editor_error_decode_failed">Kon de afbeelding niet decoderen</string>
+    <string name="editor_error_raw_unsupported">RAW-foto\'s van een camera kunnen niet worden bewerkt.</string>
+    <string name="viewer_full_size_unavailable">Volledige grootte niet te tonen</string>
     <string name="editor_error_low_memory">Onvoldoende geheugen om dit te verwerken. Sluit andere apps of gebruik een kleiner bestand.</string>
     <string name="editor_auto_fix">Auto-correctie</string>
     <string name="editor_crop_free">Vrij</string>
@@ -120,6 +129,7 @@
         <item quantity="one">%1$d verborgen foto heeft haar bestand nog in de telefoongalerij, waar andere apps het zien.</item>
         <item quantity="other">%1$d verborgen foto\'s hebben hun bestanden nog in de telefoongalerij, waar andere apps ze zien.</item>
     </plurals>
+    <string name="hidden_password_tip">Stel een wachtwoord in, zodat foto\'s die alleen op deze telefoon verborgen zijn beschermd blijven als Proton je afmeldt.</string>
     <string name="hidden_folders_section">Verborgen mappen</string>
     <string name="hidden_cloud_photos_section">Verborgen cloudfoto\'s</string>
     <string name="hidden_photos_auth_prompt">Verifieer je identiteit om je verborgen foto\'s te bekijken</string>
@@ -137,27 +147,67 @@
     <string name="share_preparing">Voorbereiden…</string>
     <string name="share_viewer_sheet_title">Foto delen</string>
     <string name="share_send_to_app">Naar andere app sturen</string>
+    <string name="share_zip">Verzenden als ZIP</string>
+    <string name="zip_plain">Zonder wachtwoord</string>
+    <string name="zip_plain_desc">Opent met elke ZIP-app.</string>
+    <string name="zip_locked">Met wachtwoord</string>
+    <string name="zip_locked_desc">Versleuteld met AES-256. Opent met 7-Zip of een andere app die met AES versleutelde ZIP-bestanden leest.</string>
+    <string name="zip_password">Wachtwoord</string>
+    <string name="zip_repeat">Herhaal het wachtwoord</string>
+    <string name="zip_not_stored">De app bewaart het wachtwoord niet. Zonder wachtwoord gaat de ZIP niet open.</string>
+    <string name="zip_empty">Typ een wachtwoord.</string>
+    <string name="zip_ascii">Gebruik alleen letters zonder accenten, cijfers, spaties en gangbare tekens: met een ander wachtwoord kan 7-Zip de ZIP niet openen.</string>
+    <string name="zip_mismatch">De twee wachtwoorden komen niet overeen.</string>
+    <string name="zip_continue">Doorgaan</string>
+    <string name="zip_progress">Opslaan als ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Gestopt. De onvoltooide ZIP is verwijderd.</string>
+    <string name="zip_failed">De ZIP kon niet worden gemaakt. Controleer de vrije ruimte.</string>
+    <string name="zip_no_space">Niet genoeg vrije ruimte voor de ZIP: er is ongeveer %1$s nodig en %2$s is vrij.</string>
+    <string name="zip_large">De ZIP wordt ongeveer %1$s. Sommige apps kunnen zo\'n groot bestand niet verzenden.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">%d verborgen item is weggelaten</item>
+        <item quantity="other">%d verborgen items zijn weggelaten</item>
+    </plurals>
     <string name="share_with_people">Met mensen delen</string>
     <string name="share_with_people_desc">Aan een gedeeld album toevoegen</string>
     <string name="share_public_link">Openbare link</string>
-    <string name="share_create_link">Openbare link maken</string>
-    <string name="share_upload_create_link">Back-uppen &amp; link maken</string>
-    <string name="share_link_busy">Even geduld…</string>
+    <string name="share_link_busy">Bezig…</string>
     <string name="share_copy_link">Link kopiëren</string>
     <string name="share_remove_link">Link verwijderen</string>
     <string name="share_link_copied">Link gekopieerd</string>
     <string name="share_public_link_desc">Iedereen met de link kan deze bekijken</string>
     <string name="share_manage_link_title">Openbare link</string>
-    <string name="share_manage_link_explainer">Maak een link die iedereen kan openen om deze foto te bekijken. Je kunt op elk moment een wachtwoord toevoegen of de link verwijderen.</string>
-    <string name="share_require_password">Wachtwoord vereisen</string>
-    <string name="share_require_password_desc">Ontvangers moeten dit invoeren om de link te openen</string>
-    <string name="share_password_hint">Voer een wachtwoord in</string>
-    <string name="share_set_password">Wachtwoord instellen</string>
-    <string name="share_update_password">Bijwerken</string>
     <string name="share_password_set">Wachtwoord bijgewerkt</string>
     <string name="share_password_removed">Wachtwoord verwijderd</string>
     <string name="share_password_failed">Kon het wachtwoord niet bijwerken</string>
     <string name="share_retry">Opnieuw proberen</string>
+    <string name="share_e2e">Delen is end-to-end versleuteld</string>
+    <string name="share_link_active">Actief</string>
+    <string name="share_link_inactive">Niet actief</string>
+    <string name="share_link_anyone">Iedereen op internet met de link</string>
+    <string name="share_link_role_view">Kan bekijken</string>
+    <string name="share_link_role_edit">Kan bewerken</string>
+    <string name="share_password_label">Wachtwoord</string>
+    <string name="share_password_on">Nodig om te openen</string>
+    <string name="share_password_none">Niet ingesteld</string>
+    <string name="share_password_placeholder">Nieuw wachtwoord</string>
+    <string name="share_password_too_long">Een wachtwoord mag hoogstens 50 tekens hebben.</string>
+    <string name="share_expiry_label">Verloopt</string>
+    <string name="share_expiry_never">Nooit</string>
+    <string name="share_expiry_range">Kies een dag van morgen tot 90 dagen vooruit.</string>
+    <string name="share_action_remove">Verwijderen</string>
+    <string name="share_action_change">Wijzigen</string>
+    <string name="share_action_add">Toevoegen</string>
+    <string name="share_action_set">Instellen</string>
+    <string name="share_action_save">Opslaan</string>
+    <string name="share_copied">Gekopieerd</string>
+    <string name="share_link_update_failed">Kon het delen niet bijwerken</string>
+    <string name="share_album_invite_only">Albums worden gedeeld via een uitnodiging, niet via een openbare link.</string>
+    <string name="share_remove_link_title">Link verwijderen?</string>
+    <string name="share_remove_link_message">De link werkt niet meer voor iedereen die hem heeft. Mensen die per e-mail zijn uitgenodigd, houden hun toegang.</string>
+    <string name="share_replace_link_title">Link vervangen?</string>
+    <string name="share_replace_link_message">Deze link is te oud om te wijzigen, dus bij het opslaan wordt hij vervangen door een nieuwe op een ander adres. De oude link werkt niet meer voor iedereen die hem heeft en het wachtwoord ervan vervalt. De nieuwe link komt op je klembord.</string>
+    <string name="share_replace_link_confirm">Link vervangen</string>
     <string name="share_link_local_only_note">Maak eerst een back-up van deze foto om hem via een openbare link te delen.</string>
     <string name="share_link_failed">Kon de openbare link niet maken</string>
     <string name="gallery_download_selected">Selectie downloaden</string>
@@ -223,6 +273,7 @@
     <!-- Sync progress (Settings card) -->
     <string name="sync_progress_completed">%1$d%% voltooid</string>
     <string name="sync_progress_x_of_n">%1$d van %2$d</string>
+    <string name="sync_progress_failed">Mislukt: %1$d</string>
     <string name="sync_progress_show_files">Bestanden tonen</string>
     <string name="sync_progress_hide_files">Bestanden verbergen</string>
     <!-- Delete after backup consent notification -->
@@ -262,6 +313,10 @@
     <string name="model_download_progress">%1$s van %2$s</string>
     <string name="model_download_preparing">Voorbereiden…</string>
     <string name="model_download_stop">Stoppen</string>
+    <string name="ml_sync_channel_name">Gezichts- en zoekgegevens</string>
+    <string name="ml_sync_channel_desc">Toont de voortgang tijdens het opslaan van gezichts- en zoekgegevens naar Proton Drive of het herstellen ervan.</string>
+    <string name="ml_sync_save_title">Gezichts- en zoekgegevens worden opgeslagen in Drive…</string>
+    <string name="ml_sync_restore_title">Gezichts- en zoekgegevens worden hersteld uit Drive…</string>
 
     <!-- Delete bottom sheet -->
     <string name="delete_album_container_warning">Hiermee verwijder je het album, maar je foto\'s blijven in Proton Drive.</string>
@@ -281,6 +336,8 @@
 
     <!-- Settings -->
     <string name="settings_title">Instellingen</string>
+    <string name="settings_more_title">Meer instellingen</string>
+    <string name="settings_more_desc">Machine learning, privacy, meldingen en help</string>
     <string name="settings_search_hint">Instellingen zoeken</string>
     <string name="settings_search_no_results">Geen overeenkomende instellingen</string>
     <string name="settings_sync_wifi_only">Alleen synchroniseren via wifi</string>
@@ -293,7 +350,7 @@
     <string name="settings_free_up_interval_1_month">1 maand</string>
     <string name="settings_free_up_auto_section">Automatisch vrijmaken</string>
     <string name="settings_free_up_auto">Automatisch ruimte vrijmaken</string>
-    <string name="settings_free_up_auto_desc">Verwijdert de apparaatkopie van foto\'s die langer dan de gekozen tijd geback-upt zijn. Alleen foto\'s die deze app heeft geüpload en in Drive bevestigd zijn worden verwijderd, en de Drive-kopie blijft intact.</string>
+    <string name="settings_free_up_auto_desc">Verwijdert de apparaatkopie van foto\'s die langer dan de gekozen tijd geback-upt zijn. Alleen foto\'s die deze app heeft geüpload en in Drive bevestigd zijn worden verwijderd. Staat comprimeren bij uploaden aan, dan blijft in Drive alleen de gecomprimeerde kopie over.</string>
     <string name="settings_free_up_interval">Op apparaat houden gedurende</string>
     <string name="settings_free_up_interval_desc">Hoe lang een foto na de back-up op dit apparaat blijft.</string>
     <string name="settings_account_section">Account</string>
@@ -301,12 +358,41 @@
     <string name="settings_sign_out">Afmelden</string>
     <string name="settings_sign_out_desc">Beëindig deze sessie op dit apparaat.</string>
     <string name="sign_out_dialog_title">Afmelden?</string>
-    <string name="sign_out_dialog_message">Bij afmelden worden deze gegevens op dit apparaat verwijderd en niet hersteld wanneer je opnieuw inlogt (exporteer ze eerst als je ze nodig hebt):</string>
+    <string name="sign_out_dialog_message">Bij afmelden worden deze gegevens op dit apparaat verwijderd en niet hersteld wanneer je opnieuw inlogt:</string>
     <string name="sign_out_dialog_item_faces">Personen met een naam en gezichtsgegevens</string>
     <string name="sign_out_dialog_item_day_notes">Kalendernotities</string>
     <string name="sign_out_dialog_item_vault">Verborgen foto\'s</string>
     <string name="sign_out_dialog_confirm">Afmelden</string>
     <string name="sign_out_dialog_cancel">Annuleren</string>
+    <string name="sign_out_vault_heading">Verborgen foto\'s zonder kopie in Drive</string>
+    <string name="sign_out_vault_move">Naar de galerij verplaatsen</string>
+    <string name="sign_out_vault_move_desc">Ze komen in de map %1$s en blijven op deze telefoon.</string>
+    <string name="sign_out_vault_delete">Verwijderen</string>
+    <string name="sign_out_vault_delete_desc">Er bestaat geen andere kopie, dus ze zijn voorgoed weg.</string>
+    <string name="settings_vault_password">Verborgen foto\'s beschermen bij afmelden</string>
+    <string name="settings_vault_password_desc">Uit. Als je zonder waarschuwing wordt afgemeld, komen verborgen foto\'s zonder kopie in Drive in de map %1$s van je galerij. Stel een wachtwoord in om ze in plaats daarvan in een beveiligde zip op te slaan.</string>
+    <string name="settings_vault_password_on_desc">Aan. Als je zonder waarschuwing wordt afgemeld, komen verborgen foto\'s zonder kopie in Drive in een met een wachtwoord beveiligde zip.</string>
+    <string name="vault_password_title">Wachtwoord voor verborgen foto\'s</string>
+    <string name="vault_password_warning">Met een wachtwoord worden verborgen foto\'s zonder kopie in Drive, als je zonder waarschuwing wordt afgemeld, opgeslagen in een met een wachtwoord beveiligde zip in Downloads in plaats van in de galerij. Een kwijtgeraakt wachtwoord kan niet worden hersteld.</string>
+    <string name="vault_password_field">Wachtwoord</string>
+    <string name="vault_password_repeat">Herhaal wachtwoord</string>
+    <string name="vault_password_too_short">Gebruik minstens %1$d tekens.</string>
+    <string name="vault_password_mismatch">De wachtwoorden komen niet overeen.</string>
+    <string name="vault_password_save">Opslaan</string>
+    <string name="vault_password_remove">Wachtwoord verwijderen</string>
+    <string name="vault_password_change">Wachtwoord wijzigen</string>
+    <string name="vault_password_current">Huidig wachtwoord</string>
+    <string name="vault_password_wrong">Dat is niet het huidige wachtwoord.</string>
+    <string name="vault_password_new">Nieuw wachtwoord</string>
+    <string name="vault_password_remove_title">Wachtwoord verwijderen?</string>
+    <string name="vault_password_remove_body">Er wordt niets verwijderd. Als je zonder waarschuwing wordt afgemeld, komen verborgen foto\'s zonder kopie in Drive weer in de map %1$s van je galerij. Zips die al in Downloads staan, houden hun wachtwoord.</string>
+    <string name="vault_password_forgot">Wachtwoord vergeten?</string>
+    <string name="vault_password_toast_set">Wachtwoord ingesteld</string>
+    <string name="vault_password_toast_changed">Wachtwoord gewijzigd</string>
+    <string name="vault_password_toast_removed">Wachtwoord verwijderd</string>
+    <string name="vault_rescue_zip_text">Je verborgen foto\'s zonder kopie in Drive zijn opgeslagen in de met een wachtwoord beveiligde zip %1$s in je map Downloads, zodat er geen verloren gaat.</string>
+    <string name="sign_out_vault_move_zip">In een beveiligde zip opslaan</string>
+    <string name="sign_out_vault_move_zip_desc">Ze komen in een met een wachtwoord beveiligde zip in de map Downloads en blijven op deze telefoon.</string>
     <string name="settings_account_storage">Drive-opslag</string>
     <string name="settings_account_links">Snelkoppelingen</string>
     <string name="settings_account_link_manage">Account beheren</string>
@@ -315,29 +401,28 @@
     <string name="settings_account_link_drive_web_desc">Bekijk je foto\'s en bestanden op drive.proton.me.</string>
     <string name="cancel">Annuleren</string>
     <string name="settings_language_system">Systeemstandaard</string>
-    <string name="settings_sync_wifi_desc">Synchronisatie pauzeren op mobiel netwerk</string>
     <string name="settings_fullres_wifi_only">Volle resolutie alleen via wifi</string>
     <string name="settings_fullres_wifi_only_desc">Download foto\'s en video\'s op volle resolutie uit de cloud alleen via wifi. Miniaturen laden altijd.</string>
     <string name="viewer_wifi_for_full_quality">Maak verbinding met wifi voor volle kwaliteit</string>
-    <string name="settings_sync_now_action">Synchroniseren →</string>
     <string name="settings_backup_folders">Back-upmappen</string>
     <string name="settings_backup_folders_desc">Kies welke mappen je wilt back-uppen</string>
     <!-- Sync settings reorganisation (v1.3.2): two grouped sections. -->
     <string name="settings_what_backed_up_section">Wat wordt geback-upt</string>
     <string name="settings_network_section">Netwerkgebruik</string>
     <string name="settings_continuous_backup">Doorlopende back-up</string>
-    <string name="settings_continuous_backup_desc">Foto\'s en video\'s worden binnen enkele seconden na de opname geüpload.</string>
     <string name="settings_backup_everything">Alles back-uppen</string>
-    <string name="settings_backup_everything_desc">Elke foto en video op dit apparaat automatisch uploaden.</string>
     <!-- Excluded folders feature (paired with backup-everything mode). -->
     <string name="settings_excluded_folders">Uitgesloten mappen</string>
     <string name="settings_excluded_folders_desc_none">Geen mappen uitgesloten</string>
     <string name="settings_excluded_folders_desc_singular">1 map uitgesloten</string>
     <string name="settings_excluded_folders_desc_count">%1$d mappen uitgesloten</string>
     <string name="settings_excluded_folders_title">Uitgesloten mappen</string>
-    <string name="settings_excluded_folders_intro">Foto\'s in deze mappen worden niet geback-upt, ook niet wanneer \"Alles back-uppen\" aanstaat. Reeds geüploade items blijven op Drive.</string>
+    <string name="settings_excluded_folders_intro">Mappen worden geback-upt zolang Back-up is aangevinkt. Vink Album aan om van een map ook een Drive-album te maken. Wat al op Drive staat, blijft daar.</string>
     <string name="settings_excluded_folders_empty">Geen mappen op dit apparaat gevonden</string>
+    <string name="settings_excluded_folders_section_backed_up">Geback-upt (%1$d)</string>
+    <string name="settings_excluded_folders_section_excluded">Uitgesloten (%1$d)</string>
     <string name="settings_excluded_folders_count_label">%1$d van %2$d mappen uitgesloten</string>
+    <string name="settings_excluded_albums_count_label">%1$d van %2$d albums uitgesloten</string>
     <string name="settings_excluded_folders_select_all">Alles uitsluiten</string>
     <string name="settings_excluded_folders_deselect_all">Alles opnemen</string>
     <!-- Album mirror -->
@@ -394,20 +479,19 @@
     <string name="settings_security">Beveiliging</string>
     <string name="settings_security_desc">App-vergrendeling, Verborgen foto\'s</string>
     <string name="settings_strip_metadata_upload">Metadata verwijderen bij uploaden</string>
-    <string name="settings_strip_metadata_upload_desc">Verwijdert locatie- en cameragegevens uit de geüploade kopie. De kopie op je telefoon behoudt ze, tenzij de lokale spiegel hieronder aanstaat. Voeg camera-, tijdstempel- en softwarevelden toe onder Aanpassen.</string>
     <string name="settings_mirror_strip_local">Wijzigingen spiegelen naar lokale bestanden</string>
     <string name="settings_mirror_strip_local_desc">Verwijdert die gegevens ook uit de kopie op je telefoon, zodat de geback-upte kopie en het lokale bestand identiek blijven. Vereist toegang tot alle bestanden en wijzigt je originele bestanden.</string>
     <string name="settings_mirror_compress_local">Ook het lokale bestand comprimeren</string>
     <string name="settings_mirror_compress_local_desc">Vervangt ook de kopie op je telefoon door de lichtere versie. Vereist toegang tot alle bestanden; het originele bestand op volle kwaliteit wordt overschreven.</string>
+    <string name="settings_compress_original_note">Het origineel in volle kwaliteit staat alleen op deze telefoon. Zodra het van de telefoon verdwijnt, door ruimte vrij te maken of na de back-up te verwijderen, blijft in Drive alleen de gecomprimeerde kopie over.</string>
     <string name="onboarding_mirror_title">Lokale kopieën gelijktrekken</string>
     <string name="onboarding_mirror_subtitle">Pas dezelfde wijzigingen toe op de originelen op je apparaat</string>
     <string name="onboarding_mirror_toggle">Wijzigingen spiegelen naar lokale bestanden</string>
     <string name="onboarding_mirror_toggle_desc">Pas bij het uploaden dezelfde metadata- en bestandsnaamwijzigingen toe op het origineel op het apparaat, zodat het lokale bestand en de geüploade kopie identiek blijven. Dit wijzigt je originele bestanden.</string>
     <string name="onboarding_mirror_grant">Toegang tot alle bestanden toestaan</string>
     <string name="settings_rename_on_upload">Hernoemen naar opnamedatum bij uploaden</string>
-    <string name="settings_rename_on_upload_desc">Benoemt de geüploade kopie naar de opnamedatum en -tijd uit de metadata van de foto of video. Bestanden op je telefoon behouden hun naam.</string>
     <string name="settings_delete_after_backup">Apparaatbestand verwijderen na back-up</string>
-    <string name="settings_delete_after_backup_desc">Verwijdert de lokale kopie van je apparaat zodra Drive de upload heeft. Op Android 11+ gaat die eerst naar de apparaatprullenbak, waar je hem nog ongeveer een maand kunt herstellen.</string>
+    <string name="settings_delete_after_backup_desc">Verwijdert de lokale kopie van je apparaat zodra Drive de upload heeft. Op Android 11+ gaat die eerst naar de apparaatprullenbak, waar je hem nog ongeveer een maand kunt herstellen. Staat comprimeren bij uploaden aan, dan blijft in Drive alleen de gecomprimeerde kopie over.</string>
     <string name="settings_strip_gps">GPS-locatie verwijderen</string>
     <string name="settings_strip_gps_desc">GPS-coördinaten en locatiegegevens verwijderen</string>
     <string name="settings_strip_camera">Camera-info verwijderen</string>
@@ -418,21 +502,23 @@
     <string name="settings_strip_software_desc">Software-, opmerking-, maker- en copyrightvelden verwijderen</string>
     <string name="settings_strip_authorship">Maker en copyright verwijderen</string>
     <string name="settings_strip_share">Metadata verwijderen bij delen</string>
-    <string name="settings_strip_share_title">Metadata bij delen</string>
     <string name="settings_strip_share_desc">Verwijdert de geselecteerde velden alleen uit de gedeelde kopie, nooit uit je origineel. Bij video\'s wordt alleen de locatie verwijderd.</string>
+    <string name="settings_external_picker">Andere apps hier foto\'s laten kiezen</string>
+    <string name="settings_external_picker_desc">Toont deze app waar andere apps je een foto laten kiezen. Alleen de foto\'s die je kiest worden doorgegeven, nooit een verborgen foto, en de app-vergrendeling vraagt nog steeds eerst.</string>
+    <string name="picker_title_one">Kies een foto</string>
+    <string name="picker_title_many">Kies foto\'s</string>
+    <string name="picker_prepare_failed">De foto kon niet worden voorbereid. Probeer het opnieuw.</string>
+    <string name="picker_only_photos">Deze app vraagt alleen om foto\'s.</string>
+    <string name="picker_only_videos">Deze app vraagt alleen om video\'s.</string>
+    <string name="picker_hidden_not_handed">Verborgen foto\'s worden niet aan andere apps doorgegeven.</string>
     <string name="settings_strip_format_note">Sommige formaten, zoals HEIC, kunnen geen metadatawijzigingen opslaan. Wanneer het verwijderen van metadata aanstaat, wordt de geüploade kopie van een dergelijke foto naar JPEG omgezet zodat de geselecteerde gegevens echt worden verwijderd. De foto op je apparaat blijft ongewijzigd.</string>
-    <string name="settings_compress_upload_desc">Uploadt een lichtere versie om ruimte te besparen. De kopie op je telefoon blijft op volle kwaliteit, tenzij de lokale spiegel hieronder aanstaat.</string>
     <string name="settings_compress_photos">Foto\'s comprimeren</string>
     <string name="settings_compress_videos">Video\'s comprimeren</string>
-    <string name="settings_compress_videos_desc">Zet video\'s vóór het uploaden om naar een kleiner formaat. Het origineel op je apparaat wordt nooit gewijzigd.</string>
-    <string name="settings_compress_tier_light">Licht</string>
+    <string name="settings_compress_hdr_photos">Ook HDR-foto\'s comprimeren</string>
     <string name="settings_compress_tier_light_desc">Nauwelijks zichtbaar kwaliteitsverlies, bescheiden ruimtebesparing</string>
-    <string name="settings_compress_tier_balanced">Gebalanceerd</string>
     <string name="settings_compress_tier_balanced_desc">Goede kwaliteit met een flinke ruimtebesparing</string>
-    <string name="settings_compress_tier_space_saver">Ruimtebesparend</string>
     <string name="settings_compress_tier_space_saver_desc">Kleinste uploads, zichtbaarder kwaliteitsverlies</string>
     <string name="settings_app_lock">App-vergrendeling</string>
-    <string name="settings_app_lock_desc">Biometrie of pincode vereisen bij het openen van de app</string>
     <string name="settings_app_lock_timeout">Vergrendelen na</string>
     <string name="settings_app_lock_timeout_desc">De app opnieuw vergrendelen na zoveel tijd op de achtergrond</string>
     <string name="settings_app_lock_timeout_immediate">Direct</string>
@@ -445,7 +531,6 @@
     <string name="settings_app_lock_timeout_15min">15 minuten</string>
     <string name="settings_app_lock_timeout_1h">1 uur</string>
     <string name="settings_clear_cache_on_close">Cache wissen bij sluiten van app</string>
-    <string name="settings_clear_cache_on_close_desc">Wis lokale kopieën van bekeken cloudfoto\'s wanneer de app naar de achtergrond gaat. Worden bij de volgende keer openen opnieuw gedownload.</string>
     <string name="settings_screenshot_overlay">Snelacties voor schermafbeeldingen</string>
     <string name="settings_screenshot_overlay_desc">Toont een kleine actiebalk over een nieuwe schermafbeelding, zodat je die kunt bewerken, delen, naar Drive uploaden of er een link van maken. Op sommige telefoons kan de ingebouwde schermafbeeldingsbalk niet worden uitgeschakeld, dus kunnen ze allebei verschijnen.</string>
     <string name="screenshot_overlay_channel_desc">De melding die wordt getoond terwijl de snelle acties voor schermafbeeldingen actief zijn.</string>
@@ -470,18 +555,11 @@
     <string name="settings_timeline_section_layout">Indeling</string>
     <string name="settings_timeline_section_display">Weergave</string>
     <string name="settings_show_scroll_date">Datum tonen tijdens scrollen</string>
-    <string name="settings_show_scroll_date_desc">Tijdens het scrollen verschijnt een zwevend label met maand en jaar boven de tijdlijn, zodat je altijd een tijdsaanduiding hebt.</string>
     <string name="settings_reverse_timeline">Tijdlijnvolgorde omkeren</string>
-    <string name="settings_reverse_timeline_desc">Toon de oudste foto\'s bovenaan en de nieuwste onderaan. De tijdlijn opent bij je nieuwste foto\'s.</string>
     <string name="settings_mosaic_grid">Mozaïekraster</string>
-    <string name="settings_mosaic_grid_desc">Plaats de tijdlijn als een verspringend mozaïek waarbij elke foto zijn eigen vorm behoudt, zodat staande foto\'s hoger lijken.</string>
     <string name="settings_seamless_grid">Rand tot rand</string>
-    <string name="settings_seamless_grid_desc">Dichter raster met vierkante hoeken en miniaturen die tot aan de schermrand reiken.</string>
-    <string name="timeline_filter_subtitle">Kies wat je wilt verbergen uit je hoofdtijdlijn met foto\'s. Verborgen foto\'s blijven op je apparaat en worden verder geback-upt.</string>
     <string name="timeline_filter_categories_header">Categoriebalk</string>
     <string name="timeline_filter_layout_desc">Geldt voor alle fotorasters</string>
-    <string name="timeline_filter_reorder_hint">Gebruik de pijlen om de volgorde van de categoriebalk boven je Foto\'s-tijdlijn in te stellen.</string>
-    <string name="timeline_filter_per_album_hint">Verberg afzonderlijke albums uit de tijdlijn. De schakelaar hierboven verbergt ze allemaal tegelijk.</string>
     <string name="timeline_filter_hidden_album">Verborgen album</string>
     <string name="timeline_filter_albums_header">Drive-albums</string>
     <string name="timeline_filter_more_settings">Meer instellingen</string>
@@ -490,11 +568,16 @@
     <string name="settings_telemetry_on">Aan</string>
     <string name="settings_telemetry_off">Uit</string>
     <string name="settings_telemetry_checking">Controleren…</string>
-    <string name="settings_privacy_map_tiles_note">De achtergrondtegels van de kaart komen van OpenStreetMap, dus hun servers zien je IP-adres en het kaartgebied dat je bekijkt. Je foto\'s en hun locaties worden nooit verstuurd.</string>
     <string name="settings_hidden_photos">Verborgen foto\'s</string>
     <string name="settings_hidden_photos_desc">Foto\'s verborgen uit de hoofdgalerij, ontgrendeld met je apparaatbiometrie of pincode</string>
     <string name="settings_appearance">Weergave &amp; taal</string>
-    <string name="settings_appearance_desc">Thema, palet, app-taal</string>
+    <string name="settings_appearance_desc">Thema, taal, tijdlijn en albums</string>
+    <string name="settings_section_look">Uiterlijk</string>
+    <string name="settings_section_library">Bibliotheek</string>
+    <string name="settings_viewer">Fotoweergave</string>
+    <string name="settings_viewer_long_press">Lang indrukken in de fotoweergave</string>
+    <string name="settings_viewer_long_press_menu">Menu openen</string>
+    <string name="settings_viewer_long_press_menu_desc">Hetzelfde menu als de drie puntjes in de bovenhoek</string>
     <string name="settings_landing_tab">Starttabblad</string>
     <string name="settings_landing_tab_desc">Welk tabblad opent bij het starten van de app</string>
     <string name="settings_strip_customize">Aanpassen wat wordt verwijderd</string>
@@ -503,13 +586,16 @@
     <string name="albums_empty_title">Nog geen albums</string>
     <string name="albums_empty_subtitle">Albums die in Drive zijn aangemaakt verschijnen hier</string>
     <string name="albums_empty_local">Geen mappen op dit apparaat</string>
+    <string name="cd_select_day">Deze dag selecteren</string>
     <string name="cd_select_month">Deze maand selecteren</string>
+    <string name="cd_select_year">Dit jaar selecteren</string>
     <string name="album_rename">Album hernoemen</string>
     <string name="albums_hide_album">Album verbergen</string>
     <string name="albums_reorder">Albums herschikken</string>
     <string name="album_rename_confirm">Hernoemen</string>
     <string name="album_remove_from_album">Uit album verwijderen</string>
     <string name="album_move_to_album">Naar album verplaatsen</string>
+    <string name="album_add_to_other_album">Toevoegen aan ander album</string>
     <string name="album_moved_to_album">Verplaatst naar \"%1$s\"</string>
     <string name="album_move_shared_copy_note">Foto\'s die aan een gedeeld album worden toegevoegd, worden naar de albumeigenaar gekopieerd.</string>
     <string name="op_moving_to_album">Naar album verplaatsen…</string>
@@ -550,13 +636,13 @@
     <string name="map_style_modern">Wereldkaart</string>
     <string name="map_style_modern_summary">Een moderne globe die je naar je plekken kunt draaien.</string>
     <string name="settings_amoled_black">Puur zwart (AMOLED)</string>
-    <string name="settings_amoled_black_summary">Gebruik echt zwarte achtergronden in de donkere modus om stroom te besparen op OLED-schermen.</string>
+    <string name="settings_liquid_glass">Vloeibaar glas</string>
+    <string name="settings_liquid_glass_desc">Menu\'s, paginakoppen, panelen en de knoppen van de fotoviewer vervagen wat eronder ligt.</string>
+    <string name="settings_seasonal_logo">Seizoenslogo</string>
+    <string name="settings_seasonal_logo_desc">Toont tijdens de feestdagen een feestelijk logo in de app</string>
     <string name="settings_tint_cloud">Cloudbadges in accentkleur</string>
-    <string name="settings_tint_cloud_summary">Gebruik de accentkleur voor de cloudbadges in plaats van groen.</string>
     <string name="settings_gif_autoplay_grid">Gifs afspelen in rasters</string>
-    <string name="settings_gif_autoplay_grid_summary">Animeer gifs in de tijdlijn, albums en apparaatmappen. Wanneer uit, wordt een stilstaand beeld getoond.</string>
     <string name="settings_gif_autoplay_covers">Gif-albumhoezen afspelen</string>
-    <string name="settings_gif_autoplay_covers_summary">Animeer een albumhoes als het een gif is, ook bij cloudalbums (de hoes wordt één keer gedownload).</string>
 
     <!-- Language -->
     <string name="language_en">English, English</string>
@@ -570,6 +656,7 @@
     <string name="language_sk">Slowaaks, Slovenčina</string>
     <string name="language_sl">Sloveens, Slovenščina</string>
     <string name="language_cs">Tsjechisch, Čeština</string>
+    <string name="language_tr">Turks, Türkçe</string>
     <string name="language_section">Weergavetaal</string>
 
     <!-- About -->
@@ -593,6 +680,7 @@
     <string name="about_lib_hilt">Afhankelijkheidsinjectie</string>
     <string name="about_lib_coil">Bibliotheek voor afbeeldingen laden</string>
     <string name="about_lib_room">Lokale database</string>
+    <string name="about_lib_sqlcipher">Databaseversleuteling, gelicentieerd onder BSD 3-clause</string>
     <string name="about_lib_gopenpgp">OpenPGP-implementatie</string>
     <string name="about_lib_geonames">Dataset met plaatsnamen, gelicentieerd onder CC BY 4.0</string>
     <string name="about_lib_osmdroid">Kaartweergave, gelicentieerd onder Apache 2.0</string>
@@ -603,6 +691,10 @@
     <string name="albums_create_album">Album maken</string>
     <string name="albums_create_album_hint">Albumnaam</string>
     <string name="albums_no_photos">Geen foto\'s in dit album</string>
+    <plurals name="albums_photos_uploading">
+        <item quantity="one">%1$d foto wordt geüpload</item>
+        <item quantity="other">%1$d foto\'s worden geüpload</item>
+    </plurals>
     <string name="albums_download_all">Alles downloaden</string>
     <!-- Background album-download notification. -->
     <string name="album_download_channel_name">Albumdownloads</string>
@@ -616,7 +708,7 @@
     <string name="metadata_edit_notification_progress">%1$d van %2$d</string>
     <!-- Google Takeout import notification. -->
     <string name="import_channel_name">Foto-import</string>
-    <string name="import_channel_desc">Toont de voortgang tijdens het importeren van een Google Takeout-export naar Proton Drive.</string>
+    <string name="import_channel_desc">Toont de voortgang tijdens het importeren van foto\'s naar Proton Drive.</string>
     <string name="import_notification_title">Foto\'s worden geïmporteerd…</string>
     <string name="import_notification_progress">%1$d van %2$d</string>
     <string name="import_notification_done_title">Import voltooid</string>
@@ -626,16 +718,33 @@
     <string name="import_stage_progress">%1$d van %2$d</string>
     <!-- Google Takeout import screen. -->
     <string name="import_title">Foto\'s importeren</string>
-    <string name="import_row_desc">Breng een Google Photos- of Ente-export naar Proton Drive</string>
-    <string name="import_explainer">Importeer een Google Takeout- of Ente-export als .zip. Je foto\'s worden met hun oorspronkelijke datum en locatie geüpload naar Proton Drive.</string>
-    <string name="import_choose_zip">Takeout-.zip kiezen</string>
+    <string name="import_row_desc">Breng een Google Photos- of Ente-export, of elke zip met foto\'s, naar Proton Drive</string>
+    <string name="import_explainer">Importeer een Google Takeout- of Ente-export, of elke .zip of map met foto\'s, zoals een Dropbox-download. Je foto\'s worden met hun oorspronkelijke datum en locatie direct naar Proton Drive geüpload, zonder dat ze in je galerij komen.</string>
+    <string name="import_choose_zip">.zip kiezen</string>
+    <string name="import_choose_folder">Map kiezen</string>
     <string name="import_scanning">De export wordt gelezen…</string>
     <string name="import_progress_count">%1$d / %2$d</string>
     <string name="import_done_title">Import voltooid</string>
     <string name="import_done_summary">%1$d geïmporteerd, %2$d overgeslagen, %3$d mislukt</string>
     <string name="import_done_button">Klaar</string>
     <string name="import_failed_title">Import mislukt</string>
-    <string name="import_failed_msg">Er is iets misgegaan tijdens het importeren. Kies het bestand en probeer het opnieuw.</string>
+    <string name="import_failed_msg">Er is iets misgegaan tijdens het importeren. Kies de zip of map en probeer het opnieuw.</string>
+    <string name="import_reason_storage">Het apparaat heeft geen vrije opslagruimte meer.</string>
+    <string name="import_reason_source">De export kon niet worden gelezen vanaf de plek waar hij staat.</string>
+    <string name="import_reason_archive">De export lijkt beschadigd of onvolledig.</string>
+    <string name="import_reason_other">Er is iets misgegaan bij het lezen van de export.</string>
+    <string name="import_failed_hint_resume">Kies de zip of map opnieuw. Het gaat verder waar het gebleven was.</string>
+    <string name="import_failed_hint_archive">Probeer dat deel van de export opnieuw te downloaden.</string>
+    <string name="import_review_partial">%1$s Hieronder staat maar een deel van de export. Importeer deze foto\'s en kies de zip of map daarna opnieuw om de rest toe te voegen.</string>
+    <string name="import_review_cut_short">Deze zip is afgebroken: het einde ontbreekt, dus niet alle foto\'s zitten erin. Download hem opnieuw om de rest te krijgen.</string>
+    <plurals name="import_review_unreadable">
+        <item quantity="one">%1$d foto of video in de export kon niet worden gelezen en wordt overgeslagen.</item>
+        <item quantity="other">%1$d foto\'s of video\'s in de export konden niet worden gelezen en worden overgeslagen.</item>
+    </plurals>
+    <string name="import_scan_bytes">Export lezen: %1$s van %2$s</string>
+    <string name="import_scan_notification">Export lezen: %1$d%%</string>
+    <string name="import_resuming">Verder waar het gebleven was</string>
+    <string name="import_catchup_bytes">Verder waar het gebleven was: %1$s van %2$s</string>
     <!-- Import review queue. -->
     <string name="import_staging_title">Import wordt voorbereid</string>
     <string name="import_uploading_title">Foto\'s uploaden</string>
@@ -655,7 +764,7 @@
     <string name="import_review_detail_description">Beschrijving</string>
     <string name="import_review_detail_filename">Bestandsnaam</string>
     <string name="import_review_detail_source">Bron</string>
-    <string name="import_review_source">Google Photos- of Ente-export</string>
+    <string name="import_review_source">Import uit .zip of map</string>
     <!-- Recent imports history. -->
     <string name="import_history_title">Recente imports</string>
     <string name="import_history_row">%1$d geïmporteerd</string>
@@ -712,6 +821,8 @@
     <string name="share_all">Alle</string>
     <string name="share_shared_with_me">Met mij gedeeld</string>
     <string name="share_shared_by_me">Door mij gedeeld</string>
+    <string name="share_scope_with_me">Met mij</string>
+    <string name="share_scope_by_me">Door mij</string>
     <string name="share_filter_account">Filteren op account</string>
 
     <!-- Share sheet, redesigned to mirror the Drive web dialog -->
@@ -768,6 +879,8 @@
 
     <!-- Content filter sheet -->
     <string name="filter_title">Filter</string>
+    <string name="filter_quick_dates">Snelle datums</string>
+    <string name="filter_pick_date">Datum kiezen</string>
     <string name="filter_type_label">Type</string>
     <string name="filter_type_videos">Video\'s</string>
     <string name="filter_sync_label">Synchronisatiestatus</string>
@@ -785,10 +898,21 @@
 
     <!-- Search -->
     <string name="search_title">Zoeken</string>
-    <string name="search_placeholder">Zoeken op bestandsnaam</string>
-    <string name="search_placeholder_semantic">Foto\'s zoeken</string>
+    <string name="search_placeholder">Foto\'s zoeken</string>
     <string name="search_empty_idle">Typ een naam om te beginnen met zoeken</string>
     <string name="search_empty_no_results">Geen overeenkomsten</string>
+    <string name="search_rel_today">vandaag</string>
+    <string name="search_rel_yesterday">gisteren</string>
+    <string name="search_rel_this_month">deze maand</string>
+    <string name="search_rel_last_month">vorige maand|afgelopen maand|laatste maand</string>
+    <string name="search_rel_this_year">dit jaar</string>
+    <string name="search_rel_last_year">vorig jaar|afgelopen jaar|laatste jaar</string>
+    <string name="search_rel_this_week">deze week</string>
+    <string name="search_rel_last_week">vorige week|afgelopen week|laatste week</string>
+    <string name="search_ago_days"># dagen geleden|# dag geleden|een dag geleden</string>
+    <string name="search_ago_weeks"># weken geleden|# week geleden|een week geleden</string>
+    <string name="search_ago_months"># maanden geleden|# maand geleden|een maand geleden</string>
+    <string name="search_ago_years"># jaar geleden|een jaar geleden</string>
     <string name="search_section_on_this_day">Op deze dag</string>
     <string name="search_section_on_this_day_years">%1$d jaar geleden</string>
     <string name="search_section_on_this_day_years_plural">%1$d jaar geleden</string>
@@ -796,9 +920,6 @@
     <string name="search_section_recent">Recent</string>
     <string name="map_title">Kaart</string>
     <string name="map_vector_title">Wereldkaart</string>
-    <string name="map_card_title">Kaart</string>
-    <string name="map_card_subtitle_empty">Nog geen gelokaliseerde foto\'s</string>
-    <string name="map_card_calendar_subtitle">Je afbeeldingen in kalenderweergave</string>
     <string name="map_search_places">Plaatsen zoeken</string>
     <string name="places_title">Plaatsen</string>
     <string name="map_search_no_places">Nog geen plaatsen</string>
@@ -811,6 +932,8 @@
 
     <!-- Photo viewer slideshow controls -->
     <string name="viewer_play_slideshow">Diavoorstelling afspelen</string>
+    <string name="viewer_video_seek_seconds">%1$d s</string>
+    <string name="viewer_video_hold_speed">%1$s×</string>
     <string name="viewer_pause_slideshow">Diavoorstelling pauzeren</string>
 
     <!-- Widget -->
@@ -831,7 +954,10 @@
     <string name="widget_mode_cloud">Cloudfoto\'s</string>
     <string name="widget_mode_cloud_desc">Toon foto\'s uit je versleutelde cloudcache zonder ze aan andere apps bloot te stellen</string>
     <string name="widget_section_choose_cloud_photos">Cloudfoto\'s kiezen</string>
-    <string name="widget_cloud_photos_selected">%d cloudfoto\'s geselecteerd</string>
+    <plurals name="widget_cloud_photos_selected">
+        <item quantity="one">%d cloudfoto geselecteerd</item>
+        <item quantity="other">%d cloudfoto\'s geselecteerd</item>
+    </plurals>
     <string name="widget_no_cloud_photos">Nog geen cloudfoto\'s</string>
     <string name="widget_no_cloud_albums">Nog geen cloudalbums. Open de app om je albums te synchroniseren.</string>
     <string name="widget_interval_section">Foto wisselen elke</string>
@@ -841,7 +967,10 @@
     <string name="widget_interval_8hr">8 uur</string>
     <string name="widget_interval_1day">1 dag</string>
     <string name="widget_add_button">Widget toevoegen</string>
-    <string name="widget_photos_selected">%d foto\'s geselecteerd</string>
+    <plurals name="widget_photos_selected">
+        <item quantity="one">%d foto geselecteerd</item>
+        <item quantity="other">%d foto\'s geselecteerd</item>
+    </plurals>
     <string name="widget_no_photos">Geen foto\'s gevonden</string>
 
     <plurals name="delete_title_plural">
@@ -881,6 +1010,8 @@
     <!-- "On this day" memories card on the Photos tab. Shown above the grid when the user
          has photos taken on TODAY's calendar date (same month + day) in earlier years. -->
     <string name="gallery_on_this_day">Op deze dag</string>
+    <string name="settings_on_this_day_range">Dagen ervoor en erna</string>
+    <string name="settings_on_this_day_range_desc">0 toont alleen de dag zelf. 1 tot 3 voegen zoveel dagen ervoor en erna toe.</string>
     <plurals name="count_years_ago_plural">
         <item quantity="one">%1$d jaar geleden</item>
         <item quantity="other">%1$d jaar geleden</item>
@@ -889,6 +1020,27 @@
     <!-- Herinneringen-scherm -->
     <string name="memories_title">Collectie</string>
     <string name="memories_seasons">Seizoenen</string>
+    <string name="memories_themes">Thema\'s</string>
+    <string name="content_theme_food">Eten</string>
+    <string name="content_theme_pets">Huisdieren</string>
+    <string name="content_theme_animals">Dieren</string>
+    <string name="content_theme_beach">Strand</string>
+    <string name="content_theme_mountains">Bergen</string>
+    <string name="content_theme_nature">Natuur</string>
+    <string name="content_theme_flowers">Bloemen</string>
+    <string name="content_theme_city">Stad</string>
+    <string name="content_theme_night">Nacht</string>
+    <string name="content_theme_sunsets">Zonsondergangen</string>
+    <string name="content_theme_sky">Lucht</string>
+    <string name="content_theme_snow">Sneeuw</string>
+    <string name="content_theme_portraits">Portretten</string>
+    <string name="content_theme_group_photos">Groepsfoto\'s</string>
+    <string name="content_theme_celebrations">Feesten</string>
+    <string name="content_theme_sports">Sport</string>
+    <string name="content_theme_cars">Auto\'s</string>
+    <string name="content_theme_documents">Documenten</string>
+    <string name="content_theme_screenshots">Screenshots</string>
+    <string name="content_theme_drawings">Tekeningen</string>
     <string name="season_winter">Winter</string>
     <string name="season_spring">Lente</string>
     <string name="season_summer">Zomer</string>
@@ -899,6 +1051,7 @@
     <!-- Viewer overflow menu -->
     <string name="viewer_menu_more">Meer</string>
     <string name="viewer_menu_save_to_device">Opslaan op apparaat</string>
+    <string name="viewer_set_as">Instellen als</string>
     <string name="viewer_menu_details">Details</string>
     <string name="viewer_menu_delete">Verwijderen</string>
     <string name="hide_confirm_action">Verbergen</string>
@@ -908,17 +1061,18 @@
     <string name="cd_motion_photo">Bewegingsfoto</string>
     <string name="cd_panorama">Panorama</string>
     <string name="cd_play_motion_photo">Bewegingsfoto afspelen</string>
+    <string name="cd_video_play">Afspelen</string>
+    <string name="cd_video_pause">Pauzeren</string>
     <string name="cd_stop_motion_photo">Bewegingsfoto stoppen</string>
     <string name="cd_exit_panorama">Panorama verlaten</string>
     <string name="viewer_view_panorama">Panorama bekijken</string>
     <string name="viewer_exit_panorama">Sluiten</string>
     <string name="motion_photo_play_failed">Kon deze bewegingsfoto niet afspelen.</string>
-    <string name="viewer_video_play_failed">Deze video kan niet worden afgespeeld</string>
+    <string name="viewer_video_unplayable">Dit videoformaat kan hier niet worden afgespeeld. Download het en bekijk het in een andere speler.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Inkorten</string>
     <string name="video_editor_rotate">Draaien</string>
-    <string name="video_editor_save_copy">Opslaan als kopie</string>
     <string name="video_editor_crop">Bijsnijden</string>
     <string name="video_editor_audio">Muziek</string>
     <string name="video_editor_add_music">Muziek toevoegen</string>
@@ -950,19 +1104,6 @@
     <string name="editor_error_title">Editorfout</string>
     <string name="editor_error_title_video">Video-editorfout</string>
     <string name="editor_save_edits">Bewerkingen opslaan</string>
-    <string name="editor_save_as_new_copy">Opslaan als nieuwe kopie</string>
-    <string name="editor_save_sheet_cloud">Kies hoe je de bewerkte foto in je Drive opslaat.</string>
-    <string name="editor_save_sheet_synced">Kies hoe je de bewerkte foto opslaat. Geback-upte originelen blijven in Drive.</string>
-    <string name="editor_save_sheet_device">Kies hoe je de bewerkte foto op je apparaat opslaat.</string>
-    <string name="editor_save_sheet_cloud_video">Kies hoe de bewerking terugkomt in je Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Kies hoe je de bewerkte video opslaat. Geback-upte originelen blijven in Drive.</string>
-    <string name="editor_save_sheet_device_video">Kies hoe je de bewerkte video op je apparaat opslaat.</string>
-    <string name="editor_save_copy_subtitle_cloud">Wordt geüpload als nieuwe foto. Het origineel blijft in Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Wordt geüpload als nieuw bestand in Proton Drive. Het origineel blijft behouden.</string>
-    <string name="editor_save_copy_subtitle_synced">Maakt een nieuw bestand in je galerij EN uploadt een gekoppelde kopie naar Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Maakt een nieuw bestand in je galerij.</string>
-    <string name="editor_save_overwrite">Origineel overschrijven</string>
-    <string name="editor_save_overwrite_subtitle_device">Vervangt het origineel in je galerij.</string>
     <string name="editor_saving">Opslaan…</string>
     <string name="editor_please_wait">Even geduld…</string>
     <string name="editor_save_cancelled">Opslaan geannuleerd</string>
@@ -977,6 +1118,10 @@
     <string name="calendar_title">Kalender</string>
     <string name="calendar_search_placeholder">Zoeken op maand, jaar of beschrijving</string>
     <string name="calendar_search_cd">Kalender doorzoeken</string>
+    <string name="calendar_layout_month">Per maand</string>
+    <string name="calendar_layout_scroll">Alle maanden onder elkaar</string>
+    <string name="calendar_prev_month">Vorige maand</string>
+    <string name="calendar_next_month">Volgende maand</string>
     <string name="day_detail_description_hint">Een notitie over deze dag toevoegen</string>
     <string name="day_detail_edit_description_title">Beschrijving bewerken</string>
     <string name="day_detail_save">Opslaan</string>
@@ -990,7 +1135,6 @@
     <string name="update_downloading">Update wordt gedownload… %1$d%%</string>
     <string name="update_install_prompt">Download voltooid. Nu installeren?</string>
     <string name="update_check_settings_row">Controleren op updates</string>
-    <string name="update_check_settings_summary">Je hebt versie %1$s</string>
     <string name="update_no_update">Je hebt de nieuwste versie.</string>
     <string name="update_check_failed">Kon niet controleren op updates. Probeer het later opnieuw.</string>
     <string name="update_permission_required">Sta het installeren van onbekende apps toe in de systeeminstellingen om bij te werken.</string>
@@ -1001,7 +1145,6 @@
     <string name="cd_status_cloud_only">Alleen Proton Drive</string>
     <string name="cd_status_hidden_local">Verborgen op dit apparaat</string>
     <string name="cd_status_backed_up">Geback-upt</string>
-    <string name="cd_status_in_album">In dit album</string>
     <string name="cd_status_all_selected_in_album">Alle geselecteerde foto\'s zijn in dit album</string>
     <string name="cd_status_some_selected_in_album">%1$d van %2$d geselecteerde foto\'s zijn in dit album</string>
     <string name="cd_status_excluded">Uitgesloten</string>
@@ -1013,6 +1156,7 @@
     <string name="cd_editor_reset">Herstellen</string>
     <string name="cd_viewer_edit">Bewerken</string>
     <string name="cd_viewer_metadata_edit">Veld bewerken</string>
+    <string name="cd_viewer_open_map">Op de kaart tonen</string>
     <string name="cd_clear_search">Zoekopdracht wissen</string>
 
     <!-- Save shared album to my library -->
@@ -1046,6 +1190,13 @@
     <string name="device_folder_hide_card">Map verbergen</string>
     <string name="device_folder_hide_card_sub">Haalt de map weg uit Albums en verplaatst de foto\'s naar Verborgen foto\'s, uit de galerij van het apparaat, zodat andere apps ze niet meer tonen. Eventuele Proton Drive-kopieën blijven precies zoals ze zijn.</string>
     <string name="device_folder_unhide">Map zichtbaar maken</string>
+    <string name="device_folder_delete">Map verwijderen</string>
+    <string name="device_folder_delete_confirm_title">Deze map verwijderen?</string>
+    <plurals name="device_folder_delete_confirm_body">
+        <item quantity="one">%1$d foto of video in \"%2$s\" wordt van dit apparaat verwijderd.</item>
+        <item quantity="other">Alle %1$d foto\'s en video\'s in \"%2$s\" worden van dit apparaat verwijderd.</item>
+    </plurals>
+    <string name="device_folder_delete_no_trash">Deze Android-versie heeft geen prullenbak, dus verwijderen van dit apparaat is definitief.</string>
     <string name="sync_folders_add_dialog_title">Map toevoegen</string>
     <string name="sync_folders_add_row_title">Map toevoegen op naam</string>
     <string name="sync_folders_add_dialog_name_hint">Mapnaam</string>
@@ -1059,7 +1210,7 @@
     <string name="rename_sheet_option_local_subtitle">Werkt het bestand ter plaatse bij op je apparaat.</string>
     <string name="rename_sheet_option_copy_title">Opslaan als kopie</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Uploadt als een nieuwe foto. Het origineel blijft in Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Maakt een nieuw bestand aan in Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Maakt een nieuw bestand aan in de cameramap.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Maakt een tweede kopie aan in Verborgen foto\'s.</string>
     <string name="save_to_library_confirm_title">Opslaan in mijn bibliotheek</string>
     <string name="save_to_library_confirm_body_fmt">%1$d items worden naar je bibliotheek gekopieerd. Ze verschijnen in je Foto\'s zodra het kopiëren klaar is.</string>
@@ -1080,18 +1231,24 @@
     <string name="force_update_body">Deze versie wordt niet meer ondersteund. Werk bij om door te gaan.</string>
     <string name="force_update_action">Bijwerken</string>
     <string name="notifications_title">Meldingen</string>
-    <string name="notifications_subtitle">Kies welke meldingen de app mag tonen. Alles staat standaard aan.</string>
-    <string name="notifications_nav_desc">Kies welke meldingen je ziet</string>
     <string name="notifications_backup_status">Permanente back-upmelding</string>
     <string name="notifications_backup_status_desc">Toont de permanente melding terwijl de app op nieuwe foto\'s let. De back-up blijft werken en uploadmeldingen verschijnen ook als dit uit staat; nieuwe foto\'s worden alleen iets minder direct opgepikt.</string>
     <string name="notifications_album_download">Albumdownloads</string>
-    <string name="notifications_album_download_desc">Toont voortgang en een samenvatting wanneer je een album naar je apparaat downloadt.</string>
     <string name="notifications_delete_reminder">Herinnering verwijderen na back-up</string>
-    <string name="notifications_delete_reminder_desc">Herinner me na een back-up welke foto\'s veilig van dit apparaat kunnen worden verwijderd.</string>
     <string name="notifications_update_available">Nieuwe versie beschikbaar</string>
-    <string name="notifications_update_available_desc">Op de achtergrond naar een nieuwere versie zoeken en een melding sturen zodra er een uitkomt. Op wifi wordt de update vooraf gedownload, zodat installeren meteen gaat.</string>
     <string name="update_channel_name">App-updates</string>
     <string name="update_channel_desc">Meldt wanneer er een nieuwere versie van de app beschikbaar is.</string>
+    <string name="vault_rescue_channel_name">Meldingen over afmelden</string>
+    <string name="vault_rescue_channel_desc">Laat weten wat er na een afmelding met je verborgen foto\'s is gebeurd.</string>
+    <string name="vault_rescue_title">Je bent afgemeld</string>
+    <string name="vault_rescue_text">Je verborgen foto\'s zonder kopie in Drive zijn terug in de galerij gezet, in de map %1$s, zodat er geen verloren gaat.</string>
+    <string name="vault_rescue_kept_text">Je wachtwoord voor verborgen foto\'s kon niet worden gelezen, dus je verborgen foto\'s zonder kopie in Drive zijn in de app gebleven in plaats van onbeschermd naar de galerij te gaan. Open Verborgen foto\'s en voer het wachtwoord in om ze te zien.</string>
+    <string name="vault_signout_kept_title">Verborgen foto\'s in de app gebleven</string>
+    <string name="vault_signout_kept_text">Een deel van je verborgen foto\'s zonder kopie in Drive kon niet naar de galerij, dus die zijn in de app gebleven. Open Verborgen foto\'s om ze te zien.</string>
+    <string name="vault_rescue_partial_text">Een deel van je verborgen foto\'s zonder kopie in Drive is terug in de galerij gezet, in de map %1$s. De rest kon niet worden verplaatst en is in de app gebleven. Open Verborgen foto\'s om ze te zien.</string>
+    <string name="vault_rescue_not_moved_text">Je verborgen foto\'s zonder kopie in Drive konden niet terug naar de galerij, dus ze zijn in de app gebleven. Open Verborgen foto\'s om ze te zien.</string>
+    <string name="vault_rescue_zip_failed_text">Je verborgen foto\'s zonder kopie in Drive konden niet worden opgeslagen in een met een wachtwoord beveiligde zip in je map Downloads, dus ze zijn in de app gebleven. Open Verborgen foto\'s om ze te zien.</string>
+    <string name="vault_signout_kept_drive_text">Drive kon niet bevestigen dat het een deel van je verborgen foto\'s nog heeft, dus die zijn in de app gebleven en niet verwijderd. Na het inloggen verschijnen ze weer in Verborgen foto\'s.</string>
     <string name="update_notification_text">Tik om versie %1$s te installeren.</string>
     <string name="settings_backup_how_section">Hoe back-up verloopt</string>
     <string name="settings_theme_palette">Thema &amp; palet</string>
@@ -1105,13 +1262,62 @@
     <string name="albums_filter_sheet_title">Albumfilter</string>
     <string name="albums_filter_default_heading">Standaard bij openen</string>
     <string name="albums_filter_remember_last">Laatst gebruikte filter onthouden</string>
-    <string name="albums_filter_remember_last_summary">Albums openen met het laatst gekozen filter</string>
+    <string name="albums_show_collection">Rij met snelkoppelingen tonen</string>
+    <string name="albums_shortcuts_heading">Snelkoppelingen</string>
+    <string name="albums_filter_excluded">Uitgesloten</string>
+    <string name="albums_excluded_empty">Geen uitgesloten albums of mappen</string>
+    <string name="albums_exclude_from_albums">Uitsluiten van Albums</string>
+    <string name="albums_show_in_albums">In Albums tonen</string>
     <string name="albums_sort_heading">Sorteren op</string>
     <string name="albums_cover_size_heading">Omslaggrootte</string>
     <string name="albums_sort_custom">Aangepast</string>
     <string name="albums_sort_name">Naam (A-Z)</string>
     <string name="albums_sort_activity">Laatste activiteit</string>
     <string name="albums_sort_count">Aantal foto\'s</string>
+    <string name="albums_show_heading">Tonen</string>
+    <string name="albums_view_heading">Weergave</string>
+    <string name="albums_view_grid">Raster</string>
+    <string name="albums_view_list">Lijst</string>
+    <string name="people_display_settings">Weergave</string>
+    <string name="people_follow_albums">Zoals het tabblad Albums</string>
+    <string name="people_follow_albums_desc">Toont personen met de weergave en omslaggrootte van het tabblad Albums</string>
+    <string name="drive_backup_section">Back-up naar Proton Drive</string>
+    <string name="drive_backup_switch_title">Back-up naar Proton Drive</string>
+    <string name="drive_backup_switch_desc">Slaat gezichten, zoeken, labels, verborgen items en instellingen op in Drive en haalt binnen wat je computer of andere telefoons hebben opgeslagen, zodat gezichtsherkenning of zoeken op een ander apparaat ook hier verschijnt. Draait vanzelf.</string>
+    <string name="drive_backup_sync_now">Nu synchroniseren</string>
+    <string name="drive_backup_turn_on_title">Back-up naar Proton Drive aanzetten?</string>
+    <string name="drive_backup_turn_on_msg">Op een andere telefoon is hiervoor Photos for Proton 2.6.0 of nieuwer nodig, en op een computer Photos for Proton desktop 1.3.0 of nieuwer. Een oudere versie laat met rust wat deze telefoon opslaat en houdt zijn eigen gegevens zoals ze zijn.</string>
+    <string name="drive_backup_turn_on">Aanzetten</string>
+    <string name="drive_backup_prompt_title">Back-up maken naar Proton Drive?</string>
+    <string name="drive_backup_prompt_faces">Gezichtsgroepen en namen</string>
+    <string name="drive_backup_prompt_search">De zoekindex en de tekst op foto\'s</string>
+    <string name="drive_backup_prompt_rest">Labels, verborgen items en instellingen</string>
+    <string name="drive_backup_prompt_note">Versleuteld en alleen op je eigen Drive. Je kunt het uitzetten in Instellingen.</string>
+    <string name="drive_backup_prompt_not_now">Niet nu</string>
+    <string name="drive_copies_row">Back-ups op Drive</string>
+    <string name="drive_copies_row_desc">Welk apparaat wat heeft bewaard, en wanneer</string>
+    <string name="drive_copies_this_device">Deze telefoon</string>
+    <string name="drive_copies_other_device">Ander apparaat</string>
+    <string name="drive_copies_saved">Bewaard: %s</string>
+    <string name="drive_copies_stale">Al meer dan 30 dagen niet bijgewerkt</string>
+    <string name="drive_copies_trash">Naar prullenbak</string>
+    <string name="drive_copies_trash_title">De back-up van dit apparaat naar de prullenbak?</string>
+    <string name="drive_copies_trash_msg">%s: de gezichten, zoekindex, labels en verborgen lijst op Proton Drive gaan naar de prullenbak van Drive, waar ze teruggezet kunnen worden. Maakt dat apparaat opnieuw een back-up, dan bewaart het een nieuwe kopie.</string>
+    <string name="drive_copies_loading">Back-ups op Drive worden gelezen…</string>
+    <string name="drive_copies_failed">Kon de back-ups op Drive niet lezen</string>
+    <string name="drive_copies_empty">Nog niets bewaard op Drive</string>
+    <string name="drive_copies_trash_failed">Kon niet naar de prullenbak verplaatsen</string>
+    <string name="sign_out_dialog_drive_kept">Met automatische back-up blijven gezichten, namen, labels en verborgen items op Proton Drive en komen ze terug als je weer inlogt.</string>
+    <string name="shared_backup_syncing">Synchroniseren met Proton Drive</string>
+    <string name="shared_backup_last">Laatst gesynchroniseerd: %1$s</string>
+    <string name="shared_backup_never">Nog niet gesynchroniseerd</string>
+    <string name="shared_backup_failed">Synchronisatie mislukt, later opnieuw geprobeerd</string>
+    <string name="albums_more_settings">Meer instellingen</string>
+    <string name="album_options">Albumopties</string>
+    <string name="album_group_heading">Groeperen op</string>
+    <string name="album_group_day">Dag</string>
+    <string name="album_group_month">Maand</string>
+    <string name="album_group_year">Jaar</string>
 
     <!-- Photo viewer details / metadata sheet -->
     <string name="viewer_meta_section_file_info">Bestandsinfo</string>
@@ -1123,6 +1329,8 @@
     <string name="viewer_meta_row_file">Bestand</string>
     <string name="viewer_meta_row_date">Datum</string>
     <string name="viewer_meta_row_size">Grootte</string>
+    <string name="viewer_meta_row_size_device">Grootte op apparaat</string>
+    <string name="viewer_meta_row_size_drive">Grootte in Proton Drive</string>
     <string name="viewer_meta_row_type">Type</string>
     <string name="viewer_meta_row_resolution">Resolutie</string>
     <string name="viewer_meta_row_duration">Duur</string>
@@ -1153,7 +1361,6 @@
     <string name="viewer_meta_flash_none">Geen flits</string>
     <string name="viewer_meta_wb_auto">Automatisch</string>
     <string name="viewer_meta_wb_manual">Handmatig</string>
-    <string name="viewer_meta_orientation_normal">Normaal</string>
     <string name="viewer_meta_orientation_180">180° gedraaid</string>
     <string name="viewer_meta_orientation_90_cw">90° met de klok mee gedraaid</string>
     <string name="viewer_meta_orientation_90_ccw">90° tegen de klok in gedraaid</string>
@@ -1161,15 +1368,44 @@
     <string name="viewer_meta_source_backed_up">Proton Drive en apparaat</string>
     <string name="viewer_meta_source_cloud">Alleen Proton Drive</string>
     <string name="viewer_meta_strip">Verwijderen</string>
-    <string name="viewer_meta_strip_all">Alle privémetadata verwijderen</string>
-    <string name="viewer_meta_strip_all_desc">Verwijdert GPS, camera-informatie en software-, maker- en copyrightvelden uit dit bestand</string>
+    <string name="viewer_meta_all_details">Alle details</string>
+    <string name="details_adjust">Aanpassen</string>
+    <string name="details_edit">Bewerken</string>
+    <string name="details_add">Toevoegen</string>
+    <string name="details_albums_in">In deze albums</string>
+    <string name="details_albums_pending">Komt na de back-up in het album</string>
+    <string name="details_add_location">Locatie toevoegen</string>
+    <string name="details_time">Tijd</string>
+    <string name="details_remove_private">Privégegevens verwijderen</string>
+    <string name="details_private_intro">Dit staat nu in het bestand. Kies wat weg moet.</string>
+    <string name="details_private_undo">Dit kan niet ongedaan worden gemaakt.</string>
+    <string name="details_private_none">Dit bestand bevat geen privégegevens.</string>
+    <string name="details_private_dates">Datumtags</string>
+    <string name="details_private_author">Auteur</string>
+    <string name="details_place_hint">Sleep de kaart onder de speld</string>
+    <string name="cloud_compress_title">Comprimeren op Drive</string>
+    <string name="cloud_compress_confirm_title">Comprimeren op Drive?</string>
+    <string name="cloud_compress_confirm">Comprimeren</string>
+    <string name="cloud_compress_started">Wordt op de achtergrond gecomprimeerd</string>
+    <string name="cloud_compress_waiting_wifi">Wacht op wifi, omdat de back-up alleen via wifi loopt</string>
+    <string name="cloud_compress_confirm_stop">Stop het wanneer je wilt via de melding of de pagina Activiteit.</string>
+    <string name="cloud_compress_progress">%1$d van %2$d</string>
+    <string name="cloud_compress_done">%1$d gecomprimeerd, %2$s bespaard.</string>
+    <string name="cloud_compress_done_left">%1$d gelaten zoals ze waren.</string>
+    <string name="cloud_compress_channel_desc">Voortgang van het comprimeren van foto\'s die al op Drive staan</string>
+    <plurals name="cloud_compress_confirm_body">
+        <item quantity="one">%1$d foto of video op Drive wordt gedownload, gecomprimeerd met je instellingen voor uploadcompressie en opnieuw geüpload. Het origineel gaat naar de prullenbak van Drive zodra de kleinere kopie in de albums staat. Wat niet minstens 10%% kleiner zou worden, blijft zoals het is.</item>
+        <item quantity="other">%1$d foto\'s en video\'s op Drive worden gedownload, gecomprimeerd met je instellingen voor uploadcompressie en opnieuw geüpload. Elk origineel gaat naar de prullenbak van Drive zodra de kleinere kopie in de albums staat. Wat niet minstens 10%% kleiner zou worden, blijft zoals het is.</item>
+    </plurals>
+    <plurals name="cloud_compress_confirm_left_out">
+        <item quantity="one">%1$d item dat ook op deze telefoon staat, wordt overgeslagen.</item>
+        <item quantity="other">%1$d items die ook op deze telefoon staan, worden overgeslagen.</item>
+    </plurals>
+    <plurals name="details_private_remove">
+        <item quantity="one">%d item verwijderen</item>
+        <item quantity="other">%d items verwijderen</item>
+    </plurals>
     <string name="viewer_meta_strip_confirm_title">Metadata verwijderen?</string>
-    <string name="viewer_meta_strip_confirm_message">Hiermee wordt %1$s permanent uit het bestand op je apparaat verwijderd. Dit kan niet ongedaan worden gemaakt.</string>
-    <string name="viewer_meta_strip_what_gps">GPS-locatie</string>
-    <string name="viewer_meta_strip_what_camera">camera-informatie</string>
-    <string name="viewer_meta_strip_what_timestamps">tijdstempels</string>
-    <string name="viewer_meta_strip_what_software">software-informatie</string>
-    <string name="viewer_meta_strip_what_authorship">maker en copyright</string>
 
     <!-- Viewer delete sheet + add-to-album sheet -->
     <string name="viewer_delete_title_local">Foto verwijderen?</string>
@@ -1177,10 +1413,6 @@
     <string name="viewer_delete_title_cloud">Verwijderen uit Proton Drive?</string>
     <string name="viewer_delete_vault_body">Verwijderen wist de verborgen kopie voorgoed van dit apparaat. Een eventuele Proton Drive-kopie blijft zoals hij is.</string>
     <string name="viewer_delete_vault_failed">Kon deze foto niet verwijderen</string>
-    <string name="viewer_add_to_album_title">Aan album toevoegen</string>
-    <string name="viewer_add_to_album_empty">Nog geen albums. Maak er een aan op het tabblad Albums.</string>
-    <string name="viewer_drive_albums_header">DRIVE-ALBUMS</string>
-    <string name="viewer_tap_to_remove_from_album">Tik om uit het album te verwijderen</string>
 
     <!-- Viewer image/video states -->
     <string name="viewer_error_loading_photo">Fout bij het laden van de foto</string>
@@ -1189,6 +1421,9 @@
     <string name="viewer_loading">Laden…</string>
     <string name="viewer_text_working">Tekst lezen…</string>
     <string name="viewer_text_selectable">Houd ingedrukt om tekst te selecteren</string>
+    <string name="viewer_select_text">Tekst selecteren</string>
+    <string name="viewer_recognize_text">Tekst herkennen</string>
+    <string name="viewer_text_off">Tekst lezen staat uit. Zet Machine learning en Tekst kopiëren aan bij Instellingen.</string>
     <string name="viewer_text_none">Geen tekst gevonden in deze foto.</string>
     <string name="viewer_text_needs_full_size">Voor het lezen van tekst is de foto op volledige grootte nodig. Download hem eerst.</string>
     <string name="viewer_text_not_image">Tekst kan alleen uit foto\'s worden gelezen.</string>
@@ -1254,12 +1489,12 @@
     <string name="gallery_add_to_album_failed">Toevoegen aan album mislukt</string>
     <string name="gallery_select_photos_first">Selecteer eerst foto\'s</string>
     <string name="gallery_create_album_failed">Kan album niet aanmaken: %1$s</string>
-    <string name="gallery_album_picker_count_drive">%1$s · Drive</string>
-    <string name="gallery_album_picker_count_shared">%1$s · Drive · Gedeeld</string>
     <string name="album_add_photos">Foto\'s toevoegen</string>
     <string name="album_picker_title">Aan album toevoegen</string>
     <string name="album_picker_selected">%1$d geselecteerd</string>
     <string name="album_add_count">Toevoegen (%1$d)</string>
+    <string name="picker_done">Klaar</string>
+    <string name="picker_nothing_selected">Geen foto\'s geselecteerd</string>
     <string name="picker_selection_limit">Je kunt er maximaal %1$d tegelijk selecteren</string>
     <string name="album_picker_empty">Geen foto\'s om toe te voegen.</string>
 
@@ -1272,6 +1507,35 @@
     <string name="albums_delete_would_lose_title">Sommige foto\'s staan alleen hier</string>
     <string name="albums_delete_would_lose_body">Mensen met wie je dit album deelde hebben foto\'s toegevoegd die niet in je bibliotheek staan. Als je het album verwijdert, worden die foto\'s ook verwijderd.</string>
     <string name="albums_delete_would_lose_action">Toch verwijderen</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">%d album verwijderen?</item>
+        <item quantity="other">%d albums verwijderen?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">De albums worden verwijderd en kunnen niet worden hersteld. Foto\'s op je tijdlijn blijven staan.</string>
+    <string name="albums_bulk_delete_message_one">Het album wordt verwijderd en kan niet worden hersteld. Foto\'s op je tijdlijn blijven staan.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">%d album verwijderd</item>
+        <item quantity="other">%d albums verwijderd</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">%1$d van %2$d albums verwijderd</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">%d album verbergen?</item>
+        <item quantity="other">%d albums verbergen?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">De albums en de foto’s erin verdwijnen uit elke andere weergave en openen alleen nog vanuit Verborgen. Op Proton Drive verandert niets.</string>
+    <string name="albums_bulk_hide_message_one">Het album en de foto’s erin verdwijnen uit elke andere weergave en openen alleen nog vanuit Verborgen. Op Proton Drive verandert niets.</string>
+    <string name="albums_bulk_hide_label">Verbergen</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">%d album verborgen</item>
+        <item quantity="other">%d albums verborgen</item>
+    </plurals>
+    <string name="albums_bulk_partial">%1$d van %2$d albums klaar</string>
+    <string name="albums_bulk_stranded_title">Sommige foto\'s staan alleen in deze albums</string>
+    <string name="albums_bulk_stranded_body">Mensen met wie je deze albums deelde hebben foto\'s toegevoegd die niet in je bibliotheek staan. Als je de albums verwijdert, worden die foto\'s ook verwijderd.</string>
     <string name="albums_renamed_to">Hernoemd naar „%1$s”</string>
 
     <string name="cd_album_fully_backed_up">Volledig geback-upt</string>
@@ -1332,6 +1596,11 @@
         <item quantity="other">De apparaatkopieën van %1$d foto\'s verwijderen en %2$s vrijmaken? Ze blijven op Drive.</item>
     </plurals>
     <string name="settings_free_up_error">Kon geen ruimte vrijmaken: %1$s</string>
+    <string name="free_up_skipped_pre_r">Sommige apparaatkopieën vereisen Android 11 of nieuwer om te verwijderen en zijn overgeslagen.</string>
+    <plurals name="free_up_kept_unchecked">
+        <item quantity="one">%1$d foto is bewaard omdat die niet met de back-up vergeleken kon worden.</item>
+        <item quantity="other">%1$d foto\'s zijn bewaard omdat die niet met de back-up vergeleken konden worden.</item>
+    </plurals>
 
     <!-- Upload status labels (Sync progress panel) -->
     <string name="upload_status_uploading">Uploaden…</string>
@@ -1381,30 +1650,59 @@
     <string name="dense_grid_warning_message">Meer foto\'s per rij kan het scrollen minder soepel maken bij zeer grote bibliotheken.</string>
     <string name="dense_grid_warning_dismiss">Niet meer tonen</string>
     <string name="backup_started">Bezig met uploaden naar Drive</string>
+    <string name="share_backup_label">Back-up naar Drive</string>
+    <string name="share_backup_sign_in">Meld je aan om een back-up naar Drive te maken</string>
+    <string name="share_backup_unreadable">Uit het gedeelde kon geen foto of video worden gelezen</string>
+    <string name="share_backup_some_unreadable">Bezig met uploaden naar Drive. %1$d van %2$d konden niet worden gelezen en zijn overgeslagen</string>
+    <string name="share_backup_saved_to_phone">Opgeslagen op de telefoon, bezig met uploaden naar Drive</string>
     <string name="upload_confirm_title">Uploaden naar Drive?</string>
     <string name="upload_confirm_message">%1$d geselecteerde uploaden naar je Proton Drive?</string>
     <string name="upload_action_short">Uploaden</string>
 
     <!-- Grid layout (Appearance) -->
     <string name="grid_remember_last">Laatst gebruikte onthouden</string>
-    <string name="grid_remember_last_desc">Open je foto\'s op het laatst gebruikte zoomniveau</string>
     <string name="settings_keep_scroll_tabs">Positie behouden bij tabwissel</string>
-    <string name="settings_keep_scroll_tabs_desc">Bij het wisselen van tab blijf je waar je was in plaats van naar boven te springen.</string>
     <string name="grid_default_columns_section">Foto\'s per rij</string>
     <!-- FAQ -->
     <string name="faq_title">Veelgestelde vragen</string>
     <string name="faq_settings_entry">Veelgestelde vragen</string>
-    <string name="faq_onboarding_intro">Een paar korte antwoorden om te beginnen. Je vindt ze later terug in Instellingen.</string>
     <string name="faq_q_cloud_icons">Wat betekenen de wolkpictogrammen?</string>
     <string name="faq_a_cloud_icons">Een groene wolk betekent dat de foto is geback-upt naar Proton Drive en nog op dit apparaat staat. Een witte wolk betekent dat hij alleen in Proton Drive staat, niet op dit apparaat. Geen pictogram betekent dat hij alleen op dit apparaat staat en nog niet is geback-upt.</string>
     <string name="faq_q_backup">Hoe werkt de back-up?</string>
-    <string name="faq_a_backup">Nieuwe foto\'s en video\'s worden automatisch geback-upt zodra back-up aanstaat. In Instellingen kun je back-ups beperken tot Wi-Fi, zodat ze pauzeren op mobiele data.</string>
+    <string name="faq_a_backup">Nieuwe foto\'s en video\'s worden automatisch geback-upt zodra back-up aanstaat. Tik rechtsboven op het tabblad \"%3$s\" op de ronde knop en open \"%1$s\" om het aan te passen, bijvoorbeeld met \"%2$s\".</string>
     <string name="faq_q_albums">Wat zijn albums, en wat doet mapspiegeling?</string>
-    <string name="faq_a_albums">Albums groeperen foto\'s op Proton Drive. \"Apparaatmappen spiegelen als Drive-albums\" laat je telefoonmappen, zoals Camera of Screenshots, als bijbehorende albums op Drive verschijnen terwijl ze worden geback-upt.</string>
-    <string name="faq_q_mirror_local">Wat doet \"Wijzigingen spiegelen naar lokale bestanden\"?</string>
+    <string name="faq_a_albums">Albums groeperen foto\'s op Proton Drive. In \"%1$s\" heeft onder \"%2$s\" elke map een vakje \"%3$s\". Vink het aan en de map krijgt tijdens de back-up een bijpassend album op Drive.</string>
+    <string name="faq_q_mirror_local">Wat doet \"%1$s\"?</string>
     <string name="faq_a_mirror_local">Wanneer de app metadata verwijdert of een foto hernoemt tijdens de back-up, past hij diezelfde wijzigingen ook toe op het origineel op je telefoon, zodat het lokale bestand en de geback-upte kopie identiek blijven. Dit geldt alleen voor foto\'s die deze app back-upt, vanaf nu, en het haalt wijzigingen die je op het Proton Drive-web maakt niet terug naar je telefoon.</string>
     <string name="faq_q_existing">Wijzigt de app mijn bestaande foto\'s?</string>
     <string name="faq_a_existing">Nee. Metadatawijzigingen gebeuren alleen wanneer de app een foto back-upt, en alleen als je het verwijderen van metadata of lokale spiegeling inschakelt. Foto\'s die al op je telefoon staan, blijven ongewijzigd, tenzij je een actie per foto kiest.</string>
+    <string name="faq_section_backup">Back-up</string>
+    <string name="faq_section_albums">Albums</string>
+    <string name="faq_section_where">Waar vind je wat</string>
+    <string name="faq_q_folders">Hoe kies ik welke mappen worden geback-upt?</string>
+    <string name="faq_a_folders">Tik rechtsboven op het tabblad \"%4$s\" op de ronde knop en open \"%1$s\". Zet \"%2$s\" aan of kies de mappen één voor één onder \"%3$s\".</string>
+    <string name="faq_q_free_space">Hoe maak ik ruimte vrij op mijn telefoon?</string>
+    <string name="faq_a_free_space">Foto\'s die al op Proton Drive staan, kunnen van deze telefoon af. Zet \"%1$s\" aan in \"%2$s\", of selecteer foto\'s, tik op verwijderen en kies \"%3$s\". De kopie op Drive blijft.</string>
+    <string name="faq_q_album_create">Hoe maak ik een album en voeg ik foto\'s toe?</string>
+    <string name="faq_a_album_create">Tik op het tabblad \"%1$s\" op \"%2$s\" (de map met een plus). Om foto\'s toe te voegen selecteer je ze in de tijdlijn en tik je op \"%3$s\", of open je het album en kies je \"%4$s\" in het menu.</string>
+    <string name="faq_q_album_share">Hoe deel ik een album?</string>
+    <string name="faq_a_album_share">Open het album, tik op het menu en kies \"%1$s\". Nodig mensen per e-mail uit als kijker of bewerker. Wie geen Proton-account heeft, krijgt een uitnodiging per e-mail. Albums die met je gedeeld zijn, staan onder \"%2$s\" op het tabblad \"%3$s\".</string>
+    <string name="faq_q_album_contribute">Kan ik foto\'s toevoegen aan een album dat iemand met me deelde?</string>
+    <string name="faq_a_album_contribute">Ja, als je het mag bewerken. Voeg foto\'s toe zoals bij je eigen album. Het album krijgt een kopie, die meetelt voor de opslag van de eigenaar, en je origineel blijft waar het is.</string>
+    <string name="faq_q_folders_albums">Wat is het verschil tussen mappen en albums?</string>
+    <string name="faq_a_folders_albums">Albums staan op Proton Drive. Mappen zijn de mappen op deze telefoon, zoals Camera of Screenshots, en hebben het label \"%1$s\". Het filter op het tabblad \"%4$s\" toont met \"%2$s\" of \"%3$s\" maar één soort.</string>
+    <string name="faq_q_album_delete">Wat gebeurt er als ik foto\'s weghaal of verwijder?</string>
+    <string name="faq_a_album_delete">\"%1$s\" haalt foto\'s alleen uit het album, ze blijven in je tijdlijn. Een verwijderde foto gaat naar \"%2$s\", waar je hem kunt terugzetten. Als je een album verwijdert, blijven de foto\'s op Proton Drive.</string>
+    <string name="faq_q_where_ml">Waar zet ik gezichten, zoeken en Tekst kopiëren aan?</string>
+    <string name="faq_a_where_ml">Tik rechtsboven op het tabblad \"%3$s\" op de ronde knop, dan op \"%1$s\" > \"%2$s\". Elke functie heeft een eigen schakelaar en downloadt zijn model één keer. Alles draait op deze telefoon.</string>
+    <string name="faq_q_where_lock">Waar vind ik de app-vergrendeling en verborgen foto\'s?</string>
+    <string name="faq_a_where_lock">Onder \"%1$s\" > \"%2$s\" vind je \"%3$s\" en \"%4$s\". Om foto\'s te verbergen selecteer je ze en kies je \"%5$s\".</string>
+    <string name="faq_q_where_drive">Hoe komen gezichten, labels en verborgen items op mijn andere apparaten?</string>
+    <string name="faq_a_where_drive">Zet \"%3$s\" aan in \"%1$s\", onder \"%2$s\". Gezichten en namen, de zoekindex, labels en verborgen items worden dan op Proton Drive bewaard en blijven gelijk op je andere apparaten, ook in de desktop-app. Thema en kleuren zijn overal gelijk, en de overige instellingen worden tussen je telefoons gedeeld en komen terug na een herinstallatie.</string>
+    <string name="faq_q_where_trash">Waar gaan verwijderde foto\'s heen?</string>
+    <string name="faq_a_where_trash">Naar \"%1$s\". Je opent het met de ronde knop rechtsboven op het tabblad \"%2$s\". Foto\'s die van deze telefoon en van Proton Drive zijn verwijderd, wachten daar en kunnen worden teruggezet.</string>
+    <string name="faq_q_no_account">Kan ik de app zonder Proton-account gebruiken?</string>
+    <string name="faq_a_no_account">Ja. Kies op het inlogscherm \"%1$s\". Bladeren, bewerken, mappen, verborgen foto\'s, gezichten en zoeken werken allemaal op deze telefoon. Voor een back-up naar Proton Drive heb je een account nodig.</string>
     <string name="settings_copy_diagnostics">Diagnostiek delen</string>
     <string name="settings_copy_diagnostics_desc">Crash-, synchronisatie- en prestatie-info. Geen foto\'s, geen accountgegevens.</string>
     <string name="settings_diagnostics_copied">Diagnostieklogboek gekopieerd</string>
@@ -1468,7 +1766,6 @@
     <string name="whats_new_albums_drag">Voor je eigen volgorde houd je een album ingedrukt, kies je Albums herschikken en sleep je de covers waar je ze wilt. De volgorde blijft staan tot je hem wijzigt.</string>
     <string name="whats_new_crop_title">Bijsnijden met een vaste vorm</string>
     <string name="whats_new_crop_body">Kies 1:1, 4:3, 16:9 of de vorm van de foto zelf in de editor, en het kader behoudt die vorm terwijl je het kleiner maakt.</string>
-    <string name="whats_new_history_desc">Lees de hoogtepunten van deze en eerdere updates</string>
     <string name="whats_new_version">Versie %1$s</string>
     <string name="whats_new_more_241">Daarnaast kun je de datum van meerdere foto\'s tegelijk verschuiven, een hele apparaatmap verbergen, en updates installeren zonder elke keer te vragen. Foto\'s die op een ander apparaat zijn verwijderd, verdwijnen nu ook hier, zelfs bij een grote bibliotheek, een hernoeming laat geen kopie meer achter, en back-up, verbergen, duplicaten en gedeelde albums zijn allemaal stabieler geworden.</string>
     <string name="whats_new_more_240">Plus gekopieerde links blijven verborgen in het klembordvoorbeeld, bestandsgroottes komen overal overeen, automatisch ruimte vrijmaken controleert bij Drive voordat een kopie van je telefoon wordt verwijderd, en grote albums en selecties blijven beter overeind.</string>
@@ -1479,9 +1776,17 @@
     <string name="thanks_2_5_0_website">Website</string>
     <string name="thanks_2_5_0_coffee">Trakteer me op een koffie</string>
     <string name="thanks_2_5_0_dismiss">Sluiten</string>
-    <string name="offline_card_subtitle">Foto\'s opgeslagen voor offline weergave</string>
     <string name="duplicates_filter_identical">Identiek</string>
     <string name="duplicates_filter_similar">Vergelijkbaar</string>
+    <string name="duplicates_ignore_group">Negeren</string>
+    <string name="duplicates_delete_group">Groep verwijderen</string>
+    <string name="duplicates_confirm_title_whole">Alle kopieën verwijderen?</string>
+    <string name="duplicates_confirm_message_whole">Groep verwijderen wist elke kopie in die groep, dus geen van die foto\'s blijft over. Foto\'s buiten de geselecteerde groepen blijven ongemoeid.</string>
+    <string name="duplicates_unignore_group">Niet meer negeren</string>
+    <string name="duplicates_filter_ignored_label">Genegeerde groepen</string>
+    <string name="duplicates_filter_ignored">Genegeerde tonen</string>
+    <string name="duplicates_ignored_hint">Deze groepen staan niet in de lijst. Tik op Niet meer negeren om er een terug te halen.</string>
+    <string name="duplicates_ignored_empty">Geen genegeerde groepen</string>
     <string name="duplicates_filter_match_label">Overeenkomst</string>
 
     <!-- Duplicate badges -->
@@ -1492,7 +1797,7 @@
 
     <!-- Onboarding all-files access -->
     <string name="onboarding_all_files_title">Toegang tot alle bestanden</string>
-    <string name="onboarding_all_files_subtitle">Aanbevolen. Hiermee kan de app herstelde verborgen foto\'s terugzetten in hun oorspronkelijke map (bijvoorbeeld de mediamap van een chat-app, niet alleen Afbeeldingen) en wijzigingen rechtstreeks in je lokale bestanden schrijven. Tik om de systeeminstellingen te openen.</string>
+    <string name="onboarding_all_files_subtitle">Aanbevolen. Herstelde verborgen foto\'s gaan terug naar hun oorspronkelijke map en de app kan je lokale bestanden ter plekke bijwerken.</string>
 
     <!-- Permissions screen -->
     <string name="permissions_title">Machtigingen</string>
@@ -1533,6 +1838,14 @@
     <string name="album_remove_confirm_body">Dit verwijdert alleen de selectie uit het album. Je foto\'s blijven in je tijdlijn.</string>
     <string name="action_remove">Verwijderen</string>
     <string name="gallery_add_to_album_queued">Foto\'s worden toegevoegd zodra het uploaden klaar is</string>
+    <plurals name="gallery_add_to_album_some_queued">
+        <item quantity="one">Toegevoegd aan album. Nog %1$d foto wordt toegevoegd zodra het uploaden klaar is</item>
+        <item quantity="other">Toegevoegd aan album. Nog %1$d foto\'s worden toegevoegd zodra het uploaden klaar is</item>
+    </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">%1$d al in het album</item>
+        <item quantity="other">%1$d al in het album</item>
+    </plurals>
     <string name="share_role_can_view_desc">Kan het album en de foto\'s bekijken.</string>
     <string name="share_role_can_edit_desc">Kan foto\'s toevoegen en verwijderen.</string>
     <string name="sel_label_back_up">Back-uppen</string>
@@ -1543,6 +1856,11 @@
     <string name="sel_label_unhide">Uit Verborgen foto\'s halen</string>
     <string name="sel_show_actions">Acties tonen</string>
     <string name="sel_hide_actions">Acties verbergen</string>
+    <plurals name="select_all_confirm_title">
+        <item quantity="one">%1$d foto selecteren?</item>
+        <item quantity="other">%1$d foto\'s selecteren?</item>
+    </plurals>
+    <string name="select_all_confirm_body">Met zoveel foto\'s tegelijk werken kan even duren.</string>
     <string name="picker_filter_all">Alles</string>
     <string name="picker_filter_cloud">Cloud</string>
     <string name="picker_filter_device">Apparaat</string>
@@ -1567,6 +1885,8 @@
     <string name="activity_offline">Offline</string>
     <string name="activity_photos">Foto\'s</string>
     <string name="activity_downloading_state">Downloaden</string>
+    <string name="activity_cancel_upload_item">Deze upload annuleren</string>
+    <string name="activity_cancel_download_item">Deze download annuleren</string>
     <string name="activity_tab_uploads">Uploads</string>
     <string name="activity_tab_downloads">Downloads</string>
     <string name="activity_tab_history">Geschiedenis</string>
@@ -1581,8 +1901,11 @@
 
     <!-- Metadata editor (#36): edit a photo's capture date and place. -->
     <string name="metadata_editor_title">Metadata bewerken</string>
+    <plurals name="metadata_editor_bulk_title">
+        <item quantity="one">%d foto bewerken</item>
+        <item quantity="other">%d foto\'s bewerken</item>
+    </plurals>
     <string name="metadata_editor_done">Klaar</string>
-    <string name="metadata_editor_change">Wijzigen</string>
     <string name="metadata_editor_saved">Opgeslagen</string>
     <string name="metadata_editor_write_failed">Kon de wijziging niet opslaan</string>
     <string name="metadata_editor_saved_partial">%1$d opgeslagen, %2$d konden niet worden opgeslagen</string>
@@ -1591,12 +1914,9 @@
     <string name="metadata_editor_source_device">Van dit apparaat</string>
     <string name="metadata_editor_source_cloud">Van Proton Drive</string>
     <string name="metadata_editor_next">Volgende</string>
-    <string name="metadata_editor_set">Instellen</string>
     <string name="metadata_editor_place_label">Plaats</string>
     <string name="metadata_editor_place_none">Geen locatie</string>
-    <string name="metadata_editor_place_choose_country">Kies een land</string>
-    <string name="metadata_editor_place_country_hint">Als je alleen een land kiest, komt de foto in het midden daarvan te staan.</string>
-    <string name="metadata_editor_place_search_city">Zoek een stad</string>
+    <string name="metadata_editor_place_search">Zoek een land of stad</string>
     <string name="metadata_editor_place_remove">Locatie verwijderen</string>
     <string name="metadata_editor_country_search">Landen zoeken</string>
     <string name="metadata_editor_note_cloud">Deze foto behoudt de datum en plaats waarmee die naar Proton Drive is geüpload, dus ze kunnen hier niet worden gewijzigd.</string>
@@ -1605,7 +1925,6 @@
     <string name="metadata_editor_note_place_format">De locatie kan alleen in JPEG-, PNG- en WebP-foto\'s worden opgeslagen.</string>
     <string name="metadata_editor_note_date_format">De datum kan niet worden gewijzigd voor foto\'s in dit formaat.</string>
     <string name="metadata_editor_bulk_date_label">Een datum voor deze foto\'s instellen</string>
-    <string name="metadata_editor_bulk_place_label">Een plaats voor deze foto\'s instellen</string>
     <string name="metadata_editor_bulk_apply_hint">Geldt voor elke geselecteerde foto</string>
     <string name="metadata_editor_bulk_summary">%1$d foto\'s bewerken</string>
     <string name="metadata_editor_bulk_summary_skipped">%1$d bewerken, %2$d overgeslagen</string>
@@ -1621,8 +1940,6 @@
     <string name="metadata_editor_shift_label">Deze foto\'s in de tijd verschuiven</string>
     <string name="metadata_editor_shift_hint">Kies wanneer de oudste foto echt is gemaakt. Alle andere schuiven evenveel op, zodat de afstanden ertussen blijven bestaan.</string>
     <string name="metadata_editor_shift_picker_title">Wanneer is de oudste foto gemaakt?</string>
-    <string name="metadata_editor_shift_range_current">Nu: %1$s tot %2$s</string>
-    <string name="metadata_editor_shift_range_after">Na het verschuiven: %1$s tot %2$s</string>
     <string name="metadata_editor_shift_too_late">Daarmee zou de nieuwste foto in de toekomst liggen. Kies een eerdere datum of tijd.</string>
     <plurals name="metadata_editor_shift_skipped">
         <item quantity="one">%1$d foto heeft geen eigen datum, dus verschuiven laat hem staan. Dezelfde datum voor alle bereikt hem wel.</item>
@@ -1630,9 +1947,8 @@
     </plurals>
     <string name="settings_section_about">Info</string>
     <string name="settings_ai_section">Machine learning</string>
-    <string name="settings_ai_nav_desc">Tekst kopiëren, gezichten verbergen en meer, op het apparaat</string>
+    <string name="settings_ai_nav_desc">Gezichtsherkenning, zoeken op wat een foto laat zien en tekst kopiëren</string>
     <string name="settings_ai_enable">Machine learning inschakelen</string>
-    <string name="settings_ai_enable_desc">Alles draait op je telefoon. Als je dit inschakelt, kan de app de kleine modellen downloaden die het nodig heeft en Tekst kopiëren en Gezichten verbergen gebruiken. Er komen meer functies aan.</string>
     <string name="settings_ai_ocr">Tekst kopiëren</string>
     <string name="settings_ai_ocr_desc">Herkent en kopieert tekst die je in een foto ziet</string>
     <string name="settings_ai_ocr_downloading">Downloaden…</string>
@@ -1644,7 +1960,12 @@
     <string name="settings_ai_ocr_remove_confirm">Verwijderen</string>
     <string name="settings_ai_ocr_remove_keep">Behouden</string>
     <string name="settings_ai_face_toggle">Gezichtsherkenning</string>
-    <string name="settings_ai_face_desc">Groepeert foto\'s op de mensen die erop staan, op je apparaat</string>
+    <string name="settings_ai_face_desc">Groepeert foto\'s op de mensen die erop staan, op deze telefoon</string>
+    <string name="settings_face_scan_here">Gezichtsherkenning op deze telefoon</string>
+    <string name="settings_face_scan_here_desc">Doorzoekt de foto\'s op deze telefoon en groepeert ze op de mensen die erop staan</string>
+    <string name="settings_semantic_index_here">Zoeken op inhoud op deze telefoon</string>
+    <string name="settings_semantic_index_here_desc">Doorzoekt de foto\'s op deze telefoon zodat je ze kunt zoeken op wat ze laten zien</string>
+    <string name="settings_face_names_need_scan">Je andere apparaat gebruikt een ander gezichtsmodel, dus alleen de namen zijn overgekomen. Zet gezichtsherkenning hier aan om ze te koppelen.</string>
     <string name="settings_ai_face_downloading">Downloaden…</string>
     <string name="settings_ai_face_download_failed">Het gezichtsmodel kon niet worden gedownload.</string>
     <string name="settings_ai_face_download_retry">Zet de schakelaar opnieuw aan om het nog eens te proberen.</string>
@@ -1655,19 +1976,19 @@
     <string name="settings_ai_face_download_confirm">Downloaden</string>
     <string name="settings_ai_face_model_missing">Het gezichtsmodel staat niet op dit apparaat.</string>
     <string name="settings_ai_face_remove_title">Gezichtsgegevens verwijderen?</string>
-    <string name="settings_ai_face_remove_message">Gezichtsherkenning is uit. Het gezichtsmodel en alle gedetecteerde gezichten en namen van dit apparaat verwijderen? Exporteer ze eerst vanaf de pagina Herkende gezichten als je een kopie wilt bewaren.</string>
+    <string name="settings_ai_face_remove_message">Gezichtsherkenning is uit. Het gezichtsmodel en alle gedetecteerde gezichten en namen van dit apparaat verwijderen?</string>
     <string name="settings_ai_face_remove_confirm">Verwijderen</string>
     <string name="settings_ai_face_remove_keep">Behouden</string>
     <string name="settings_ai_face_remove_confirm_title">Weet je het zeker?</string>
-    <string name="settings_ai_face_remove_confirm_message">Hiermee worden het gezichtsmodel en alle herkende gezichten en namen definitief verwijderd. Dit kan niet ongedaan worden gemaakt.</string>
-    <string name="settings_ai_semantic">Semantisch zoeken</string>
+    <string name="settings_ai_face_remove_confirm_message">Hiermee worden het gezichtsmodel en alle herkende gezichten en namen van dit apparaat verwijderd. Een kopie die op Proton Drive is opgeslagen, blijft bewaard.</string>
+    <string name="settings_ai_semantic">Zoeken op wat een foto toont</string>
     <string name="settings_ai_semantic_desc">Vind foto\'s door te beschrijven wat erop staat</string>
     <string name="settings_ai_semantic_downloading">Downloaden…</string>
     <string name="settings_ai_semantic_download_failed">De zoekmodellen konden niet worden gedownload.</string>
     <string name="settings_ai_semantic_download_retry">Zet de schakelaar opnieuw aan om het nog eens te proberen.</string>
     <string name="settings_ai_semantic_download_title">De zoekmodellen downloaden?</string>
-    <string name="settings_ai_semantic_download_message">Semantisch zoeken vereist een modeldownload van %1$s. Het werkt via elke verbinding, maar wifi wordt aanbevolen.</string>
-    <string name="settings_ai_semantic_download_message_metered">Semantisch zoeken vereist een modeldownload van %1$s. Er is geen wifi verbonden, dus deze download gebruikt mobiele data.</string>
+    <string name="settings_ai_semantic_download_message">Foto\'s zoeken vereist een modeldownload van %1$s. Het werkt via elke verbinding, maar wifi wordt aanbevolen.</string>
+    <string name="settings_ai_semantic_download_message_metered">Foto\'s zoeken vereist een modeldownload van %1$s. Er is geen wifi verbonden, dus deze download gebruikt mobiele data.</string>
     <string name="settings_ai_semantic_downloading_progress">%1$s / %2$s</string>
     <string name="settings_ai_semantic_download_confirm">Downloaden</string>
     <string name="settings_ai_semantic_remove_title">De gedownloade modellen verwijderen?</string>
@@ -1677,31 +1998,69 @@
     <string name="settings_ai_semantic_indexing_waiting">Wachten op de zoekmodellen</string>
     <string name="settings_ai_semantic_ready">Je foto\'s zijn doorzoekbaar</string>
     <string name="settings_ai_semantic_rescan">Alle foto\'s opnieuw scannen</string>
-    <string name="settings_ai_semantic_rescan_desc">Wist de zoekindex en bouwt deze opnieuw op voor elke foto.</string>
     <string name="settings_ai_semantic_rescan_confirm_title">Alle foto\'s opnieuw scannen?</string>
     <string name="settings_ai_semantic_rescan_confirm_msg">De zoekindex wordt gewist en daarna opnieuw opgebouwd voor elke foto, wat even kan duren.</string>
     <string name="settings_ai_semantic_not_indexed">Je foto\'s zijn nog niet geïndexeerd</string>
     <string name="settings_ai_semantic_clear">Zoekgegevens wissen</string>
-    <string name="settings_ai_semantic_clear_desc">Verwijdert de zoekindex voor elke foto van deze telefoon.</string>
     <string name="settings_ai_semantic_clear_confirm_title">Zoekgegevens wissen?</string>
     <string name="settings_ai_semantic_clear_confirm_msg">Dit verwijdert de zoekindex voor elke foto. Je foto\'s worden niet aangetast.</string>
     <string name="settings_face_section">Herkende gezichten</string>
     <string name="settings_face_maintenance">Onderhoud</string>
-    <string name="settings_face_transfer">Overdracht</string>
-    <string name="settings_face_rescan_desc">Detecteert gezichten opnieuw en behoudt je namen en correcties.</string>
-    <string name="settings_face_clear_desc">Verwijdert alle gevonden personen en alle gezichtsgegevens van deze telefoon.</string>
-    <string name="settings_face_export_desc">Slaat een privékopie op die je op een ander apparaat kunt hergebruiken.</string>
-    <string name="settings_face_import_desc">Laadt een gezichtsindex die je eerder hebt opgeslagen.</string>
-    <string name="settings_ai_import_confirm_title">Gezichtsindex importeren?</string>
-    <string name="settings_ai_import_confirm_msg">Dit voegt de gezichten en personen uit het bestand toe aan deze telefoon en groepeert ze opnieuw. Je huidige gezichten blijven behouden.</string>
     <string name="settings_ai_indexing_running">Je foto\'s worden doorzocht</string>
+    <string name="settings_ai_grouping_running">Gezichten worden gegroepeerd</string>
     <string name="settings_ai_indexing_waiting">Wachten op het gezichtsmodel</string>
     <string name="settings_ai_indexing_waiting_other">Wachten tot een andere taak op het apparaat klaar is</string>
     <string name="settings_ai_indexing_paused">Gepauzeerd</string>
     <string name="settings_ai_indexing_paused_battery">Gepauzeerd, batterij bijna leeg</string>
     <string name="settings_ai_indexing_paused_warm">Gepauzeerd, telefoon is warm</string>
     <string name="settings_ai_indexing_paused_power_save">Gepauzeerd, batterijbesparing staat aan</string>
+    <string name="settings_ai_charging_only">Alleen tijdens het opladen</string>
+    <string name="settings_ai_charging_only_desc">Gezichtsherkenning en foto\'s zoeken wachten op de oplader.</string>
+    <string name="settings_time_format">Tijdnotatie</string>
+    <string name="settings_time_format_auto">Automatisch</string>
+    <string name="settings_time_format_auto_desc">Volgt de 12- of 24-uursinstelling van de telefoon</string>
+    <string name="settings_time_format_24h">24-uurs</string>
+    <string name="settings_time_format_12h">12-uurs</string>
+    <string name="settings_ai_indexing_paused_not_charging">Gepauzeerd, wacht op de oplader</string>
+    <string name="settings_ai_indexing_paused_desc">Foto\'s worden niet op gezichten doorzocht totdat je hervat.</string>
+    <string name="settings_ai_indexing_wifi_desc">De resterende foto\'s staan alleen in Drive en worden via wifi gedownload. Zet ‘%1$s’ uit om via mobiele data verder te gaan.</string>
+    <string name="sdk_settings_title">Proton Drive SDK</string>
+    <string name="sdk_settings_row_desc">Delen van de app draaien op de Drive SDK van Proton</string>
+    <string name="sdk_settings_intro">Met deze schakelaars draaien delen van de app op de Drive SDK van Proton in plaats van op de eigen code van de app. Als de SDK faalt, doet de app hetzelfde op de gewone manier, dus er gaat niets verloren.</string>
+    <string name="sdk_info_title">Proton Drive SDK staat aan</string>
+    <string name="sdk_info_on">Uploads, downloads, albums, miniaturen en andere delen van de app draaien nu op de officiële Drive SDK van Proton. Deze versie zet hem voor je aan.</string>
+    <string name="sdk_info_fallback">Als de SDK iets niet kan, doet de app het op zijn eigen manier, dus er gaat niets verloren.</string>
+    <string name="sdk_info_turn_off">Je kunt elk deel uitzetten in “%1$s”.</string>
+    <string name="sdk_info_ok">OK</string>
+    <string name="sdk_route_tags">Tags en favorieten</string>
+    <string name="sdk_route_tags_desc">Hartjes en categorieën op foto\'s in Drive</string>
+    <string name="sdk_route_trash">Prullenbak en terugzetten</string>
+    <string name="sdk_route_trash_desc">Foto\'s in Drive naar de prullenbak verplaatsen en terugzetten, en definitief verwijderen</string>
+    <string name="sdk_route_download">Downloads in volledige resolutie</string>
+    <string name="sdk_route_download_desc">Foto\'s uit Drive in volledige resolutie openen en opslaan</string>
+    <string name="sdk_route_upload">Back-up en uploaden</string>
+    <string name="sdk_route_upload_desc">Foto\'s naar Drive sturen, voor de back-up en elke andere upload</string>
+    <string name="sdk_route_albums">Albums</string>
+    <string name="sdk_route_albums_desc">Albums in Drive maken, hernoemen en verwijderen, en foto\'s toevoegen of weghalen</string>
+    <string name="sdk_route_events">Wijzigingen bijhouden</string>
+    <string name="sdk_route_events_desc">De tijdlijn actueel houden met wijzigingen op andere apparaten en op het web</string>
+    <string name="sdk_route_shared">Met jou gedeelde albums</string>
+    <string name="sdk_route_shared_desc">Albums die anderen met je deelden weergeven en verlaten, er foto\'s aan toevoegen en hun foto\'s in volle resolutie openen</string>
+    <string name="sdk_route_shared_by_me">Foto\'s die je deelt</string>
+    <string name="sdk_route_shared_by_me_desc">Foto\'s weergeven die je met een openbare link hebt gedeeld</string>
+    <string name="sdk_route_save_to_library">Gedeelde foto\'s opslaan</string>
+    <string name="sdk_route_save_to_library_desc">Een foto uit een met jou gedeeld album opslaan in je eigen bibliotheek</string>
+    <string name="sdk_route_timeline">Fototijdlijn</string>
+    <string name="sdk_route_timeline_desc">De foto\'s in je Drive-tijdlijn weergeven</string>
+    <string name="sdk_route_album_list">Albumlijst</string>
+    <string name="sdk_route_album_list_desc">Je eigen albums in Drive weergeven</string>
+    <string name="sdk_route_album_photos">Albuminhoud</string>
+    <string name="sdk_route_album_photos_desc">De foto\'s in een album weergeven, van jezelf of met je gedeeld</string>
+    <string name="sdk_route_thumbnails">Miniaturen</string>
+    <string name="sdk_route_thumbnails_desc">De kleine voorbeelden in het fotoraster ophalen en de grotere die gezichtsherkenning gebruikt</string>
+    <string name="sdk_route_activity">%1$s. Deze sessie: %2$d via de SDK, %3$d op de gewone manier.</string>
     <string name="settings_ai_indexing_progress">%1$d van %2$d foto\'s</string>
+    <string name="settings_ai_grouping_progress">%1$d van %2$d gezichten</string>
     <plurals name="settings_ai_indexing_people">
         <item quantity="one">%1$d persoon gevonden</item>
         <item quantity="other">%1$d personen gevonden</item>
@@ -1711,12 +2070,14 @@
     <string name="settings_ai_clear">Gezichtsgegevens wissen</string>
     <string name="settings_ai_clear_confirm_title">Gezichtsgegevens wissen?</string>
     <string name="settings_ai_clear_confirm_msg">Dit verwijdert alle gevonden personen en alle gezichtsgegevens. Je foto\'s blijven ongemoeid. Gezichten worden opnieuw gedetecteerd bij de volgende indexering.</string>
+    <string name="settings_ai_clear_where_msg">Je gezichtsgegevens staan ook als back-up op Proton Drive.\n\nAlleen op deze telefoon: ze worden hier gewist en komen meteen terug van Drive.\n\nOveral: ze worden hier, op Proton Drive en op je andere apparaten gewist, en gezichtsherkenning gaat op elk apparaat uit. Je foto\'s blijven onaangeroerd.</string>
+    <string name="settings_ai_clear_here">Alleen op deze telefoon</string>
+    <string name="settings_ai_clear_everywhere">Overal</string>
     <string name="gallery_add_to_person">Aan persoon toevoegen</string>
     <string name="people_search_hint">Personen zoeken</string>
-    <string name="people_card_subtitle">Blader door je foto\'s per persoon</string>
     <string name="person_set_cover">Als omslag instellen</string>
-    <string name="person_set_cover_confirm_title">Set as cover?</string>
-    <string name="person_set_cover_confirm_body">Use this photo as the cover for this person.</string>
+    <string name="person_set_cover_confirm_title">Als omslag instellen?</string>
+    <string name="person_set_cover_confirm_body">Deze foto gebruiken als omslag voor deze persoon.</string>
     <string name="person_cover_no_face">Geen gezicht gedetecteerd in die foto.</string>
     <string name="person_msg_moved">Verplaatst naar een andere persoon</string>
     <string name="person_msg_removed">Van persoon verwijderd</string>
@@ -1724,12 +2085,11 @@
     <string name="person_msg_added">Aan persoon toegevoegd</string>
     <string name="person_msg_merged">Personen samengevoegd</string>
     <string name="person_msg_renamed">Naam gewijzigd</string>
-    <string name="person_msg_dismissed">Genegeerd</string>
     <string name="people_add_names">Namen toevoegen</string>
     <string name="people_none_named">Je hebt nog niemand een naam gegeven. Open de controle om de personen die de app heeft gevonden een naam te geven, samen te voegen en op te ruimen.</string>
+    <string name="people_all_named_hidden">Iedereen die je een naam gaf is verborgen. Open het overzicht om de gevonden mensen een naam te geven, of toon iemand weer onder Verborgen.</string>
     <string name="people_review_empty">Momenteel geen naamloze personen. Terwijl je foto\'s worden doorzocht, verschijnen hier groepen om een naam te geven en samen te voegen.</string>
     <string name="people_review_title">Personen om een naam te geven</string>
-    <string name="person_add_needs_name">Geef deze persoon eerst een naam en voeg er dan foto\'s aan toe.</string>
     <string name="person_add_photos">Foto\'s toevoegen</string>
     <string name="person_add_photos_title">Aan deze persoon toevoegen</string>
     <string name="person_merge">Personen samenvoegen</string>
@@ -1742,6 +2102,8 @@
     <string name="find_more_title_named">Meer foto\'s van %1$s</string>
     <string name="find_more_searching">Foto\'s zoeken %1$d van %2$d</string>
     <string name="find_more_empty">Geen andere foto\'s van deze persoon gevonden.</string>
+    <string name="find_more_failed">Het zoeken kon niet worden voltooid. Probeer het later opnieuw.</string>
+    <string name="find_more_stopped">Het zoeken is gestopt voordat alle foto\'s waren doorzocht. Probeer het later opnieuw.</string>
     <string name="find_more_add">%1$d toevoegen</string>
     <string name="viewer_people_in_photo">Personen op deze foto</string>
     <string name="viewer_face_none_found">Geen gezichten gevonden op deze foto.</string>
@@ -1751,20 +2113,27 @@
     <string name="person_merge_confirm_title">Personen samenvoegen?</string>
     <string name="person_merge_empty">Er zijn geen andere personen om samen te voegen.</string>
     <string name="person_merge_name_title">Samenvoegen met een persoon</string>
+    <string name="name_or_merge_title">Wie is dit?</string>
+    <string name="name_or_merge_see_photos">Foto\'s bekijken</string>
+    <string name="name_or_merge_merge_body">Deze groep wordt bij %1$s gevoegd, en de twee worden vanaf nu als dezelfde persoon behandeld. Dit kan niet automatisch weer worden gesplitst.</string>
+    <string name="name_or_merge_failed">Kon de wijziging niet opslaan</string>
+    <string name="add_to_person_choose_faces">Kies de gezichten</string>
+    <string name="add_to_person_no_face">Geen gezicht gevonden</string>
+    <string name="add_to_person_find_faces">Gezichten zoeken</string>
+    <string name="add_to_person_needs_face">Nog geen personen met een naam. Kies een gezicht om er een aan te maken.</string>
     <string name="person_merge_pick_title">Kies de persoon om samen te voegen</string>
-    <string name="person_not_a_person">Dit is geen persoon</string>
+    <string name="person_not_a_person">Geen persoon</string>
     <string name="person_not_a_person_body">De geselecteerde gezichten worden uit Personen verwijderd en bij elke toekomstige scan overgeslagen. Gebruik dit voor standbeelden, posters en vergissingen. De foto\'s zelf worden niet verwijderd.</string>
-    <string name="person_not_a_person_confirm">Negeren</string>
-    <string name="person_not_a_person_confirm_body">Deze gezichten worden genegeerd als geen persoon, dus deze groep wordt uit Personen verwijderd en de gezichten worden niet opnieuw gegroepeerd. De foto\'s zelf worden niet verwijderd.</string>
-    <string name="person_not_a_person_confirm_title">Deze groep negeren?</string>
+    <string name="person_not_a_person_confirm">Geen persoon</string>
     <string name="person_not_a_person_title">Geen persoon?</string>
     <string name="person_picker_create">\"%1$s\" aanmaken</string>
     <string name="person_picker_empty">Nog geen personen met een naam. Typ hierboven een naam om er een aan te maken.</string>
+    <string name="person_picker_add_count">Toevoegen (%1$d)</string>
     <string name="person_picker_search">Zoek of typ een nieuwe naam</string>
-    <string name="person_remove_confirm">Verwijderen</string>
+    <string name="person_remove_confirm">Niet deze persoon</string>
     <string name="person_remove_confirm_body">De geselecteerde foto\'s worden bij deze persoon weggehaald, maar hun gezichten blijven in de gezichtsherkenning zodat ze later bij de juiste persoon gegroepeerd kunnen worden. De foto\'s zelf worden niet verwijderd.</string>
-    <string name="person_remove_confirm_title">Van deze persoon verwijderen?</string>
-    <string name="person_remove_from">Van persoon verwijderen</string>
+    <string name="person_remove_confirm_title">Niet deze persoon?</string>
+    <string name="person_remove_from">Niet deze persoon</string>
     <string name="person_move_to_title">Verplaatsen naar een andere persoon</string>
     <string name="person_suggestion_no">Nee</string>
     <string name="person_suggestion_question">Is dit %1$s?</string>
@@ -1775,22 +2144,69 @@
     <string name="person_suggestions_review_count">Suggesties bekijken (%1$d)</string>
     <string name="more_options">Meer opties</string>
     <string name="person_suggestions_title">Suggesties</string>
-    <string name="settings_ai_export">Gezichtsindex exporteren</string>
-    <string name="settings_ai_export_done">Gezichtsindex geëxporteerd (%1$d gezichten).</string>
-    <string name="settings_ai_export_empty">Nog geen gezichten om te exporteren.</string>
-    <string name="settings_ai_export_warn_msg">Dit bestand bevat de gezichtsvingerafdrukken die uit je foto\'s zijn berekend. Iedereen die het krijgt, zou een gezichtsmodel van de personen in je bibliotheek kunnen reconstrueren, dus houd het privé en deel het alleen met mensen die je vertrouwt.</string>
-    <string name="settings_ai_export_warn_title">Gezichtsindex exporteren?</string>
-    <string name="settings_ai_export_share_title">Gezichtsindex delen?</string>
-    <string name="settings_ai_export_share_msg">Stuur het geëxporteerde bestand naar een andere app of een apparaat in de buurt.</string>
-    <string name="settings_ai_import">Gezichtsindex importeren</string>
-    <string name="settings_ai_import_done">%1$d gezichten, %2$d personen geïmporteerd.</string>
     <string name="settings_ai_rescan">Foto\'s opnieuw scannen</string>
     <string name="settings_ai_rescan_confirm_msg">Elke foto wordt opnieuw op gezichten gescand met meer detail, waardoor kleinere en verder weg gelegen gezichten worden gevonden. Je namen en correcties blijven behouden en worden opnieuw toegepast zodra de gezichten opnieuw zijn gedetecteerd.</string>
     <string name="settings_ai_rescan_confirm_title">Alle foto\'s opnieuw scannen?</string>
+    <string name="settings_ml_drive_restore">Herstellen uit Drive</string>
+    <string name="settings_face_file_link">Gezichten laden die met een eerdere versie zijn opgeslagen</string>
+    <string name="settings_face_file_title">Gezichten uit een eerdere versie</string>
+    <string name="settings_face_file_msg">Versie 2.5.0 en eerder sloegen gezichten met ‘Gezichtsindex exporteren’ op in een bestand met de naam photosforproton-faces.ppfi. Heb je dat bestand, kies het dan hier en de gezichten en namen komen terug. Je huidige gezichten blijven behouden. Nieuwere opslagen staan in Drive, onder ‘Herstellen uit Drive’.</string>
+    <string name="settings_ai_import_choose">Kiezen</string>
+    <string name="settings_ai_import_done">%1$d gezichten, %2$d personen geïmporteerd.</string>
+    <string name="settings_ai_import_reattach">Deze index gebruikte een ander model. De %1$d namen erin keren terug naar je foto\'s zodra ze worden gescand.</string>
+    <string name="settings_ai_import_wrong_account">Deze gezichtsindex hoort bij een ander account en kan hier niet worden geopend.</string>
     <string name="settings_ai_transfer_failed">Overdracht van gezichtsindex mislukt.</string>
     <string name="settings_ai_transfer_working">Bezig…</string>
-    <string name="settings_ai_import_wrong_account">Deze gezichtsindex hoort bij een ander account en kan hier niet worden geopend.</string>
-    <string name="settings_ai_import_reattach">Deze index gebruikte een ander model. De %1$d namen erin keren terug naar je foto\'s zodra ze worden gescand.</string>
+    <string name="settings_ml_drive_step_preparing">Voorbereiden…</string>
+    <string name="settings_ml_drive_step_encrypting_faces">Gezichtsgegevens worden versleuteld…</string>
+    <string name="settings_ml_drive_step_encrypting_search">Zoekgegevens worden versleuteld…</string>
+    <string name="settings_ml_drive_step_uploading_faces">Gezichtsgegevens worden geüpload…</string>
+    <string name="settings_ml_drive_step_uploading_search">Zoekgegevens worden geüpload…</string>
+    <string name="settings_ml_drive_step_downloading_faces">Gezichtsgegevens worden gedownload…</string>
+    <string name="settings_ml_drive_step_downloading_search">Zoekgegevens worden gedownload…</string>
+    <string name="settings_ml_drive_step_importing_faces">Gezichtsgegevens worden geïmporteerd…</string>
+    <string name="settings_ml_drive_step_importing_search">Zoekgegevens worden geïmporteerd…</string>
+    <string name="settings_ml_drive_step_finishing">Afronden…</string>
+    <string name="settings_ml_drive_restore_list_failed">Je Drive is niet bereikbaar. Probeer het later opnieuw.</string>
+    <string name="settings_ml_drive_this_device">Dit apparaat</string>
+    <string name="settings_ml_drive_another_device">Ander apparaat</string>
+    <string name="settings_ml_drive_holds_both">Gezichts- en zoekgegevens</string>
+    <string name="settings_ml_drive_holds_faces">Gezichtsgegevens</string>
+    <string name="settings_ml_drive_holds_search">Zoekgegevens</string>
+    <string name="settings_ml_drive_saved_at">Opgeslagen op %1$s</string>
+    <string name="settings_ml_drive_restore_confirm">Herstellen</string>
+    <string name="settings_ml_drive_saved">Opgeslagen in Drive</string>
+    <string name="settings_ml_drive_restored">Hersteld uit Drive</string>
+    <string name="settings_ml_drive_saved_partly">Gedeeltelijk opgeslagen</string>
+    <string name="settings_ml_drive_restored_partly">Gedeeltelijk hersteld</string>
+    <string name="settings_ml_drive_save_failed">Opslaan in Drive mislukt</string>
+    <string name="settings_ml_drive_restore_failed">Herstellen uit Drive mislukt</string>
+    <string name="settings_ml_drive_nothing_title">Nog niets om op te slaan</string>
+    <string name="settings_ml_drive_nothing_message">Dit apparaat heeft nog geen gezichts- of zoekgegevens. Laat eerst gezichtsherkenning of foto\'s zoeken je foto\'s scannen.</string>
+    <string name="settings_ml_drive_not_capable">Niet beschikbaar op dit apparaat</string>
+    <string name="settings_ml_drive_faces_not_saved">De gezichtsgegevens konden niet worden opgeslagen.</string>
+    <string name="settings_ml_drive_search_not_saved">De zoekgegevens konden niet worden opgeslagen.</string>
+    <string name="settings_ml_drive_faces_not_restored">De gezichtsgegevens konden niet worden hersteld.</string>
+    <string name="settings_ml_drive_search_not_restored">De zoekgegevens konden niet worden hersteld.</string>
+    <string name="settings_ml_drive_try_later">Probeer het later opnieuw.</string>
+    <string name="settings_ml_drive_too_new">De gegevens zijn opgeslagen door een nieuwere versie van de app. Werk de app bij en probeer het opnieuw.</string>
+    <string name="settings_ml_drive_wrong_account">Dit account kan de gegevens niet meer openen.</string>
+    <string name="settings_ml_drive_damaged">De opgeslagen kopie is beschadigd. Sla de gegevens opnieuw op vanaf het apparaat waar ze vandaan komen.</string>
+    <string name="settings_ml_restore_no_space">Niet genoeg vrije ruimte om deze gegevens te herstellen. Maak wat ruimte vrij en probeer het opnieuw.</string>
+    <string name="settings_ml_drive_names_only">De opgeslagen gezichten komen van een ander gezichtsmodel, dus alleen hun namen zijn hersteld. De namen keren terug naar je foto\'s zodra de bibliotheek wordt gescand.</string>
+    <string name="settings_ml_drive_search_other_model">De opgeslagen zoekgegevens komen van een ander zoekmodel, dus dit apparaat maakt die foto\'s zelf doorzoekbaar.</string>
+    <plurals name="settings_ml_drive_count_faces">
+        <item quantity="one">%1$d gezicht</item>
+        <item quantity="other">%1$d gezichten</item>
+    </plurals>
+    <plurals name="settings_ml_drive_count_people">
+        <item quantity="one">%1$d persoon</item>
+        <item quantity="other">%1$d personen</item>
+    </plurals>
+    <plurals name="settings_ml_drive_count_search">
+        <item quantity="one">zoekgegevens voor %1$d foto</item>
+        <item quantity="other">zoekgegevens voor %1$d foto\'s</item>
+    </plurals>
     <plurals name="person_suggestions_left">
         <item quantity="one">%1$d te bekijken</item>
         <item quantity="other">%1$d te bekijken</item>
@@ -1798,9 +2214,7 @@
     <string name="news_title">Nieuws</string>
     <string name="news_banner">Nieuws beschikbaar</string>
     <string name="news_new_badge">Nieuw</string>
-    <string name="news_settings_desc">Berichten en updates over de app</string>
     <string name="news_show_title">Nieuws tonen</string>
-    <string name="news_show_desc">Een klein stipje verschijnt als er iets nieuws is</string>
     <string name="news_empty">Nu even niets nieuws.</string>
     <string name="news_read_more">Meer lezen</string>
     <string name="news_feedback_heading">Vragen of een bug?</string>
@@ -1825,6 +2239,7 @@
     <string name="duplicates_leave_title">Selectie verwerpen?</string>
     <string name="duplicates_leave_message">Je hebt er %1$d geselecteerd. Als je nu weggaat, wordt je selectie gewist.</string>
     <string name="duplicates_leave_confirm">Verlaten</string>
+    <string name="duplicates_select_all_but_first">Alles behalve de eerste selecteren</string>
     <string name="metadata_editor_date_mode_filename">Uit bestandsnaam</string>
     <string name="metadata_editor_filename_hint">Stelt de datum van elke foto in op basis van de datum in de bestandsnaam.</string>
     <string name="metadata_editor_filename_apply">Datums herstellen</string>
@@ -1880,6 +2295,8 @@
     <string name="collage_tab_layout">Indeling</string>
     <string name="collage_tab_ratio">Verhouding</string>
     <string name="collage_trim_for_grid">Verwijder %1$d om naar een rasterindeling over te schakelen</string>
+    <string name="collage_corners">Hoeken</string>
+    <string name="collage_size">Grootte</string>
     <!-- GIF maker -->
     <string name="action_make_gif">GIF maken</string>
     <string name="gif_maker_title">GIF-maker</string>
@@ -1937,12 +2354,20 @@
     <string name="editor_straighten">Rechttrekken</string>
     <string name="editor_text_add">Tekst toevoegen</string>
     <string name="editor_text_delete">Verwijderen</string>
+    <string name="editor_text_color">Tekstkleur</string>
+    <string name="editor_text_background">Achtergrond</string>
+    <string name="editor_text_opacity">Dekking</string>
+    <string name="editor_text_corners">Hoeken</string>
     <string name="editor_text_edit">Bewerken</string>
-    <string name="editor_text_hint">Voeg tekst toe en sleep om te verplaatsen, knijp om het formaat te wijzigen</string>
-    <string name="editor_text_resize_hint">Sleep om te verplaatsen, knijp om het formaat te wijzigen</string>
     <string name="editor_tool_color">Kleur</string>
     <string name="editor_tool_draw">Tekenen</string>
     <string name="editor_tool_text">Tekst</string>
+    <string name="editor_tool_frame">Kader</string>
+    <string name="editor_frame_none">Geen</string>
+    <string name="editor_frame_polaroid">Polaroid</string>
+    <string name="editor_tab_transform">Bijsnijden en draaien</string>
+    <string name="editor_tab_more">Meer</string>
+    <string name="editor_transform_ratio">Beeldverhouding</string>
 
     <!-- Video editor -->
     <string name="video_editor_frame_failed">Kon het frame niet opslaan</string>
@@ -2098,6 +2523,9 @@
     <string name="person_unsorted_hint">Gezichten zonder zekere overeenkomst met een persoon. Selecteer afbeeldingen om een echte persoon eruit te halen, of markeer de rest als geen persoon.</string>
     <string name="person_unsorted_caption">Overgebleven gezichten die niet konden worden gekoppeld. Open om ze te sorteren.</string>
     <string name="person_rename_title">Naam wijzigen</string>
+    <string name="person_remove_name">Naam verwijderen</string>
+    <string name="person_remove_name_confirm_title">Naam verwijderen?</string>
+    <string name="person_remove_name_confirm_body">De foto\'s blijven. De groep gaat terug naar de gezichten om na te kijken en verdwijnt uit Personen als er maar één foto in zit.</string>
     <string name="person_rename_hint">Naam</string>
     <string name="permissions_default_gallery_title">Instellen als standaardgalerij</string>
     <string name="permissions_default_gallery_why">Open de systeeminstellingen om deze app in te stellen als standaard voor foto- en videobestanden.</string>
@@ -2113,20 +2541,366 @@
     <string name="folder_rename">Map hernoemen</string>
     <string name="folder_renamed">Hernoemd naar \"%1$s\"</string>
     <string name="settings_face_excluded">Uitgesloten gezichten</string>
-    <string name="settings_face_excluded_desc">Bekijk gezichten die je van een persoon hebt verwijderd of hebt afgewezen</string>
-    <string name="face_excluded_empty">Er is niets uitgesloten. Gezichten die je van een persoon verwijdert of afwijst omdat het geen persoon is, verschijnen hier, zodat je ze ongedaan kunt maken.</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">%1$s van %2$s foto\'s bekeken. %3$s wacht op een nieuwe poging.</item>
+        <item quantity="other">%1$s van %2$s foto\'s bekeken. %3$s wachten op een nieuwe poging.</item>
+    </plurals>
+    <string name="unreadable_files_title">Bestanden die niet gelezen konden worden</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s bestand</item>
+        <item quantity="other">%1$s bestanden</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">Geen beeld om te lezen in deze video</string>
+    <string name="unreadable_reason_too_large">Te groot om hier te lezen</string>
+    <string name="unreadable_reason_undecodable">Kon niet worden gedecodeerd</string>
+    <string name="unreadable_reason_waits_connection">Wacht op de verbinding</string>
+    <string name="unreadable_reason_unreadable">Kon niet worden gelezen</string>
+    <string name="unreadable_state_waiting">Wacht op een nieuwe poging</string>
+    <string name="unreadable_state_skipped">Overgeslagen</string>
+    <string name="unreadable_skip">Overslaan</string>
+    <string name="unreadable_try_again">Opnieuw proberen</string>
+    <string name="face_excluded_empty">Er is niets verborgen of uitgesloten. Personen die je verbergt en gezichten die je markeert als ‘Niet deze persoon’ of ‘Geen persoon’ verschijnen hier, zodat je ze kunt terughalen.</string>
     <string name="face_excluded_not_person_section">Niet deze persoon: %1$s</string>
-    <string name="face_excluded_ignored_section">Afgewezen (geen persoon)</string>
     <string name="face_excluded_undo">Ongedaan maken</string>
     <string name="albums_search_hint">Albums zoeken</string>
     <string name="albums_search_no_results">Geen album komt overeen met de zoekopdracht.</string>
-    <string name="settings_ai_groups_found">%1$d groepen</string>
+    <plurals name="settings_ai_groups_found">
+        <item quantity="one">%1$d groep</item>
+        <item quantity="other">%1$d groepen</item>
+    </plurals>
+    <string name="settings_ai_semantic_page_title">Foto\'s zoeken</string>
     <string name="settings_ai_faces_found">%1$d gezichten</string>
     <string name="person_rename_merge_confirm_title">Samenvoegen met bestaande persoon?</string>
     <string name="person_rename_merge_confirm_body">Er bestaat al een persoon met de naam %1$s. Die naam voegt de twee samen tot één, wat niet ongedaan kan worden gemaakt. Samenvoegen?</string>
     <string name="person_move_confirm_title">Naar deze persoon verplaatsen?</string>
     <string name="person_move_confirm_body">De selectie naar %1$s verplaatsen?</string>
     <string name="person_move_confirm">Verplaatsen</string>
+    <string name="person_show_confirm">Tonen</string>
+    <string name="person_show_confirm_body">Dit verschijnt weer onder Personen en in de suggesties, op dit apparaat en op je andere apparaten.</string>
+    <string name="person_show_confirm_title_group">Deze groep tonen?</string>
+    <string name="person_show_confirm_title">%1$s tonen?</string>
+    <string name="people_hidden_section">Verborgen</string>
+    <string name="person_shown_snackbar">Weer zichtbaar in Personen</string>
+    <string name="person_hidden_snackbar">Verborgen uit Personen</string>
+    <string name="person_hide_confirm">Verbergen</string>
+    <string name="person_hide_confirm_body">Dit verschijnt niet meer onder Personen en in de suggesties. De foto\'s en gezichten blijven bewaard en je andere apparaten verbergen dit ook. Je kunt het onderaan bij Personen onder Verborgen weer tonen.</string>
+    <string name="person_hide_confirm_title_group">Deze groep verbergen?</string>
+    <string name="person_hide_confirm_title">%1$s verbergen?</string>
+    <string name="person_hide_action">Verbergen</string>
+    <string name="person_hide">Persoon verbergen</string>
+    <string name="person_move_to_person_action">Naar persoon verplaatsen</string>
+    <string name="face_excluded_not_a_person_section">Geen persoon</string>
     <string name="settings_face_auto_merge">Waarschijnlijke overeenkomsten automatisch samenvoegen</string>
-    <string name="settings_face_auto_merge_desc">Wanneer een scan een groep vindt die zeer waarschijnlijk iemand is die je al een naam gaf, wordt die zonder vragen toegevoegd. Samenvoegen kan niet ongedaan worden gemaakt, laat dit dus uit om ze zelf te bevestigen.</string>
+
+    <string name="label_section_title">Labels</string>
+    <string name="label_add_hint">Label toevoegen</string>
+    <string name="label_remove_cd">Label %1$s verwijderen</string>
+    <string name="search_name_remove_cd">Bestandsnaam %1$s verwijderen</string>
+    <plurals name="label_full_hint">
+        <item quantity="one">%1$d van %2$d label</item>
+        <item quantity="other">%1$d van %2$d labels</item>
+    </plurals>
+    <plurals name="label_feedback_full">
+        <item quantity="one">Een foto kan maximaal %1$d label hebben</item>
+        <item quantity="other">Een foto kan maximaal %1$d labels hebben</item>
+    </plurals>
+    <string name="label_first_use_note">Labels worden alleen in de app opgeslagen. Proton Drive heeft geen eigen labels.</string>
+    <string name="label_bulk_action">Labels toevoegen</string>
+    <string name="label_bulk_hint">Labels, gescheiden door komma\'s</string>
+    <string name="label_bulk_confirm">Toevoegen</string>
+    <plurals name="label_bulk_added">
+        <item quantity="one">Labels toegevoegd aan %d foto.</item>
+        <item quantity="other">Labels toegevoegd aan %d foto\'s.</item>
+    </plurals>
+    <plurals name="label_bulk_limited">
+        <item quantity="one">%1$d foto heeft de limiet van %2$d labels bereikt.</item>
+        <item quantity="other">%1$d foto\'s hebben de limiet van %2$d labels bereikt.</item>
+    </plurals>
+    <string name="label_bulk_nothing_new">De geselecteerde foto\'s hebben deze labels al.</string>
+    <string name="label_bulk_failed">Kan de labels niet toevoegen.</string>
+    <string name="label_settings_desc">Je labels hernoemen, samenvoegen of verwijderen</string>
+    <string name="label_settings_empty">Nog geen labels. Voeg ze toe via de details van een foto.</string>
+    <string name="label_sync_channel_name">Labels back-uppen</string>
+    <string name="label_sync_channel_desc">Toont de voortgang terwijl labels in Proton Drive worden opgeslagen of hersteld.</string>
+    <string name="label_sync_save_title">Labels opslaan in Drive…</string>
+    <string name="label_sync_restore_title">Labels herstellen vanuit Drive…</string>
+    <string name="label_backup_step_encrypting">Labels versleutelen…</string>
+    <string name="label_backup_step_uploading">Labels uploaden…</string>
+    <string name="label_backup_step_looking">Opgeslagen labels zoeken…</string>
+    <string name="label_backup_step_downloading">Opgeslagen labels downloaden…</string>
+    <string name="label_backup_step_merging">Labels samenvoegen…</string>
+    <string name="label_input_hint">Zoek of voeg een label toe</string>
+    <string name="label_create_row">\"%1$s\" maken</string>
+    <string name="label_locked">Labels kunnen niet worden gewijzigd terwijl ze in Drive worden opgeslagen of hersteld.</string>
+    <string name="label_no_photos">Geen foto\'s</string>
+    <string name="label_add_photos">Foto\'s toevoegen</string>
+    <string name="label_picker_title">Foto\'s toevoegen aan \"%1$s\"</string>
+    <string name="label_picker_title_many">Foto\'s toevoegen aan de geselecteerde labels</string>
+    <string name="label_delete_selected">Labels verwijderen</string>
+    <string name="label_delete_selected_title">De geselecteerde labels verwijderen?</string>
+    <string name="label_delete_selected_message">Ze worden van alle foto\'s verwijderd waarop ze staan.</string>
+    <string name="label_leave_selection_title">Labels verlaten?</string>
+    <string name="label_leave_selection_message">Je selectie wordt gewist.</string>
+    <string name="search_label_keyword">labels|label</string>
+    <string name="filter_labels_more">Meer</string>
+    <string name="filter_labels_any">Willekeurig</string>
+    <string name="filter_labels_all">Alle</string>
+    <string name="filter_labels_search">Labels zoeken</string>
+    <string name="filter_labels_show_all">Alle foto\'s tonen</string>
+    <plurals name="filter_labels_show">
+        <item quantity="one">%d label tonen</item>
+        <item quantity="other">%d labels tonen</item>
+    </plurals>
+    <plurals name="filter_labels_count">
+        <item quantity="one">%d label</item>
+        <item quantity="other">%d labels</item>
+    </plurals>
+    <string name="label_leave_selection_confirm">Verlaten</string>
+    <string name="label_backup_restore_note">Herstelt de labels die toen zijn opgeslagen, ook de labels die je sindsdien hebt verwijderd. Labels die je sindsdien hebt toegevoegd blijven staan.</string>
+    <string name="label_backup_show_all">Alles tonen (%1$d)</string>
+    <string name="label_backup_working_save">Labels opslaan…</string>
+    <string name="label_backup_working_restore">Labels herstellen…</string>
+    <string name="label_backup_nothing_message">Nog geen enkele foto heeft labels. Voeg eerst een label toe aan een foto.</string>
+    <string name="label_backup_restore_empty">Er zijn nog geen labels opgeslagen op Drive. Gebruik op het apparaat dat ze heeft \"Opslaan in Drive\" en probeer het opnieuw.</string>
+    <string name="label_backup_up_to_date">Je labels zijn al up-to-date.</string>
+    <plurals name="label_backup_saved_count">
+        <item quantity="one">Labels van %d foto opgeslagen.</item>
+        <item quantity="other">Labels van %d foto\'s opgeslagen.</item>
+    </plurals>
+    <plurals name="label_backup_restored_count">
+        <item quantity="one">Labels bijgewerkt op %d foto.</item>
+        <item quantity="other">Labels bijgewerkt op %d foto\'s.</item>
+    </plurals>
+    <string name="label_rename_title">Naam van label wijzigen</string>
+    <string name="label_rename_merge_note">Er bestaat al een label met de naam %1$s. Bij opslaan worden de twee samengevoegd tot één label.</string>
+    <string name="label_rename_save">Opslaan</string>
+    <string name="label_rename_merge">Samenvoegen</string>
+    <string name="label_delete_action">Label verwijderen</string>
+    <string name="label_delete_unused_title">Dit label verwijderen?</string>
+    <plurals name="label_delete_confirm_title">
+        <item quantity="one">Dit label van %d foto verwijderen?</item>
+        <item quantity="other">Dit label van %d foto\'s verwijderen?</item>
+    </plurals>
+    <string name="label_delete_confirm">Verwijderen</string>
+    <string name="edit_upload_failed_channel_name">Meldingen over geüploade bewerkingen</string>
+    <string name="edit_upload_failed_channel_desc">Laat het weten wanneer de bewerking van een foto of video niet naar Drive kon worden geüpload.</string>
+    <string name="edit_upload_failed_title">Je bewerking is niet geüpload</string>
+    <string name="edit_upload_failed_text_kept">Drive was niet bereikbaar, dus de bewerkte kopie is in plaats daarvan in je galerij opgeslagen.</string>
+    <string name="edit_upload_failed_text_lost">Drive was niet bereikbaar en de bewerkte kopie kon niet worden opgeslagen. Open het origineel en bewerk het opnieuw.</string>
+    <string name="edit_album_add_failed_title">Bewerkte kopie niet aan het album toegevoegd</string>
+    <string name="edit_album_add_failed_text">De bewerkte kopie is opgeslagen, maar kon niet aan het album worden toegevoegd. Open de kopie en kies Aan album toevoegen.</string>
+    <string name="changed_copy_replaced_title">Vervangen door je bewerking (%1$d)</string>
+    <string name="changed_copy_replaced_text">Het origineel staat in de Proton-prullenbak.</string>
+    <string name="changed_copy_kept_title">Bewerking als kopie opgeslagen (%1$d)</string>
+    <string name="changed_copy_kept_text">Het origineel kon niet worden vervangen, dus beide staan er.</string>
+    <string name="changed_copy_not_uploaded_title">Bewerking niet geüpload (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Het gewijzigde bestand blijft op het apparaat; de foto in Proton is ongewijzigd.</string>
+    <string name="upload_status_compressing_percent">Comprimeren %1$d%%</string>
+    <string name="sync_worker_notification_compressing">Video comprimeren (%1$d%%)</string>
+    <string name="compression_badge_hardware">Hardware</string>
+    <string name="compression_badge_software">Software</string>
+    <string name="activity_hist_saved">%1$s bespaard</string>
+    <string name="compression_preset_high">Hoog</string>
+    <string name="compression_preset_balanced">Gebalanceerd</string>
+    <string name="compression_preset_small">Klein</string>
+    <string name="compression_quality">Kwaliteit</string>
+    <string name="compression_preset_high_desc">Dicht bij het origineel, bescheiden besparing</string>
+    <string name="compression_preset_balanced_desc">Goede kwaliteit, flinke besparing, tot 1080p</string>
+    <string name="compression_preset_small_desc">Kleinste bestanden, 720p op 30 fps, meer zichtbaar verlies</string>
+    <string name="compression_codec">Codec</string>
+    <string name="compression_codec_auto">Automatisch</string>
+    <string name="compression_codec_keep">Zoals origineel</string>
+    <string name="compression_badge_needs_hardware">Vereist een hardware-encoder</string>
+    <string name="compression_badge_not_supported">Niet ondersteund op deze telefoon</string>
+    <string name="compression_hint_avc">H.264 speelt overal af: oudere telefoons, tv’s en elke browser.</string>
+    <string name="compression_hint_hevc">H.265 is ongeveer een derde kleiner dan H.264. iPhone, Mac en de meeste Android-telefoons spelen het af; Proton Drive in Firefox, of in Chrome en Edge zonder hardware-ondersteuning, toont mogelijk geen voorbeeld.</string>
+    <string name="compression_hint_av1">AV1 levert de kleinste bestanden. Chrome, Firefox en Edge spelen het af; bij Apple alleen iPhone 15 Pro, Macs met M3 en nieuwer.</string>
+    <string name="compression_hint_keep">Elke video houdt zijn eigen codec; een codec die deze telefoon niet kan coderen, wordt H.264.</string>
+    <string name="compression_codec_info_title">Over videocodecs</string>
+    <string name="compression_codec_desc_auto">Kiest het beste wat deze telefoon kan coderen</string>
+    <string name="compression_codec_desc_avc">Speelt overal af: oudere telefoons, tv\'s en elke browser</string>
+    <string name="compression_codec_desc_hevc">Ongeveer een derde kleiner dan H.264; sommige browsers tonen het niet</string>
+    <string name="compression_codec_desc_av1">Kleinste bestanden; oudere apparaten en sommige browsers spelen het niet af</string>
+    <string name="compression_estimate">Ongeveer %1$s per minuut %2$dp-video</string>
+    <string name="compression_unavailable_fallback">%1$s is niet beschikbaar op deze telefoon, dus video’s gebruiken %2$s.</string>
+    <!-- 2.6.0 -->
+    <string name="whats_new_260s_sync_title">Op elk apparaat hetzelfde</string>
+    <string name="whats_new_260s_sync_body">Namen, labels, verborgen foto\'s en instellingen worden in je Drive bewaard en gaan mee naar je andere telefoons en de computer.</string>
+    <string name="whats_new_260s_labels_title">Labels</string>
+    <string name="whats_new_260s_labels_body">Geef je foto\'s labels en vind ze daarna terug per label.</string>
+    <string name="whats_new_260s_phototext_title">Zoek de tekst in foto\'s</string>
+    <string name="whats_new_260s_phototext_body">Zet een woord tussen aanhalingstekens, zoals “menu”, om de foto\'s te vinden waarop het staat.</string>
+    <string name="whats_new_260s_encrypt_title">Versleuteld op je telefoon</string>
+    <string name="whats_new_260s_encrypt_body">Je bibliotheek, verborgen foto\'s en instellingen worden versleuteld op je telefoon bewaard.</string>
+    <string name="whats_new_260s_compress_title">Kleinere video\'s</string>
+    <string name="whats_new_260s_compress_body">Maak video\'s kleiner voor het uploaden, en verklein foto\'s en video\'s die al op Drive staan om ruimte vrij te maken.</string>
+    <string name="whats_new_260s_themes_title">Bladeren op thema</string>
+    <string name="whats_new_260s_themes_body">Stranden, eten, huisdieren en meer, voor je gegroepeerd in Collectie.</string>
+    <string name="whats_new_260s_expiry_title">Links die verlopen</string>
+    <string name="whats_new_260s_expiry_body">Geef een gedeelde link een einddatum, of zet hem op elk moment uit.</string>
+    <string name="whats_new_260s_savealbum_title">Opslaan uit gedeelde albums</string>
+    <string name="whats_new_260s_savealbum_body">Kopieer een foto uit een album dat iemand met je deelt naar je eigen Drive.</string>
+    <string name="whats_new_260s_zipshare_title">Versturen als ZIP</string>
+    <string name="whats_new_260s_zipshare_body">Verstuur meerdere foto\'s als één ZIP, als je wilt met een wachtwoord.</string>
+    <string name="whats_new_260s_video_title">Ondertitels en audiosporen</string>
+    <string name="whats_new_260s_video_body">Kies de taal en ondertitels van een video, en tik twee keer om 10 seconden te springen.</string>
+    <string name="whats_new_260s_otherapps_title">Werkt met je andere apps</string>
+    <string name="whats_new_260s_otherapps_body">Maak een back-up via het Delen-menu van elke app, stel een foto in als achtergrond en kies in andere apps foto\'s van hier.</string>
+    <string name="whats_new_260s_icon_title">Kies je app-icoon</string>
+    <string name="whats_new_260s_icon_body">Kies een nieuwe look, of vermom de app als klok, rekenmachine of notitie-app.</string>
+    <string name="whats_new_260s_speed_title">Snellere app</string>
+    <string name="whats_new_260s_faces_title">Snellere gezichtsherkenning</string>
+    <string name="whats_new_260s_grouping_title">Betere groepering van gezichten</string>
+    <string name="whats_new_260s_fixfaces_title">Gezichten makkelijker corrigeren</string>
+    <string name="whats_new_260s_albums_title">Vernieuwd tabblad Albums</string>
+    <string name="whats_new_260s_editor_title">Meer bewerkingsopties</string>
+    <string name="whats_new_260s_search_title">Slimmer zoeken</string>
+    <string name="whats_new_260s_details_title">Meer fotodetails</string>
+    <string name="whats_new_260s_formats_title">Meer bestandstypen</string>
+    <string name="whats_new_260s_backup_title">Betrouwbaardere back-up</string>
+    <string name="whats_new_260s_imports_title">Importeren</string>
+    <string name="whats_new_260s_imports_body">Haal een map, elke ZIP of Live Photos binnen, en ga verder waar een import stopte.</string>
+    <string name="whats_new_260s_more">En nog veel meer verbeteringen.</string>
+    <string name="whats_new_features_link">Bekijk alles wat de app kan</string>
+    <string name="viewer_save_to_drive">Opslaan in mijn Drive</string>
+    <string name="viewer_saved_to_drive">Opgeslagen in Drive</string>
+    <string name="viewer_already_in_drive">Staat al in Drive</string>
+    <string name="viewer_save_to_drive_failed">Opslaan in Drive mislukt</string>
+    <string name="viewer_remove_shared_confirm_body">De foto wordt uit het gedeelde album gehaald. Ze blijft bij de eigenaar van het album en is hier niet meer te zien.</string>
+    <string name="onboarding_ml_title">Slimme functies op je apparaat</string>
+    <string name="onboarding_ml_subtitle">Vind mensen en dingen in je foto\'s en kopieer er tekst uit. Alles draait op deze telefoon en niets verlaat hem.</string>
+    <string name="onboarding_ml_size">%1$s download</string>
+    <string name="onboarding_ml_note">De modellen worden eenmalig gedownload, na de installatie, op de achtergrond. Wifi wordt aanbevolen, want zonder wifi gebruikt de download mobiele data.</string>
+    <string name="viewer_not_person_title">Is dit niet %1$s?</string>
+    <string name="viewer_not_person_body">Het gezicht wordt van %1$s losgekoppeld. De foto blijft staan en het gezicht kan aan iemand anders worden voorgesteld.</string>
+    <string name="viewer_not_person_confirm">Niet %1$s</string>
+    <!-- App icon page: launcher icon choice, disguises, confirmation -->
+    <string name="settings_app_icon">App-pictogram</string>
+    <string name="app_icon_section_preview">Voorbeeld</string>
+    <string name="app_icon_section_disguise">Vermomming</string>
+    <string name="app_icon_disguise_intro">Ziet eruit als een gewone app. Ook de naam op het startscherm verandert.</string>
+    <string name="app_icon_cut_entries">Deel- en kiezerinvoer verbergen</string>
+    <string name="app_icon_cut_entries_desc">Als je een van de drie vermommingspictogrammen kiest, worden de deelinvoer Back-up naar Drive en de invoer van de externe fotokiezer uitgezet. Bij elk ander pictogram gaan ze weer aan.</string>
+    <string name="app_icon_disguise_hint">Alleen het pictogram en de naam op je startscherm veranderen. Meldingen, de Android-instellingen en het menu Openen met tonen nog steeds Photos for Proton, en de appvergrendeling vraagt nog steeds eerst.</string>
+    <string name="app_icon_variants_hint">De launcher kan enkele seconden nodig hebben om een nieuw pictogram te tonen en mogelijk moet je het opnieuw aan het startscherm toevoegen. Bij thema-pictogrammen op Android 13 of nieuwer zien alle kleuren er hetzelfde uit.</string>
+    <string name="app_icon_default">Standaard</string>
+    <string name="app_icon_black">Zwart</string>
+    <string name="app_icon_white">Wit</string>
+    <string name="app_icon_silver">Zilver</string>
+    <string name="app_icon_santa">Kerst</string>
+    <string name="app_icon_label_clock">Klok</string>
+    <string name="app_icon_label_calculator">Rekenmachine</string>
+    <string name="app_icon_label_notes">Notities</string>
+    <string name="app_icon_preview_default">Standaardpictogram</string>
+    <string name="app_icon_preview_disguise">Vermomming: %1$s</string>
+    <string name="app_icon_preview_variant">Variant: %1$s</string>
+    <string name="app_icon_confirm_title">App-pictogram wijzigen: %1$s?</string>
+    <string name="app_icon_confirm_disguise">Het pictogram en de naam op je startscherm worden: %1$s. De app opent nog steeds %2$s en de appvergrendeling vraagt nog steeds eerst.</string>
+    <string name="app_icon_confirm_variant">Het pictogram op je startscherm wordt: %1$s. De naam blijft %2$s.</string>
+    <string name="app_icon_confirm_delay">Het wijzigen van het pictogram kan een paar seconden duren. Op sommige telefoons sluit de app bij het wisselen; open hem dan opnieuw via het nieuwe pictogram.</string>
+    <string name="app_icon_readd_hint">Mogelijk moet je het pictogram opnieuw aan je startscherm toevoegen.</string>
+    <string name="app_icon_confirm_still_visible">Meldingen, de Android-instellingen en het menu Openen met tonen nog steeds %1$s.</string>
+    <string name="app_icon_confirm_action">Pictogram wijzigen</string>
+    <string name="app_icon_changed">Pictogram gewijzigd. De launcher kan een paar seconden nodig hebben om bij te werken.</string>
+    <string name="app_icon_failed">Het pictogram kon niet worden gewijzigd.</string>
+    <string name="app_icon_a11y_disguise_selected">%1$s, vermommingspictogram, geselecteerd</string>
+    <string name="app_icon_a11y_disguise">%1$s, vermommingspictogram</string>
+    <string name="app_icon_a11y_selected">%1$s, geselecteerd</string>
+    <string name="album_arrange_photos">Foto\'s ordenen</string>
+    <string name="arrange_hint">Houd een foto ingedrukt om hem te verplaatsen. Tik op foto\'s om er meerdere te selecteren.</string>
+    <string name="arrange_move_to_start">Naar het begin</string>
+    <string name="arrange_move_to_end">Naar het einde</string>
+    <string name="arrange_move_here">Hierheen</string>
+    <string name="arrange_pick_target">Tik op de foto waarnaast de selectie moet komen</string>
+    <string name="arrange_before">Ervoor</string>
+    <string name="arrange_after">Erna</string>
+    <string name="arrange_done">Klaar</string>
+    <string name="arrange_selected_count">%1$d geselecteerd</string>
+    <string name="arrange_discard_title">Nieuwe volgorde verwerpen?</string>
+    <string name="arrange_discard_message">De foto\'s gaan terug naar hun plek.</string>
+    <string name="arrange_discard_confirm">Verwerpen</string>
+    <string name="arrange_discard_keep">Verder ordenen</string>
+    <string name="arrange_saved">Volgorde opgeslagen</string>
+    <string name="albums_sort_newest_photo">Nieuwste foto</string>
+    <string name="local_encryption_title">Lokale versleuteling</string>
+    <string name="local_encryption_desc">Bibliotheek, verborgen foto\'s, miniaturen en instellingen op deze telefoon</string>
+    <string name="local_encryption_state_on">Aan</string>
+    <string name="local_encryption_state_encrypting">Versleutelen…</string>
+    <string name="local_encryption_state_locked">Vergrendeld</string>
+    <string name="local_encryption_sheet_title">Extra versleuteling op deze telefoon</string>
+    <string name="local_encryption_sheet_lead">Android bewaart de gegevens van de app al in privéopslag waar andere apps niet bij kunnen. Daarbovenop versleutelt de app:</string>
+    <string name="local_encryption_sheet_note">Dit is een extra, geen reparatie: ook de officiële Proton Drive-app versleutelt zijn miniaturen, instellingen en offline bestanden op de telefoon niet. De extra laag telt alleen in zeldzame gevallen, bijvoorbeeld als iemand de bestanden van de app van de telefoon kopieert. Zo\'n kopie gaat niet open zonder deze telefoon of je wachtwoord.</string>
+    <string name="local_encryption_item_library">Bibliotheekdatabase</string>
+    <string name="local_encryption_item_hidden">Verborgen foto\'s</string>
+    <string name="local_encryption_item_settings">Instellingen en activiteitsgeschiedenis</string>
+    <string name="local_encryption_item_cache">Miniaturen en foto\'s die vanuit Proton Drive zijn geopend</string>
+    <string name="local_encryption_account_note">De sleutel is gekoppeld aan je Proton-account. Raakt de telefoon hem ooit kwijt, dan opent inloggen op hetzelfde account je gegevens weer.</string>
+    <string name="local_encryption_password_note">Je wachtwoord voor verborgen foto\'s opent deze gegevens ook als de telefoon de sleutel ooit kwijtraakt.</string>
+    <string name="local_encryption_guest_title">Stel een wachtwoord voor verborgen foto\'s in.</string>
+    <string name="local_encryption_guest_note">Zonder account staat de sleutel alleen in de beveiligde opslag van deze telefoon. Raakt de telefoon hem ooit kwijt, dan zijn je verborgen foto\'s niet te herstellen, tenzij je er een wachtwoord voor instelt.</string>
+    <string name="local_encryption_guest_hide_title">Houd je verborgen foto\'s herstelbaar</string>
+    <string name="local_encryption_not_now">Niet nu</string>
+    <string name="local_encryption_set_password">Wachtwoord instellen</string>
+    <string name="local_encryption_ok">OK</string>
+    <string name="local_encryption_locked_title">Een deel van je gegevens is vergrendeld</string>
+    <string name="local_encryption_locked_password">Deze telefoon is de sleutel kwijt die een deel van je gegevens opent. Er is niets verwijderd. Voer je wachtwoord voor verborgen foto\'s in om ze weer te openen.</string>
+    <string name="local_encryption_locked_account">Deze telefoon is de sleutel kwijt die een deel van je gegevens opent. Er is niets verwijderd. Inloggen bij het account waar hij bij hoort, opent ze weer.</string>
+    <string name="local_encryption_password_field">Wachtwoord voor verborgen foto\'s</string>
+    <string name="local_encryption_wrong_password">Dit wachtwoord opent ze niet</string>
+    <string name="local_encryption_unlock">Ontgrendelen</string>
+    <string name="local_encryption_unlocked">Ontgrendeld</string>
+    <string name="local_encryption_unlocked_restart">Ontgrendeld. Je bibliotheek komt terug bij de volgende start van de app.</string>
+    <string name="settings_held_back_title">Instellingen zijn vergrendeld</string>
+    <string name="settings_held_back_body">De instellingen van deze telefoon konden niet worden geopend. Ze blijven ongewijzigd bewaard en je foto\'s blijven bedekt tot ze weer opengaan, wat vanzelf gebeurt zodra hun sleutel terug is. Je kunt ook zonder ze doorgaan en ze later openen via Lokale versleuteling met je wachtwoord voor Verborgen.</string>
+    <string name="settings_held_back_body_unreadable">De instellingen van deze telefoon kunnen nu niet worden gelezen. Je foto\'s blijven bedekt terwijl de app het opnieuw probeert.</string>
+    <string name="settings_held_back_retry">Opnieuw proberen</string>
+    <string name="settings_held_back_continue">Doorgaan zonder</string>
+    <string name="settings_held_back_confirm_title">Doorgaan zonder je instellingen?</string>
+    <string name="settings_held_back_confirm_body">De app start met de standaardinstellingen. Foto\'s die je in de cloud hebt verborgen, kunnen weer zichtbaar worden tot de bewaarde instellingen opengaan, wat later nog kan gebeuren. De app-vergrendeling blijft aan.</string>
+    <string name="settings_held_back_confirm_action">Doorgaan</string>
+    <string name="settings_change_not_saved">Een wijziging in de instellingen kon niet worden opgeslagen. Probeer het zo meteen opnieuw.</string>
+    <string name="sign_out_not_started">Het afmelden kon niet worden gestart. Probeer het zo meteen opnieuw.</string>
+    <string name="sign_out_failed">Afmelden mislukt. Je bent nog steeds aangemeld. Probeer het opnieuw.</string>
+    <string name="details_signature_verified">Digitale handtekening geverifieerd. Dit bestand is veilig geüpload door %1$s.</string>
+    <string name="details_signature_anonymous">een anonieme gebruiker</string>
+    <string name="details_signature_unverified">De digitale handtekening kon niet worden geverifieerd: %1$s.</string>
+    <string name="details_signature_part_key">sleutel</string>
+    <string name="details_signature_part_name">naam</string>
+    <string name="details_signature_part_content">inhoud</string>
+    <string name="details_created_by">Gemaakt door</string>
+    <string name="details_media_type">Mediatype</string>
+    <string name="details_advanced">Geavanceerde details</string>
+    <string name="details_size_bytes">Grootte in bytes</string>
+    <string name="details_original_size_bytes">Oorspronkelijke grootte in bytes</string>
+    <string name="details_easy_switch">Geïmporteerd door Easy Switch</string>
+    <string name="details_yes">Ja</string>
+    <string name="details_no">Nee</string>
+    <string name="details_download">Details downloaden</string>
+    <string name="details_full_data">Alle gegevens</string>
+    <string name="details_no_sensitive">Zonder gevoelige gegevens</string>
+    <string name="details_save_failed">De details konden niet worden opgeslagen</string>
+    <string name="details_saved">1 bestand gedownload.</string>
+    <string name="details_media_type_unknown">Onbekend</string>
+    <string name="hidden_copy_not_kept_hidden">De nieuwe kopie kon niet verborgen blijven; het origineel blijft bewaard</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">%1$d bestand overgeslagen: geen foto of video</item>
+        <item quantity="other">%1$d bestanden overgeslagen: geen foto of video</item>
+    </plurals>
+    <string name="import_nothing_found">Daar zijn geen foto\'s of video\'s gevonden, dus er is niets geüpload.</string>
+    <string name="video_tracks">Audio en ondertiteling</string>
+    <string name="video_tracks_audio">Audio</string>
+    <string name="video_tracks_subtitles">Ondertiteling</string>
+    <string name="video_tracks_size">Grootte van ondertiteling</string>
+    <string name="video_tracks_off">Uit</string>
+    <string name="video_tracks_load">Ondertitelbestand laden…</string>
+    <string name="video_tracks_small">Klein</string>
+    <string name="video_tracks_medium">Middel</string>
+    <string name="video_tracks_large">Groot</string>
+    <string name="video_track_failed">Dit spoor kan niet worden afgespeeld</string>
+    <string name="video_tracks_in_video">In de video</string>
+    <string name="video_tracks_beside">Naast de video</string>
+    <string name="video_tracks_forced">%1$s (geforceerd)</string>
+    <string name="video_tracks_numbered">Spoor %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

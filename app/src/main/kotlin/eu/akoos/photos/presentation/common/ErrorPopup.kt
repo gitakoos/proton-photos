@@ -32,13 +32,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.Color
 import eu.akoos.photos.presentation.theme.Bg2
@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.lock.LocalAppLock
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.ErrorColor
 
@@ -85,6 +86,9 @@ import eu.akoos.photos.presentation.theme.ErrorColor
  *  - Optional "Copy" button — clipboard write happens here; the [onCopy] callback
  *    runs after the write so the caller can show a "Copied" snackbar.
  *  - Dismiss button always last, matching M3's primary-action-rightmost convention.
+ *
+ * [isError] false turns the same sheet into a plain result: a check in the accent colour instead of
+ * the warning mark, for an outcome that went as asked.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +101,13 @@ fun ErrorPopup(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     dismissLabel: String? = null,
+    isError: Boolean = true,
 ) {
+    // The sheet is a window of its own, so one raised while the app lock shows would open above it. It
+    // waits instead: nothing is composed while locked, the caller keeps its error, and the sheet shows on
+    // the unlock.
+    val appLock = LocalAppLock.current
+    if (appLock.isLocked) return
     val colors = AppColors.current
     val resolvedDismissLabel = dismissLabel ?: stringResource(R.string.err_dismiss_ok)
     val clipboard = LocalClipboardManager.current
@@ -115,8 +125,10 @@ fun ErrorPopup(
         message
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    AppModalSheet(
+        // Reported once the sheet has animated away, even when the lock takes it down mid-animation, so
+        // one that arrives while locked is dropped and the error shows again on the unlock.
+        onDismissRequest = { if (!appLock.isLocked) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SheetBg,
         scrimColor = Color.Black.copy(alpha = 0.5f),
@@ -130,9 +142,9 @@ fun ErrorPopup(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.ErrorOutline,
+                    imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = ErrorColor,
+                    tint = if (isError) ErrorColor else colors.accent,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(10.dp))

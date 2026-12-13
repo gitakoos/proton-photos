@@ -70,7 +70,6 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -106,6 +105,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.CloudPhoto
+import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.common.decoderFallbackRenderersFactory
 import eu.akoos.photos.presentation.common.rememberVideoFilmstripFrames
@@ -213,7 +213,7 @@ private fun GifMakerContent(
     // own repeat mode is off.
     val previewPlayer = remember(videoUri) {
         ExoPlayer.Builder(context, decoderFallbackRenderersFactory(context)).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.parse(videoUri)))
+            setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(videoUri))))
             prepare()
             playWhenReady = true
             volume = 0f
@@ -360,7 +360,7 @@ private fun GifMakerContent(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GifQualitySheet(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
         containerColor = Bg2,
@@ -499,7 +499,7 @@ private fun GifSavePill(onClick: () -> Unit) {
 
 @Composable
 private fun GifToolTab(tool: GifTool, selected: Boolean, onClick: () -> Unit) {
-    val label = LocalContext.current.getString(tool.labelRes)
+    val label = stringResource(tool.labelRes)
     // The selection fills in and the icon springs up a touch, so switching tools reads as a
     // deliberate move rather than an instant swap.
     val bgAlpha by animateFloatAsState(if (selected) 0.22f else 0f, tween(200), label = "gif_tab_bg")

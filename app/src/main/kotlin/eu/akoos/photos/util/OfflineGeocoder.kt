@@ -25,6 +25,7 @@ package eu.akoos.photos.util
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.cos
@@ -53,8 +54,9 @@ object OfflineGeocoder {
     data class GeoCountry(val code: String, val displayName: String)
 
     /** A reverse-geocode split into its parts, so a caller can group by country as well as show the
-     *  "City, Country" label. */
-    data class GeoLabel(val city: String, val countryCode: String, val countryName: String) {
+     *  "City, Country" label. [cityId] is the dataset row, which tells apart two cities of one name in one
+     *  country; -1 when the label was not read from the dataset. */
+    data class GeoLabel(val city: String, val countryCode: String, val countryName: String, val cityId: Int = -1) {
         val label: String get() = "$city, $countryName"
     }
 
@@ -69,10 +71,97 @@ object OfflineGeocoder {
     )
 
     private class Db(
-        val lat: FloatArray,
-        val lon: FloatArray,
+        val nearest: NearestCityIndex,
         val rows: List<CityRow>,
     )
+
+    /**
+     * Nearest city lookup over the city coordinates, kept sorted by latitude. A query starts at its own
+     * latitude and walks outwards in both directions, and stops once the latitude gap alone is larger
+     * than the best distance found, since no city further out can be closer. It answers exactly what a
+     * scan of every city answers ([nearestByScan]), the lowest index on a tie included, while reading a
+     * few hundred cities instead of all of them; with a hundred thousand located photos, a scan of every
+     * city per photo takes seconds.
+     */
+    internal class NearestCityIndex(lat: FloatArray, lon: FloatArray) {
+        private val order: IntArray = lat.indices.sortedBy { lat[it] }.toIntArray()
+        private val sortedLat = FloatArray(order.size) { lat[order[it]] }
+        private val sortedLon = FloatArray(order.size) { lon[order[it]] }
+
+        /** Index of the city nearest to [latitude]/[longitude] (equirectangular, longitude scaled by
+         *  cos(latitude)), or -1 when there is none or a coordinate is not finite. */
+        fun nearest(latitude: Double, longitude: Double): Int {
+            if (order.isEmpty() || !latitude.isFinite() || !longitude.isFinite()) return -1
+            val cosLat = cos(Math.toRadians(latitude))
+            // First position whose latitude is at least the query's.
+            var lo = 0
+            var hi = order.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedLat[mid] < latitude) lo = mid + 1 else hi = mid
+            }
+            var best = -1
+            var bestDist = Double.MAX_VALUE
+            var up = lo
+            var down = lo - 1
+            while (up < order.size || down >= 0) {
+                var advanced = false
+                if (up < order.size) {
+                    val dLat = sortedLat[up] - latitude
+                    // Equal gap still reads on: a city straight north can tie and carry a lower index.
+                    if (dLat * dLat <= bestDist) {
+                        val dLon = (sortedLon[up] - longitude) * cosLat
+                        val dist = dLat * dLat + dLon * dLon
+                        val index = order[up]
+                        if (dist < bestDist || (dist == bestDist && index < best)) {
+                            bestDist = dist
+                            best = index
+                        }
+                        up++
+                        advanced = true
+                    } else {
+                        up = order.size
+                    }
+                }
+                if (down >= 0) {
+                    val dLat = sortedLat[down] - latitude
+                    if (dLat * dLat <= bestDist) {
+                        val dLon = (sortedLon[down] - longitude) * cosLat
+                        val dist = dLat * dLat + dLon * dLon
+                        val index = order[down]
+                        if (dist < bestDist || (dist == bestDist && index < best)) {
+                            bestDist = dist
+                            best = index
+                        }
+                        down--
+                        advanced = true
+                    } else {
+                        down = -1
+                    }
+                }
+                if (!advanced) break
+            }
+            return best
+        }
+    }
+
+    /** The scan of every city that [NearestCityIndex] answers like; kept for the test that pins the two
+     *  together. */
+    internal fun nearestByScan(lat: FloatArray, lon: FloatArray, latitude: Double, longitude: Double): Int {
+        val cosLat = cos(Math.toRadians(latitude))
+        var best = -1
+        var bestDist = Double.MAX_VALUE
+        for (i in lat.indices) {
+            val dLat = lat[i] - latitude
+            val dLon = (lon[i] - longitude) * cosLat
+            val dist = dLat * dLat + dLon * dLon
+            if (dist < bestDist) {
+                bestDist = dist
+                best = i
+            }
+        }
+        return best
+    }
 
     @Volatile private var db: Db? = null
 
@@ -92,28 +181,18 @@ object OfflineGeocoder {
     suspend fun reverseGeocodeDetailed(context: Context, latitude: Double, longitude: Double): GeoLabel? =
         withContext(Dispatchers.Default) {
             val d = ensureLoaded(context.applicationContext) ?: return@withContext null
-            val row = nearestRow(d, latitude, longitude) ?: return@withContext null
-            GeoLabel(row.name, row.countryCode, countryDisplayName(row.countryCode))
+            val index = d.nearest.nearest(latitude, longitude)
+            if (index < 0) return@withContext null
+            val row = d.rows[index]
+            GeoLabel(row.name, row.countryCode, countryDisplayName(row.countryCode), cityId = index)
         }
 
     /**
-     * Equirectangular nearest-neighbour: a degree of longitude shrinks toward the poles, so scale the
-     * longitude delta by cos(latitude) before comparing. Squared distance is enough to rank; ~34k points
-     * is a sub-millisecond linear scan.
+     * Equirectangular nearest-neighbour: a degree of longitude shrinks toward the poles, so the longitude
+     * delta is scaled by cos(latitude) before comparing; see [NearestCityIndex].
      */
     private fun nearestRow(d: Db, latitude: Double, longitude: Double): CityRow? {
-        val cosLat = cos(Math.toRadians(latitude))
-        var best = -1
-        var bestDist = Double.MAX_VALUE
-        for (i in d.lat.indices) {
-            val dLat = d.lat[i] - latitude
-            val dLon = (d.lon[i] - longitude) * cosLat
-            val dist = dLat * dLat + dLon * dLon
-            if (dist < bestDist) {
-                bestDist = dist
-                best = i
-            }
-        }
+        val best = d.nearest.nearest(latitude, longitude)
         return if (best < 0) null else d.rows[best]
     }
 
@@ -121,17 +200,19 @@ object OfflineGeocoder {
     private fun countryDisplayName(code: String): String =
         Locale("", code).getDisplayCountry(Locale.getDefault()).ifBlank { code }
 
+    /** [countries] named and ordered in the platform default locale. */
+    suspend fun countries(context: Context): List<GeoCountry> = countries(context, Locale.getDefault())
+
     /**
-     * The distinct countries present in the dataset, each with its localized display name, sorted by
-     * that name. Empty when the dataset can't be loaded. Suspends on [Dispatchers.Default] like
+     * The distinct countries present in the dataset, each named in [locale] (see [countryName]) and
+     * ordered the way [locale] alphabetizes, so an accented initial sorts beside its base letter rather
+     * than after Z. Empty when the dataset can't be loaded. Suspends on [Dispatchers.Default] like
      * [reverseGeocode] and reuses the same cached dataset.
      */
-    suspend fun countries(context: Context): List<GeoCountry> =
+    suspend fun countries(context: Context, locale: Locale): List<GeoCountry> =
         withContext(Dispatchers.Default) {
             val d = ensureLoaded(context.applicationContext) ?: return@withContext emptyList()
-            distinctCountries(d.rows) { code ->
-                Locale("", code).getDisplayCountry(Locale.getDefault()).ifBlank { code }
-            }
+            distinctCountries(d.rows, { code -> countryName(code, locale) }, Collator.getInstance(locale))
         }
 
     /**
@@ -180,7 +261,7 @@ object OfflineGeocoder {
             lats[i] = rows[i].latitude.toFloat()
             lons[i] = rows[i].longitude.toFloat()
         }
-        return Db(lat = lats, lon = lons, rows = rows)
+        return Db(nearest = NearestCityIndex(lats, lons), rows = rows)
     }
 
     /**
@@ -257,19 +338,30 @@ object OfflineGeocoder {
 
     /**
      * The distinct ISO country codes in [rows], each mapped to a display name via [displayNameFor] and
-     * sorted by that name. [displayNameFor] is injected (production passes the platform locale lookup)
-     * so the mapping is pinned in tests without depending on the JVM's locale data. Pure.
+     * sorted by that name, by code point. [displayNameFor] is injected (production passes the platform
+     * locale lookup) so the mapping is pinned in tests without depending on the JVM's locale data. Pure.
      */
     internal fun distinctCountries(
         rows: List<CityRow>,
         displayNameFor: (String) -> String,
+    ): List<GeoCountry> = distinctCountries(rows, displayNameFor, naturalOrder())
+
+    /**
+     * [distinctCountries] with the names ranked by [order]. A locale's [Collator] ranks them the way that
+     * language alphabetizes, so "Írország" lands beside "Izland", where a code-point order puts it after
+     * "Zambia". Pure.
+     */
+    internal fun distinctCountries(
+        rows: List<CityRow>,
+        displayNameFor: (String) -> String,
+        order: Comparator<in String>,
     ): List<GeoCountry> =
         rows.asSequence()
             .map { it.countryCode }
             .filter { it.isNotBlank() }
             .distinct()
             .map { code -> GeoCountry(code, displayNameFor(code)) }
-            .sortedBy { it.displayName }
+            .sortedWith(compareBy<GeoCountry, String>(order) { it.displayName })
             .toList()
 
     /** Lower-cases [value] and strips diacritics so "Zürich" and "zurich" compare equal. */

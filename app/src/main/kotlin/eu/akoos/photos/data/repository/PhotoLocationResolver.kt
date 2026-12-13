@@ -33,8 +33,8 @@ import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.repository.drive.AlbumCryptoChain
 import eu.akoos.photos.data.repository.drive.LinkDetailHelpers
+import eu.akoos.photos.data.repository.drive.OwnerAlbumKeyCache
 import eu.akoos.photos.data.repository.drive.PhotosShareService
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,9 +46,9 @@ private const val TAG = "PhotoLocationResolver"
  * [CloudGpsBackfillScheduler] walk and by the download path, which needs a single photo's coordinates
  * on demand so an exported file keeps its location.
  *
- * The ONLY location source is the cloud XAttr Location block. A photo uploaded with GPS stripped has
+ * The location source here is the cloud XAttr Location block. A photo uploaded with GPS stripped has
  * no Location in its XAttr, so [locate] and [resolve] yield null for it and the caller writes nothing;
- * coordinates are never invented from any other source.
+ * a fix the file itself carries is read by [CloudContentGpsBackfill] and the download path instead.
  *
  * Resolving the parent key mirrors [eu.akoos.photos.data.repository.drive.ThumbnailDecryptScheduler]:
  * the photo's nodeKey was encrypted to its parent link's key (the photos root, or an album). That
@@ -66,9 +66,9 @@ class PhotoLocationResolver @Inject constructor(
     private val shareService: PhotosShareService,
     private val linkDetailHelpers: LinkDetailHelpers,
     private val albumCryptoChain: AlbumCryptoChain,
+    /** Album keys already decrypted, so photos sharing a parent skip the re-decrypt; emptied at sign-out. */
+    private val albumKeys: OwnerAlbumKeyCache,
 ) {
-    /** parentLinkId → decrypted parent key bytes, so photos sharing a parent skip the re-decrypt. */
-    private val parentKeyCache = ConcurrentHashMap<String, ByteArray>()
 
     /**
      * Decrypt one [row]'s XAttr and return its location, or null when it carries no GPS / can't be
@@ -76,15 +76,41 @@ class PhotoLocationResolver @Inject constructor(
      * revision endpoint. The parent-key resolution mirrors the thumbnail scheduler's owner-side branches.
      */
     suspend fun locate(userId: UserId, row: PhotoListingEntity, armoredXAttr: String?): PhotoLocationEntity? {
-        val encXAttr = armoredXAttr ?: return null
+        val json = decryptXAttr(userId, row, armoredXAttr ?: return null) ?: return null
+        val (lat, lon) = parsePhotoLocation(json) ?: return null
+        return PhotoLocationEntity(id = row.linkId, userId = userId.id, latitude = lat, longitude = lon)
+    }
+
+    /** What one row's XAttr told the map: a fix, no fix in it, or nothing yet because the key could not be decrypted. */
+    sealed interface XAttrPlace {
+        data class Located(val fix: PhotoLocationEntity) : XAttrPlace
+        data object NoLocation : XAttrPlace
+        data object KeyMissing : XAttrPlace
+    }
+
+    /** [locate] that tells a photo with no location in its XAttr apart from one whose key could not be decrypted. */
+    suspend fun placeOf(userId: UserId, row: PhotoListingEntity, armoredXAttr: String?): XAttrPlace {
+        armoredXAttr ?: return XAttrPlace.NoLocation
+        val json = try {
+            decryptXAttr(userId, row, armoredXAttr)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "placeOf: decrypt ${row.linkId} failed: ${e.message}")
+            null
+        } ?: return XAttrPlace.KeyMissing
+        val (lat, lon) = parsePhotoLocation(json) ?: return XAttrPlace.NoLocation
+        return XAttrPlace.Located(PhotoLocationEntity(id = row.linkId, userId = userId.id, latitude = lat, longitude = lon))
+    }
+
+    /** One [row]'s XAttr decrypted to its JSON, or null when its key material can't be resolved. */
+    suspend fun decryptXAttr(userId: UserId, row: PhotoListingEntity, armoredXAttr: String): String? {
         val encNodeKey = row.encNodeKey ?: return null
         val encNodePass = row.encNodePassphrase ?: return null
         val parentLinkId = row.parentLinkId ?: return null
         val parentKey = getParentKeyBytes(userId, parentLinkId, row.volumeId) ?: return null
         val nodeKeyBytes = cryptoServiceClient.decryptNodeKey(encNodeKey, encNodePass, parentKey)
-        val json = cryptoServiceClient.decryptXAttr(encXAttr, nodeKeyBytes) ?: return null
-        val (lat, lon) = parsePhotoLocation(json) ?: return null
-        return PhotoLocationEntity(id = row.linkId, userId = userId.id, latitude = lat, longitude = lon)
+        return cryptoServiceClient.decryptXAttr(armoredXAttr, nodeKeyBytes)
     }
 
     /**
@@ -119,7 +145,7 @@ class PhotoLocationResolver @Inject constructor(
      * Decrypted node-key bytes for [parentLinkId]:
      *   • Photos root link → [PhotosShareService.getRootLinkKeyBytes] (itself cached).
      *   • Owner-side album → fetch the album's BatchLinkDto, decrypt its nodeKey with the root key,
-     *     and memoise in [parentKeyCache].
+     *     and memoise in [albumKeys].
      * Returns null when the album link can't be fetched / decrypted (e.g. a shared-with-me album,
      * which the thumbnail path resolves through a context map this resolver is not seeded with).
      */
@@ -127,7 +153,7 @@ class PhotoLocationResolver @Inject constructor(
         if (parentLinkId == shareService.photosRootLinkId()) {
             return shareService.getRootLinkKeyBytes(userId)
         }
-        parentKeyCache[parentLinkId]?.let { return it }
+        albumKeys.get(userId.id, parentLinkId)?.let { return it }
 
         val rootKey = shareService.getRootLinkKeyBytes(userId) ?: return null
         val albumDetail = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(parentLinkId))[parentLinkId]
@@ -144,7 +170,7 @@ class PhotoLocationResolver @Inject constructor(
             parentKeyBytes = rootKey,
             contextHint = "photo-location-resolver albumLinkId=$parentLinkId",
         ) ?: return null
-        parentKeyCache[parentLinkId] = bytes
+        albumKeys.put(userId.id, parentLinkId, bytes)
         return bytes
     }
 }

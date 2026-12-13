@@ -22,7 +22,9 @@
 
 package eu.akoos.photos.data.repository.drive
 
+import eu.akoos.photos.util.safeFileId
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
@@ -41,8 +43,16 @@ import eu.akoos.photos.data.api.dto.BatchLinkDto
 import eu.akoos.photos.data.api.dto.RevisionBlockDto
 import eu.akoos.photos.crypto.CryptoServiceClient
 import eu.akoos.photos.data.crypto.DriveCryptoHelper
+import eu.akoos.photos.data.crypto.fileMayFillPlace
 import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.sdk.SdkDownloadException
+import eu.akoos.photos.data.sdk.SdkRoute
+import eu.akoos.photos.data.sdk.sdkDownloadComplete
 import eu.akoos.photos.domain.entity.CloudPhoto
+import eu.akoos.photos.util.isNotExistsApiError
+import eu.akoos.photos.data.localcrypto.CacheFiles
+import eu.akoos.photos.data.localcrypto.CachedOriginal
+import eu.akoos.photos.data.localcrypto.LocalFiles
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -59,6 +69,15 @@ private const val BLOCK_PARALLELISM = 4
  *  neither [CloudPhoto.sizeBytes] nor a per-block [RevisionBlockDto.size]. Matches the
  *  4 MiB Proton Drive block size so the denominator is close to reality. */
 private const val DEFAULT_BLOCK_SIZE = 4L * 1024 * 1024
+
+/**
+ * Thrown by [PhotoDownloadService.downloadFullResPhoto] when the server answered and the photo cannot be
+ * fetched however often it is retried: its link, its node keys, its parent album or its revision are
+ * gone. A failure to get an answer at all (offline, a timeout, a busy server) is never this. An
+ * [IllegalStateException], so every caller that already handles the download's failures handles it
+ * unchanged.
+ */
+class PhotoUnavailableException(message: String) : IllegalStateException(message)
 
 /**
  * Full-res photo download.
@@ -78,6 +97,10 @@ class PhotoDownloadService @Inject constructor(
     private val albumCryptoChain: AlbumCryptoChain,
     private val sharedAlbumKeyStore: SharedAlbumKeyStore,
     private val photoListingDao: PhotoListingDao,
+    private val sdkRouting: eu.akoos.photos.data.sdk.SdkRouting,
+    private val sdkPhotoDownloadOps: eu.akoos.photos.data.sdk.SdkPhotoDownloadOps,
+    private val photoLocationDao: eu.akoos.photos.data.db.dao.PhotoLocationDao,
+    private val photoLocationResolver: eu.akoos.photos.data.repository.PhotoLocationResolver,
     @ApplicationContext private val context: Context,
 ) {
     private val semaphore get() = shareService.networkSemaphore
@@ -98,7 +121,7 @@ class PhotoDownloadService @Inject constructor(
      * entries that might have slipped through (defense-in-depth; should be empty in
      * practice because the finally runs reliably).
      */
-    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<File>>()
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<CachedOriginal>>()
     private val inFlightWarnThreshold = 64
 
     /**
@@ -117,6 +140,8 @@ class PhotoDownloadService @Inject constructor(
         listOf("fullres", "fullres-session", "thumbnails", "import_thumbs", "coil_cache").forEach {
             runCatching { java.io.File(context.cacheDir, it).deleteRecursively() }
         }
+        // The previews made of videos Drive holds no thumbnail of are kept outside the cache, and go too.
+        runCatching { eu.akoos.photos.data.ml.VideoPreviewStore.dirOf(context).deleteRecursively() }
         runCatching {
             context.cacheDir.listFiles()
                 ?.filter { it.isDirectory && it.name.startsWith("upload_") }
@@ -125,7 +150,8 @@ class PhotoDownloadService @Inject constructor(
     }
 
     /**
-     * Downloads the full-resolution bytes for [photo] into the on-disk cache.
+     * Downloads the full-resolution bytes for [photo] into the on-disk cache, where they are kept encrypted
+     * ([CachedOriginal] is the only way to read them).
      *
      * [onProgress] (optional) receives `(doneBytes, totalBytes)` while blocks decrypt. Callback
      * is throttled to ~once per 250 ms (plus a guaranteed final 100% emission) so callers can
@@ -140,9 +166,9 @@ class PhotoDownloadService @Inject constructor(
         photo: CloudPhoto,
         preResolvedLinkDetail: BatchLinkDto? = null,
         onProgress: ((doneBytes: Long, totalBytes: Long) -> Unit)? = null,
-    ): File {
+    ): CachedOriginal {
         inFlight[photo.linkId]?.takeIf { !it.isCompleted }?.let { return it.await() }
-        val deferred = CompletableDeferred<File>()
+        val deferred = CompletableDeferred<CachedOriginal>()
         val prev = inFlight.putIfAbsent(photo.linkId, deferred)
         if (prev != null && !prev.isCompleted) return prev.await()
         // Bounded backstop: sweep any stale completed entries the finally somehow
@@ -156,8 +182,9 @@ class PhotoDownloadService @Inject constructor(
             }
         }
         try {
-            val file = doDownload(userId, photo, preResolvedLinkDetail, onProgress)
+            val file = CachedOriginal(doDownload(userId, photo, preResolvedLinkDetail, onProgress))
             deferred.complete(file)
+            recordFileFix(userId, photo, file.fileUri.toString())
             return file
         } catch (t: Throwable) {
             // CancellationException also lands here; completeExceptionally + the finally
@@ -169,6 +196,58 @@ class PhotoDownloadService @Inject constructor(
         }
     }
 
+    /**
+     * Removes what a stopped download of [linkId] left in the cache: the finished copy a cancel caught
+     * before the save could delete it, the half-stitched `.tmp`, the per-block resume files and their
+     * hash sidecar. Left alone while another caller is still downloading the same photo, since those
+     * files are its working state.
+     */
+    fun discardPartialDownload(linkId: String, mimeType: String) {
+        if (inFlight[linkId]?.isCompleted == false) return
+        val cacheDir = File(context.cacheDir, "fullres")
+        val blob = eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(linkId), mimeType)
+        blob.delete()
+        File(cacheDir, "${blob.name}.tmp").delete()
+        cacheDir.listFiles { _, name -> isBlockEncFileOf(name, linkId) }?.forEach { it.delete() }
+        dropBlockResumeState(cacheDir, linkId)
+    }
+
+    /**
+     * The map reads a cloud photo's place from its Drive attributes, which some uploaders leave without a
+     * Location. Once the file is here ([fileUri], a downloaded or pinned copy) its own GPS fills that gap,
+     * so the photo is plotted like the rest, unless [fileMayFillPlace] says the place was left out on
+     * purpose. Never throws.
+     */
+    suspend fun recordFileFix(userId: UserId, photo: CloudPhoto, fileUri: String) {
+        try {
+            val existing = photoLocationDao.getById(userId.id, photo.linkId)
+            if (existing != null) return
+            val fix = eu.akoos.photos.util.PhotoGpsResolver.localGps(context, fileUri, photo.mimeType)
+            val row = eu.akoos.photos.util.PhotoGpsResolver.fileFixToStore(existing, fix, userId.id, photo.linkId)
+                ?: return
+            if (!fileMayFillPlaceOf(userId, photo)) return
+            photoLocationDao.upsert(listOf(row))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "file GPS for ${photo.linkId} not recorded: ${e.message}")
+        }
+    }
+
+    /** [fileMayFillPlace] for [photo], its XAttr taken from its listing row or its revision; false when no row
+     *  is stored, and throws when the revision fetch fails. */
+    suspend fun fileMayFillPlaceOf(userId: UserId, photo: CloudPhoto): Boolean {
+        if (!photo.mimeType.startsWith("image/")) return true
+        val row = photoListingDao.getByLinkId(photo.linkId) ?: return false
+        val armored = row.encXAttr
+            ?: linkDetailHelpers.fetchRevisionXAttrOrThrow(userId, row.volumeId, row.shareId, row.linkId, row.revisionId)
+        val json = armored?.let { photoLocationResolver.decryptXAttr(userId, row, it) }
+        return fileMayFillPlace(photo.mimeType, armored != null, json)
+    }
+
+    /** Whether a full download of [linkId] is running right now. */
+    fun isDownloading(linkId: String): Boolean = inFlight[linkId]?.isCompleted == false
+
     private suspend fun doDownload(
         userId: UserId,
         photo: CloudPhoto,
@@ -178,9 +257,8 @@ class PhotoDownloadService @Inject constructor(
         val cacheDir = File(context.cacheDir, "fullres").also { it.mkdirs() }
         // Single-source-of-truth MIME→extension mapping (see util/MimeExtensions.kt for
         // the rationale — ExoPlayer / Coil rely on the suffix to infer container/codec).
-        val ext = eu.akoos.photos.util.mimeToFileExtension(photo.mimeType)
-        val outputFile = File(cacheDir, "${photo.linkId}.$ext")
-        val tempFile = File(cacheDir, "${photo.linkId}.$ext.tmp")
+        val outputFile = eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(photo.linkId), photo.mimeType)
+        val tempFile = File(cacheDir, "${outputFile.name}.tmp")
         // Atomic temp-rename: writes go to a `.tmp` sibling and only get renamed to
         // outputFile after the byte stream + manifest verification both finish. Without
         // this, a partial download from process death / network failure / mid-write
@@ -188,6 +266,8 @@ class PhotoDownloadService @Inject constructor(
         // it as complete; ExoPlayer's FileDataSource then opens it, reads the truncated
         // MOOV header, and throws FileDataSourceException → black screen on
         // swipe-back-to-video.
+        // A cached copy sealed with a key this phone no longer has is fetched again.
+        if (outputFile.exists() && eu.akoos.photos.data.localcrypto.VaultFiles.isLocked(context, outputFile)) outputFile.delete()
         if (outputFile.exists() && outputFile.length() > 0) {
             // Size-validate against the cloud metadata so any truncated file (from an
             // older app version without atomic-rename, or any other source) doesn't keep
@@ -195,17 +275,50 @@ class PhotoDownloadService @Inject constructor(
             // resurfaces after first install. photo.sizeBytes is 0 when the server didn't
             // report a size (rare for photos, common for older album-share items); in that
             // case we trust whatever we have.
-            val matches = photo.sizeBytes == 0L || outputFile.length() == photo.sizeBytes
+            val have = LocalFiles.plainLength(outputFile)
+            val matches = have > 0L && (photo.sizeBytes == 0L || have == photo.sizeBytes)
             if (matches) {
-                onProgress?.invoke(outputFile.length(), outputFile.length())
+                onProgress?.invoke(have, have)
                 return@withContext outputFile
             }
-            Log.w(TAG, "downloadFullResPhoto: cached file size mismatch (have=${outputFile.length()} want=${photo.sizeBytes}) — re-downloading")
+            Log.w(TAG, "downloadFullResPhoto: cached file size mismatch (have=$have want=${photo.sizeBytes}), downloading again")
             outputFile.delete()
         }
         // Sweep any stale .tmp from a prior aborted concat so we re-stitch cleanly.
         // (Per-block dec_*.bin files are NOT swept — they are the resume state.)
         if (tempFile.exists()) tempFile.delete()
+
+        // The Drive SDK route: a photo on this user's own volume follows the download switch, one on another
+        // user's volume (inside an album shared with this user) the shared-albums switch, since the SDK
+        // reaches it through the album's share itself. A failed, unverified or short SDK download runs the
+        // app's own fetches below instead, share-scoped for a shared album's photo.
+        val ownVolume = runCatching { shareService.getVolumeId(userId) }.getOrNull()
+        if (ownVolume != null && photo.volumeId.isNotBlank()) {
+            val viaSdk = sdkRouting.run(
+                if (photo.volumeId == ownVolume) SdkRoute.DOWNLOAD else SdkRoute.SHARED,
+                viaSdk = {
+                    val got = sdkPhotoDownloadOps.streamToFile(userId, photo.volumeId, photo.linkId, tempFile, onProgress, photo.sizeBytes)
+                    if (!sdkDownloadComplete(got, photo.sizeBytes)) {
+                        throw SdkDownloadException("got $got bytes, Drive says ${photo.sizeBytes}")
+                    }
+                    true
+                },
+            ) {
+                tempFile.delete()
+                false
+            }
+            if (viaSdk) {
+                if (!tempFile.renameTo(outputFile)) {
+                    tempFile.inputStream().use { src -> outputFile.outputStream().use { dst -> src.copyTo(dst) } }
+                    tempFile.delete()
+                }
+                // The blocks and sidecar an interrupted download of the app's own left behind are moot now.
+                dropBlockResumeState(cacheDir, photo.linkId)
+                val size = LocalFiles.plainLength(outputFile)
+                onProgress?.invoke(size, size)
+                return@withContext outputFile
+            }
+        }
 
         val rootLinkKeyBytes = shareService.getRootLinkKeyBytes(userId) ?: error("Cannot decrypt root link key")
         val manager = apiProvider.get<DriveApiService>(userId)
@@ -245,20 +358,22 @@ class PhotoDownloadService @Inject constructor(
         // 50-wide batch up front); otherwise fall back to the per-file one-element batch fetch.
         // Keyed strictly by this photo's linkId, so no cross-file key material can leak in. A shared
         // album's photo goes through the share endpoint, the only one that answers for a link on
-        // someone else's volume.
+        // someone else's volume. Strict, so a link the map leaves out is one the server said is gone,
+        // never one it could not be asked about.
         val linkDetail: BatchLinkDto = preResolvedLinkDetail ?: run {
             val fetched = if (sharingContext != null) {
                 linkDetailHelpers.batchFetchLinkDetailsViaShare(
-                    userId, sharingContext.sharingShareId, listOf(photo.linkId),
+                    userId, sharingContext.sharingShareId, listOf(photo.linkId), strict = true,
                 )
             } else {
-                linkDetailHelpers.batchFetchLinkDetails(userId, photo.volumeId, listOf(photo.linkId))
+                linkDetailHelpers.batchFetchLinkDetails(userId, photo.volumeId, listOf(photo.linkId), strict = true)
             }
             fetched[photo.linkId]
-        } ?: error("Link not found: ${photo.linkId}")
+        } ?: throw PhotoUnavailableException("Link not found: ${photo.linkId}")
         val link = linkDetail.link
-        val nodeKeyArmored = link.nodeKey ?: error("No nodeKey for ${photo.linkId}")
-        val nodePassphraseArmored = link.nodePassphrase ?: error("No nodePassphrase for ${photo.linkId}")
+        val nodeKeyArmored = link.nodeKey ?: throw PhotoUnavailableException("No nodeKey for ${photo.linkId}")
+        val nodePassphraseArmored = link.nodePassphrase
+            ?: throw PhotoUnavailableException("No nodePassphrase for ${photo.linkId}")
 
         val parentLinkId = link.parentLinkId
         val parentKeyBytes: ByteArray = if (sharingContext != null) {
@@ -271,15 +386,17 @@ class PhotoDownloadService @Inject constructor(
                 photoParentLinkId = parentLinkId,
                 photosRootLinkId = shareService.photosRootLinkId(),
                 sharingContext = sharingContext,
-            ) ?: error("No album key for shared photo ${photo.linkId}")
+            ) ?: throw PhotoUnavailableException("No album key for shared photo ${photo.linkId}")
         } else if (parentLinkId == null || parentLinkId == shareService.photosRootLinkId()) {
             rootLinkKeyBytes
         } else {
-            val albumDetailMap = linkDetailHelpers.batchFetchLinkDetails(userId, photo.volumeId, listOf(parentLinkId))
+            val albumDetailMap = linkDetailHelpers.batchFetchLinkDetails(userId, photo.volumeId, listOf(parentLinkId), strict = true)
             val albumLink = albumDetailMap[parentLinkId]?.link
-                ?: error("Parent album link not found for ${photo.linkId}: $parentLinkId")
-            val albumNodeKey = albumLink.nodeKey ?: error("No nodeKey on parent album $parentLinkId")
-            val albumNodePass = albumLink.nodePassphrase ?: error("No nodePassphrase on parent album $parentLinkId")
+                ?: throw PhotoUnavailableException("Parent album link not found for ${photo.linkId}: $parentLinkId")
+            val albumNodeKey = albumLink.nodeKey
+                ?: throw PhotoUnavailableException("No nodeKey on parent album $parentLinkId")
+            val albumNodePass = albumLink.nodePassphrase
+                ?: throw PhotoUnavailableException("No nodePassphrase on parent album $parentLinkId")
             // A failed parent key is fatal, matching both official clients. Substituting the root key
             // can never open a passphrase wrapped to the album, so it only trades a precise error for
             // a decrypt failure one step later.
@@ -313,9 +430,12 @@ class PhotoDownloadService @Inject constructor(
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "downloadFullResPhoto: listRevisions failed: ${e.message}")
+                // Only the server's own "does not exist" stands for an absent revision; any other
+                // failure is no answer and stays retryable.
+                if (!isNotExistsApiError(e)) throw e
                 null
             }
-        } ?: error("No revisionId for ${photo.linkId}")
+        } ?: throw PhotoUnavailableException("No revisionId for ${photo.linkId}")
 
         // ── Fetch revision (for block download URLs) ──────────────────────────────
         // The sharing share reaches a revision on the owner's volume; the volume endpoint does not,
@@ -380,7 +500,7 @@ class PhotoDownloadService @Inject constructor(
         else Log.d(TAG, "downloadFullResPhoto: no CKP in any source — will attempt per-block binary-PGP (thumbnails only)")
 
         val blocks = revisionResp.revision.blocks.sortedBy { it.index }
-        if (blocks.isEmpty()) error("No blocks in revision for ${photo.linkId}")
+        if (blocks.isEmpty()) throw PhotoUnavailableException("No blocks in revision for ${photo.linkId}")
 
         // ── Progress accounting ──────────────────────────────────────────────────
         // The viewer pill is gated on totalBytes > 0 (otherwise it falls back to a bare
@@ -424,7 +544,8 @@ class PhotoDownloadService @Inject constructor(
         for ((position, block) in blocks.withIndex()) {
             val decFile = blockDecFile(cacheDir, photo.linkId, block.index)
             if (!decFile.exists() || decFile.length() <= 0) continue
-            val bytes = decFile.readBytes()
+            // Kept encrypted; one that does not open is deleted there and fetched again.
+            val bytes = CacheFiles.readBytesOrNull(decFile, context) ?: continue
             val expected = sidecar?.get(position)
             if (expected != null) {
                 val actualDec = cryptoHelper.sha256(bytes)
@@ -595,10 +716,13 @@ class PhotoDownloadService @Inject constructor(
         // We concat in index order so the output is byte-identical to a streamed
         // sequential download. The per-block files survive partial runs (resume),
         // but once the full concat + atomic-rename succeeds we delete them.
-        tempFile.outputStream().use { out ->
+        // Written encrypted as it goes; each block is read back decrypted.
+        CacheFiles.encryptingStream(java.io.FileOutputStream(tempFile), context).use { out ->
             for (block in blocks) {
                 val decFile = blockDecFile(cacheDir, photo.linkId, block.index)
-                decFile.inputStream().use { it.copyTo(out) }
+                val input = LocalFiles.openForRead(context, decFile)
+                    ?: throw java.io.IOException("block ${block.index} of ${photo.linkId} does not open")
+                input.use { it.copyTo(out) }
             }
         }
 
@@ -622,7 +746,7 @@ class PhotoDownloadService @Inject constructor(
         }
         blockHashSidecar(cacheDir, photo.linkId).delete()
 
-        Log.d(TAG, "downloadFullResPhoto: saved ${outputFile.length()} bytes for ${photo.linkId}")
+        Log.d(TAG, "downloadFullResPhoto: saved ${LocalFiles.plainLength(outputFile)} bytes for ${photo.linkId}")
         outputFile
     }
 
@@ -662,33 +786,27 @@ class PhotoDownloadService @Inject constructor(
         val decFile = blockDecFile(cacheDir, linkId, block.index)
         // Disambiguate the encrypted scratch file per-block so two coroutines on
         // adjacent blocks of the same linkId don't collide on the same enc_ path.
-        val encFile = File(cacheDir, "enc_${linkId}_${block.index}.bin")
-        val decryptedBytes: ByteArray = if (sessionKey != null) {
-            encFile.writeBytes(encBytes)
-            val result = runCatching { cryptoServiceClient.decryptFileToDestination(sessionKey, encFile, decFile) }
-            encFile.delete()
-            if (result.isSuccess) {
-                decFile.readBytes()
+        val encFile = File(cacheDir, "enc_${safeFileId(linkId)}_${block.index}.bin")
+        // The plaintext comes back in memory (through a pipe from :crypto) and is written only encrypted. The
+        // Drive-encrypted input goes through a file so a multi-MB block stays under the binder limit.
+        encFile.writeBytes(encBytes)
+        val decryptedBytes: ByteArray = try {
+            if (sessionKey != null) {
+                val result = runCatching { cryptoServiceClient.decryptWithSessionKey(sessionKey, encFile) }
+                // Binary-PGP as the last resort before giving up.
+                result.getOrNull()
+                    ?: cryptoServiceClient.decryptBinaryFile(encFile, nodeKeyBytes)
+                    ?: error("Block ${block.index} decrypt failed: sessionKey path: ${result.exceptionOrNull()?.message}")
             } else {
-                decFile.delete()
-                // Try binary-PGP as last resort before giving up. File-based so a multi-MB
-                // block stays under the binder limit when the decrypt runs in :crypto.
-                encFile.writeBytes(encBytes)
-                val ok = cryptoServiceClient.decryptBinaryToFile(encFile, decFile, nodeKeyBytes)
-                encFile.delete()
-                if (!ok) error("Block ${block.index} decrypt failed: sessionKey path: ${result.exceptionOrNull()?.message}")
-                decFile.readBytes()
+                // No session key: binary-PGP only works if the block has an embedded PKESK.
+                cryptoServiceClient.decryptBinaryFile(encFile, nodeKeyBytes)
+                    ?: error("Block ${block.index} decrypt failed: no session key and binary-PGP returned null")
             }
-        } else {
-            // No session key — try binary-PGP (only works if block has embedded PKESK).
-            // File-based so a multi-MB block stays under the binder limit in :crypto.
-            encFile.writeBytes(encBytes)
-            val ok = cryptoServiceClient.decryptBinaryToFile(encFile, decFile, nodeKeyBytes)
+        } finally {
             encFile.delete()
-            if (!ok) error("Block ${block.index} decrypt failed: no session key and binary-PGP returned null")
-            decFile.readBytes()
         }
 
+        CacheFiles.write(decFile, decryptedBytes, tempPrefix = "dec_seal_", context = context)
         val decHash = cryptoHelper.sha256(decryptedBytes)
 
         // Atomic-add to the shared accumulator then throttle the emit. The CAS on
@@ -714,7 +832,15 @@ class PhotoDownloadService @Inject constructor(
     private data class BlockHashes(val encrypted: ByteArray, val decrypted: ByteArray)
 
     private fun blockDecFile(cacheDir: File, linkId: String, index: Int): File =
-        File(cacheDir, "dec_${linkId}_${index}.bin")
+        File(cacheDir, "dec_${safeFileId(linkId)}_${index}.bin")
+
+    /** Deletes [linkId]'s resume state: every `dec_<linkId>_<index>.bin` (an exact name match, so another
+     *  photo whose id starts the same is left alone) and its hash sidecar. */
+    private fun dropBlockResumeState(cacheDir: File, linkId: String) {
+        cacheDir.listFiles { _, name -> isBlockDecFileOf(name, linkId) }?.forEach { it.delete() }
+        blockHashSidecar(cacheDir, linkId).delete()
+        File(cacheDir, "${safeFileId(linkId)}.hashes.tmp").delete()
+    }
 
     /**
      * Per-revision sidecar listing the encrypted + decrypted SHA-256 of every block in
@@ -728,12 +854,12 @@ class PhotoDownloadService @Inject constructor(
      * bytes actually stored in `dec_*.bin` and can be recomputed locally on resume.
      */
     private fun blockHashSidecar(cacheDir: File, linkId: String): File =
-        File(cacheDir, "$linkId.hashes")
+        File(cacheDir, "${safeFileId(linkId)}.hashes")
 
     private fun writeBlockHashSidecar(cacheDir: File, linkId: String, hashes: List<BlockHashes>) {
         val sidecar = blockHashSidecar(cacheDir, linkId)
         try {
-            val tmp = File(cacheDir, "$linkId.hashes.tmp")
+            val tmp = File(cacheDir, "${safeFileId(linkId)}.hashes.tmp")
             // Two-step write: only rename a fully-written file into place so a process
             // death mid-write can never leave a half-line sidecar that would silently
             // corrupt the next resume's integrity check.
@@ -755,7 +881,7 @@ class PhotoDownloadService @Inject constructor(
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "writeBlockHashSidecar: $linkId failed: ${e.message}")
             // Best-effort cleanup of any partial write.
-            File(cacheDir, "$linkId.hashes.tmp").delete()
+            File(cacheDir, "${safeFileId(linkId)}.hashes.tmp").delete()
         }
     }
 
@@ -825,10 +951,9 @@ class PhotoDownloadService @Inject constructor(
          * agreeing on exactly one filename.
          */
         fun fullResFile(context: Context, photo: CloudPhoto): File? {
-            val ext = eu.akoos.photos.util.mimeToFileExtension(photo.mimeType)
-            if (ext.isEmpty()) return null
+            if (eu.akoos.photos.util.mimeToFileExtension(photo.mimeType).isEmpty()) return null
             val cacheDir = File(context.cacheDir, "fullres")
-            return File(cacheDir, "${photo.linkId}.$ext")
+            return eu.akoos.photos.util.cachedBlobFile(cacheDir, safeFileId(photo.linkId), photo.mimeType)
         }
 
         /**
@@ -839,7 +964,7 @@ class PhotoDownloadService @Inject constructor(
          */
         fun isFullResCached(context: Context, photo: CloudPhoto): Boolean {
             val file = fullResFile(context, photo) ?: return false
-            return file.exists() && file.length() > 0
+            return file.exists() && file.length() > 0 && !eu.akoos.photos.data.localcrypto.VaultFiles.isLocked(context, file)
         }
 
         /**
@@ -901,4 +1026,17 @@ class PhotoDownloadService @Inject constructor(
             if (deleted > 0) Log.d(TAG, "pruneStaleFullResCache: removed $deleted stale fullres file(s)")
         }
     }
+}
+
+/** Whether [name] is one of [linkId]'s decrypted block files, `dec_<linkId>_<index>.bin`. */
+internal fun isBlockDecFileOf(name: String, linkId: String): Boolean = isBlockFileOf("dec_", name, linkId)
+
+/** Whether [name] is one of [linkId]'s encrypted block scratch files, `enc_<linkId>_<index>.bin`. */
+internal fun isBlockEncFileOf(name: String, linkId: String): Boolean = isBlockFileOf("enc_", name, linkId)
+
+private fun isBlockFileOf(kind: String, name: String, linkId: String): Boolean {
+    val prefix = "$kind${safeFileId(linkId)}_"
+    if (!name.startsWith(prefix) || !name.endsWith(".bin")) return false
+    val index = name.substring(prefix.length, name.length - ".bin".length)
+    return index.isNotEmpty() && index.all { it.isDigit() }
 }

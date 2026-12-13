@@ -25,7 +25,6 @@
 package eu.akoos.photos.presentation.settings
 
 import android.content.Context
-import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import androidx.appcompat.app.AppCompatDelegate
@@ -34,11 +33,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import coil.imageLoader
+import eu.akoos.photos.data.sharedbackup.FaceDataDelete
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,10 +54,13 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import eu.akoos.photos.util.SignOutCleanup
 import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.telemetry.domain.usecase.IsTelemetryEnabled
 import me.proton.core.user.domain.usecase.GetUser
@@ -68,18 +73,26 @@ import eu.akoos.photos.data.db.dao.PersonDao
 import eu.akoos.photos.data.db.dao.NotPersonDao
 import eu.akoos.photos.data.db.dao.PersonCoverDao
 import eu.akoos.photos.data.db.dao.PersonManualPhotoDao
+import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.face.FaceEmbeddingModelManager
 import eu.akoos.photos.data.face.FaceModelAssets
+import eu.akoos.photos.data.face.FaceReattachSnapshot
 import eu.akoos.photos.data.face.FaceIndexingProgress
 import eu.akoos.photos.data.face.FaceIndexingScheduler
 import eu.akoos.photos.data.face.FaceIndexingState
+import eu.akoos.photos.data.face.FACE_INDEX_FOREGROUND_THRESHOLD
 import eu.akoos.photos.data.face.FaceModelManager
 import eu.akoos.photos.data.face.FaceModelPreparation
+import eu.akoos.photos.data.mlsync.MlDriveFileKind
+import eu.akoos.photos.data.mlsync.MlSyncFacePause
+import eu.akoos.photos.data.mlsync.MlSyncSignOut
 import eu.akoos.photos.data.ocr.OcrModelComponent
 import eu.akoos.photos.data.ocr.OcrModelManager
 import eu.akoos.photos.data.ocr.OcrModelOutcome
 import eu.akoos.photos.data.semantic.SemanticIndexingProgress
+import eu.akoos.photos.data.semantic.SemanticIndexingState
+import eu.akoos.photos.data.semantic.SEMANTIC_INDEX_FOREGROUND_THRESHOLD
 import eu.akoos.photos.data.semantic.SemanticIndexingScheduler
 import eu.akoos.photos.data.semantic.SemanticModelAssets
 import eu.akoos.photos.data.semantic.SemanticModelManager
@@ -92,26 +105,25 @@ import eu.akoos.photos.util.ModelDownloadPhase
 import eu.akoos.photos.util.ModelDownloadState
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
 import eu.akoos.photos.data.hidden.HiddenVaultLeftovers
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.offline.OfflineStorageManager
 import eu.akoos.photos.data.preferences.AccountScopedPreferences
+import eu.akoos.photos.data.preferences.CompressionPreferences
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.preferences.syncEffectivelyEnabled
+import eu.akoos.photos.data.upload.compression.VideoEncoderCapabilities
 import eu.akoos.photos.presentation.lock.AppLockManager
+import eu.akoos.photos.presentation.lock.AppLockSettings
+import eu.akoos.photos.presentation.lock.appLockChangeNeedsAuth
 import eu.akoos.photos.service.ScreenshotOverlayService
-import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.entity.UploadCompressionTier
+import eu.akoos.photos.domain.entity.compression.VideoCodecChoice
 import kotlinx.coroutines.flow.combine
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.domain.repository.NewsRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.domain.model.PersonSummary
-import eu.akoos.photos.domain.usecase.ClusterFacesUseCase
-import eu.akoos.photos.domain.usecase.ExportFaceIndexUseCase
-import eu.akoos.photos.domain.usecase.FaceIndexImportOutcome
-import eu.akoos.photos.domain.usecase.ImportFaceIndexUseCase
 import eu.akoos.photos.domain.usecase.FreeUpSpaceUseCase
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
 import eu.akoos.photos.domain.usecase.ObservePeopleUseCase
@@ -126,9 +138,14 @@ import eu.akoos.photos.util.NetworkObserver
 import eu.akoos.photos.util.HealthBlockReason
 import eu.akoos.photos.util.heavyMlBlockReason
 import eu.akoos.photos.util.retryOnDbTear
+import eu.akoos.photos.widget.PhotoWidgetUpdateWorker
 import eu.akoos.photos.worker.FreeUpSpaceWorker
 import eu.akoos.photos.worker.SyncWorker
+import eu.akoos.photos.util.FaceDiagnostics
 import javax.inject.Inject
+
+/** The people streams' label in the logs and the copied diagnostics. */
+private const val PEOPLE_TEAR_TAG = "SettingsPeople"
 
 /**
  * The face card's state after folding [FaceIndexingProgress] together with the live device health.
@@ -142,7 +159,48 @@ data class FaceIndexingUi(
     val total: Int,
     val blockReason: HealthBlockReason,
     val actionEnabled: Boolean,
+    /** The count is faces being placed into groups, not photos scanned. */
+    val grouping: Boolean = false,
+    /** The walk stopped because its remaining photos are only in Drive and wait for Wi-Fi. */
+    val waitingForWifi: Boolean = false,
+    /** How many photos the idle walk left waiting out a retry. */
+    val waitingRetry: Int = 0,
 )
+
+/**
+ * Whether the face card says the scan stopped short with photos waiting for another try: an idle walk, or
+ * one running over a remainder too small for its own progress line, with any photo waiting out a retry. The
+ * card then keeps the bar, the counts and Pause, so a scan that stopped short never reads as finished.
+ */
+internal fun faceScanWaitsForRetry(ui: FaceIndexingUi): Boolean =
+    ui.waitingRetry > 0 && ui.total > 0 && when (ui.state) {
+        FaceIndexingState.Idle -> true
+        FaceIndexingState.Running ->
+            !ui.grouping && (ui.total - ui.indexed).coerceAtLeast(0) < FACE_INDEX_FOREGROUND_THRESHOLD
+        else -> false
+    }
+
+/**
+ * Whether the search card says the index stopped short with photos waiting for another try: an idle walk, or
+ * one running over a remainder too small for its own progress bar, with any photo waiting out a retry.
+ */
+internal fun semanticScanWaitsForRetry(progress: SemanticIndexingProgress, waitingRetry: Int): Boolean =
+    waitingRetry > 0 && progress.total > 0 && when (progress.state) {
+        SemanticIndexingState.Idle -> true
+        SemanticIndexingState.Running ->
+            (progress.total - progress.indexed).coerceAtLeast(0) < SEMANTIC_INDEX_FOREGROUND_THRESHOLD
+        else -> false
+    }
+
+/**
+ * Whether face scanning reads as paused, with the Resume action on the face card and "Paused" on the
+ * machine-learning page's face row: whenever the pause switch is on ([pauseSwitchOn]), whoever turned it on
+ * (the Pause button, the notification's Stop, or a restore from Drive), and whenever the scheduler reports its
+ * walk paused ([state]), however few photos are left. A walk that stopped at the switch reports 0 of 0 photos,
+ * which the bulk-scan controls alone never show, so a paused scan always has its way back here.
+ */
+internal fun faceScanPausedRow(pauseSwitchOn: Boolean, state: FaceIndexingState): Boolean =
+    pauseSwitchOn || state == FaceIndexingState.Paused
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -159,10 +217,13 @@ class SettingsViewModel @Inject constructor(
     private val appLockManager: AppLockManager,
     private val localMediaRepo: LocalMediaRepository,
     private val cloudRepo: DrivePhotoRepository,
+    private val photoListingDao: PhotoListingDao,
     private val cloudTrashService: eu.akoos.photos.data.repository.drive.CloudTrashService,
     private val offlineStore: OfflineStorageManager,
     private val hiddenStorage: eu.akoos.photos.data.hidden.HiddenStorageManager,
     private val hiddenVaultJournal: HiddenVaultJournal,
+    private val hiddenVaultRestorer: eu.akoos.photos.data.hidden.HiddenVaultRestorer,
+    private val vaultRescueNotifier: eu.akoos.photos.data.hidden.VaultRescueNotifier,
     private val faceIndexingScheduler: FaceIndexingScheduler,
     private val deviceHealth: DeviceHealthPolicy,
     private val personDao: PersonDao,
@@ -172,16 +233,20 @@ class SettingsViewModel @Inject constructor(
     private val personManualPhotoDao: PersonManualPhotoDao,
     private val notPersonDao: NotPersonDao,
     private val personCoverDao: PersonCoverDao,
-    private val clusterFacesUseCase: ClusterFacesUseCase,
-    private val exportFaceIndexUseCase: ExportFaceIndexUseCase,
-    private val importFaceIndexUseCase: ImportFaceIndexUseCase,
     private val observePeopleUseCase: ObservePeopleUseCase,
+    private val peopleListCache: eu.akoos.photos.domain.usecase.PeopleListCache,
     private val getGalleryItems: GetGalleryItemsUseCase,
     private val newsRepository: NewsRepository,
     private val networkObserver: NetworkObserver,
     private val semanticIndexingScheduler: SemanticIndexingScheduler,
     private val modelDownloadState: ModelDownloadState,
     private val mlWalkGate: MlWalkGate,
+    private val mlSyncSignOut: MlSyncSignOut,
+    private val videoEncoderCapabilities: VideoEncoderCapabilities,
+    private val faceDataDelete: FaceDataDelete,
+    private val firstScanGate: eu.akoos.photos.data.sharedbackup.FirstScanDriveGate,
+    @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -201,7 +266,189 @@ class SettingsViewModel @Inject constructor(
     private val faceEmbeddingModelManager by lazy { FaceEmbeddingModelManager(context) }
     private val semanticModelManager by lazy { SemanticModelManager(context) }
 
+    /** Where the background face indexer stands, surfaced verbatim from the scheduler so the AI
+     *  settings panel can label its state and offer pause / resume. */
+    val faceIndexingProgress: StateFlow<FaceIndexingProgress> = faceIndexingScheduler.progress
+
+    /** Where the background semantic indexer stands, surfaced verbatim from the scheduler so the
+     *  semantic-search sub-page can label its state and offer pause / resume. Mirrors
+     *  [faceIndexingProgress]. */
+    val semanticIndexingProgress: StateFlow<SemanticIndexingProgress> = semanticIndexingScheduler.progress
+
+    /** How many photos the search walk has waiting out a retry, read from the same place as the list of files
+     *  that could not be read, again whenever the walk's progress moves. */
+    val semanticWaitingRetry: StateFlow<Int> = waitingRetryCount(
+        semanticIndexingScheduler.progress.map { listOf(it.state, it.indexed, it.total, it.waitingRetry) },
+    ) { userId -> semanticIndexingScheduler.waitingRetryKeys(userId).size }
+
+    /** How many photos are embedded for the active account, or the guest's local partition. Lets the
+     *  status card tell a searchable library from an empty index even before a walk reports progress, so a
+     *  settled index that stopped a few un-downloadable photos short still reads as ready, not "not
+     *  indexed". Re-resolves on an account switch. */
+    val semanticIndexedCount: StateFlow<Int> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId -> imageEmbeddingDao.observeCountForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+    /** Which background ML walk holds the shared model gate right now (or null when free). The face and
+     *  semantic walks share one gate so their ONNX sessions are never both resident, so whichever asked
+     *  second waits; its card reads this to say it is standing by for the other task rather than looking
+     *  frozen. */
+    val mlActiveRail: StateFlow<MlRail?> = mlWalkGate.activeRail
+
+    /** [count] for the signed-in account, or the guest, run again each time the walk's [progress] moves; 0 when it fails. */
+    private fun waitingRetryCount(progress: Flow<*>, count: suspend (me.proton.core.domain.entity.UserId?) -> Int): StateFlow<Int> =
+        accountManager.getPrimaryUserId()
+            .distinctUntilChanged()
+            .flatMapLatest { userId ->
+                progress.distinctUntilChanged().mapLatest { runCatching { count(userId) }.getOrDefault(0) }
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+    /** The face card's view, folding the scheduler's progress together with the live device health so
+     *  the card can name a health pause the walk itself never reports (it keeps emitting
+     *  [FaceIndexingState.Running] while parked for health) and grey out a control that pressing would
+     *  not help. A persistent block (low battery, warm, power saver) disables the action; a transient
+     *  interaction pause or a clear device leaves it enabled. */
+    val faceIndexingUi: StateFlow<FaceIndexingUi> =
+        combine(
+            faceIndexingScheduler.progress,
+            deviceHealth.snapshot,
+            deviceHealth.mlChargingOnly,
+            waitingRetryCount(
+                faceIndexingScheduler.progress.map { listOf(it.state, it.indexed, it.total, it.waitingRetry) },
+            ) { userId -> faceIndexingScheduler.waitingRetryKeys(userId).size },
+        ) { p, snap, chargingOnly, waitingRetry ->
+            val blockReason = heavyMlBlockReason(snap, chargingOnly = chargingOnly)
+            FaceIndexingUi(
+                state = p.state,
+                indexed = p.indexed,
+                total = p.total,
+                blockReason = blockReason,
+                actionEnabled = !blockReason.isPersistent,
+                grouping = p.grouping,
+                waitingForWifi = p.waitingForWifi,
+                waitingRetry = waitingRetry,
+            )
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000L),
+            FaceIndexingUi(FaceIndexingState.Idle, 0, 0, HealthBlockReason.NONE, actionEnabled = true),
+        )
+
+    /** Whether the face scan's pause switch is on, read from the store itself: the scheduler reports Paused
+     *  only once a walk in this process has stopped at the switch ([faceScanPausedRow]). */
+    val faceIndexingPaused: StateFlow<Boolean> = context.settingsDataStore.data
+        .map { it[SettingsKeys.FACE_INDEXING_PAUSED] == true }
+        .catch { emit(false) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    /** How many people the face clustering has grouped for the active account, or for the guest's
+     *  local partition when signed out. Re-resolves on an account switch so the panel never carries
+     *  the previous account's count. */
+    val peopleCount: StateFlow<Int> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId ->
+            // Count exactly the named people the tiles beside this figure show, so the header and the
+            // row agree: unnamed clusters have no tile, and the Unsorted bucket is not a person. A guest
+            // counts under the local partition, so the header matches the tiles it sits over.
+            personDao.observeNamedPeopleForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
+                .retryOnDbTear(PEOPLE_TEAR_TAG, onRetry = { FaceDiagnostics.recordDbTear(PEOPLE_TEAR_TAG, it) })
+                .map { namedPeopleCount(it) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+    /** The clustered people resolved to face-crop tiles for the AI panel. Feeds the gallery's own
+     *  [ObservePeopleUseCase] against the shared library, so the panel shows the same faces the People
+     *  rail does, and re-resolves on an account switch. Runs on-device, so a guest's local partition
+     *  is grouped here too. */
+    val people: StateFlow<List<PersonUi>> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId ->
+            observePeopleUseCase(
+                userId,
+                if (userId == null) getGalleryItems.invokeLocalOnly() else getGalleryItems.invoke(userId),
+                namedOnly = true,
+            )
+                .map { list -> list.mapNotNull { it.toPersonUi() }.filter { !it.displayName.isNullOrBlank() } }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /** Every real face group for the account, named and not-yet-named alike (excluding the Unsorted
+     *  bucket and clusters too small to name), resolved to tiles. The scan status shows these so a group
+     *  appears as soon as it forms, not only once it is named; a guest's local partition groups here too.
+     *  Live, so the row grows as a walk runs. */
+    val faceGroups: StateFlow<List<PersonUi>> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId ->
+            peopleListCache.remembered(
+                userId,
+                observePeopleUseCase(userId, if (userId == null) getGalleryItems.invokeLocalOnly() else getGalleryItems.invoke(userId)),
+            )
+                .map { list ->
+                    list.filter { (!it.displayName.isNullOrBlank() && !it.isOther) || isNameableCluster(it.displayName, it.isOther, it.faceCount) }
+                        .mapNotNull { it.toPersonUi() }
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /** How many real groups the clustering has formed for the account (named + not-yet-named), counted
+     *  straight from the person rows so the AI-menu row subtitle needs no cover resolution. */
+    val faceGroupCount: StateFlow<Int> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId ->
+            personDao.observePeopleForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
+                .retryOnDbTear(PEOPLE_TEAR_TAG, onRetry = { FaceDiagnostics.recordDbTear(PEOPLE_TEAR_TAG, it) })
+                .map { people ->
+                    people.count { (!it.displayName.isNullOrBlank() && !it.isOther) || isNameableCluster(it.displayName, it.isOther, it.faceCount) }
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+    /** Total faces the scan has detected for the account, a live figure for the status headline. */
+    val faceCount: StateFlow<Int> = accountManager.getPrimaryUserId()
+        .flatMapLatest { userId -> faceDao.observeFaceCountForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+    private val faceNamesCheck = MutableStateFlow(0)
+
+    /** Whether the shared backup brought names this phone cannot put on faces yet: the scan is off while
+     *  the shared backup is on and names wait in the reattach file. A snapshot from a device with another
+     *  face model stages only its names there, and they land once this phone scans. Re-read on every
+     *  entry to the face page ([resumeFaceIndexingIfNeeded]). */
+    val faceNamesNeedScan: StateFlow<Boolean> = combine(
+        context.settingsDataStore.data
+            .map { it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.FACE_ENABLED] == true }
+            .distinctUntilChanged(),
+        context.settingsDataStore.data.map { it[SettingsKeys.SHARED_BACKUP_ENABLED] == true }.distinctUntilChanged(),
+        faceNamesCheck,
+    ) { scanning, backupOn, _ -> !scanning && backupOn }
+        .map { possible ->
+            possible && withContext(Dispatchers.IO) {
+                FaceReattachSnapshot.stamp(FaceReattachSnapshot.file(File(context.filesDir, FaceModelAssets.DIRECTORY))) != null
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    /** The vault files behind [SettingsUiState.vaultedPhotoCount], the count the sign-out confirmation
+     *  names: a sign-out the user confirms with "delete" destroys these and never a file added after. */
+    @Volatile
+    private var countedVaultUris: Set<String> = emptySet()
+
+    /** Whether the face and photo-search scans are limited to when the phone is charging. */
+    val mlOnlyWhileCharging: StateFlow<Boolean> = deviceHealth.mlChargingOnly
+
+    /** The condition standing the on-device scans down right now, so the photo-search rows can name it
+     *  the way the face card does instead of reading as a plain "scanning". */
+    val mlBlockReason: StateFlow<HealthBlockReason> =
+        combine(deviceHealth.snapshot, deviceHealth.mlChargingOnly) { snap, chargingOnly ->
+            heavyMlBlockReason(snap, chargingOnly = chargingOnly)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), HealthBlockReason.NONE)
+
     init {
+        // The codec chips need this device's encoders: a one-off scan, cached for the process.
+        viewModelScope.launch(Dispatchers.Default) {
+            val caps = runCatching { videoEncoderCapabilities.snapshot() }.getOrNull()
+            _uiState.update { it.copy(encoderCapabilities = caps) }
+        }
         // The per-feature enable toggles mirror their durable prefs, so a download that finished on
         // ModelDownloadService (which sets the pref) flips the row on live on whichever settings page is
         // open, and because the pref is the source of truth a stale finished-state can never re-enable a
@@ -215,12 +462,15 @@ class SettingsViewModel @Inject constructor(
                         it[SettingsKeys.FACE_ENABLED] == true,
                         it[SettingsKeys.OCR_ENABLED] ?: ocrModelManager.filesPresentQuick(),
                         it[SettingsKeys.SEMANTIC_ENABLED] == true,
-                    )
+                    ) to (it[SettingsKeys.SHARED_BACKUP_ENABLED] == true)
                 }
                 .distinctUntilChanged()
                 .flowOn(Dispatchers.IO)
-                .collect { (face, ocr, semantic) ->
-                    _uiState.update { it.copy(faceEnabled = face, ocrEnabled = ocr, semanticEnabled = semantic) }
+                .collect { (switches, backupOn) ->
+                    val (face, ocr, semantic) = switches
+                    _uiState.update {
+                        it.copy(faceEnabled = face, ocrEnabled = ocr, semanticEnabled = semantic, sharedBackupOn = backupOn)
+                    }
                 }
         }
         // Reflect the shared model-download progress into the per-feature rows, derived fresh from the
@@ -250,104 +500,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Where the background face indexer stands, surfaced verbatim from the scheduler so the AI
-     *  settings panel can label its state and offer pause / resume. */
-    val faceIndexingProgress: StateFlow<FaceIndexingProgress> = faceIndexingScheduler.progress
-
-    /** Where the background semantic indexer stands, surfaced verbatim from the scheduler so the
-     *  semantic-search sub-page can label its state and offer pause / resume. Mirrors
-     *  [faceIndexingProgress]. */
-    val semanticIndexingProgress: StateFlow<SemanticIndexingProgress> = semanticIndexingScheduler.progress
-
-    /** How many photos are embedded for the active account, or the guest's local partition. Lets the
-     *  status card tell a searchable library from an empty index even before a walk reports progress, so a
-     *  settled index that stopped a few un-downloadable photos short still reads as ready, not "not
-     *  indexed". Re-resolves on an account switch. */
-    val semanticIndexedCount: StateFlow<Int> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId -> imageEmbeddingDao.observeCountForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
-
-    /** Which background ML walk holds the shared model gate right now (or null when free). The face and
-     *  semantic walks share one gate so their ONNX sessions are never both resident, so whichever asked
-     *  second waits; its card reads this to say it is standing by for the other task rather than looking
-     *  frozen. */
-    val mlActiveRail: StateFlow<MlRail?> = mlWalkGate.activeRail
-
-    /** The face card's view, folding the scheduler's progress together with the live device health so
-     *  the card can name a health pause the walk itself never reports (it keeps emitting
-     *  [FaceIndexingState.Running] while parked for health) and grey out a control that pressing would
-     *  not help. A persistent block (low battery, warm, power saver) disables the action; a transient
-     *  interaction pause or a clear device leaves it enabled. */
-    val faceIndexingUi: StateFlow<FaceIndexingUi> =
-        combine(faceIndexingScheduler.progress, deviceHealth.snapshot) { p, snap ->
-            val blockReason = heavyMlBlockReason(snap)
-            FaceIndexingUi(
-                state = p.state,
-                indexed = p.indexed,
-                total = p.total,
-                blockReason = blockReason,
-                actionEnabled = !blockReason.isPersistent,
-            )
-        }.stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5_000L),
-            FaceIndexingUi(FaceIndexingState.Idle, 0, 0, HealthBlockReason.NONE, actionEnabled = true),
-        )
-
-    /** How many people the face clustering has grouped for the active account, or for the guest's
-     *  local partition when signed out. Re-resolves on an account switch so the panel never carries
-     *  the previous account's count. */
-    val peopleCount: StateFlow<Int> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId ->
-            // Count exactly the named people the tiles beside this figure show, so the header and the
-            // row agree: unnamed clusters have no tile, and the Unsorted bucket is not a person. A guest
-            // counts under the local partition, so the header matches the tiles it sits over.
-            personDao.observePeopleForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
-                .map { namedPeopleCount(it) }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
-
-    /** The clustered people resolved to face-crop tiles for the AI panel. Feeds the gallery's own
-     *  [ObservePeopleUseCase] against the shared library, so the panel shows the same faces the People
-     *  rail does, and re-resolves on an account switch. Runs on-device, so a guest's local partition
-     *  is grouped here too. */
-    val people: StateFlow<List<PersonUi>> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId ->
-            observePeopleUseCase(userId, if (userId == null) getGalleryItems.invokeLocalOnly() else getGalleryItems.invoke(userId))
-                .map { list -> list.mapNotNull { it.toPersonUi() }.filter { !it.displayName.isNullOrBlank() } }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
-
-    /** Every real face group for the account, named and not-yet-named alike (excluding the Unsorted
-     *  bucket and clusters too small to name), resolved to tiles. The scan status shows these so a group
-     *  appears as soon as it forms, not only once it is named; a guest's local partition groups here too.
-     *  Live, so the row grows as a walk runs. */
-    val faceGroups: StateFlow<List<PersonUi>> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId ->
-            observePeopleUseCase(userId, if (userId == null) getGalleryItems.invokeLocalOnly() else getGalleryItems.invoke(userId))
-                .map { list ->
-                    list.filter { (!it.displayName.isNullOrBlank() && !it.isOther) || isNameableCluster(it.displayName, it.isOther, it.faceCount) }
-                        .mapNotNull { it.toPersonUi() }
-                }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
-
-    /** How many real groups the clustering has formed for the account (named + not-yet-named), counted
-     *  straight from the person rows so the AI-menu row subtitle needs no cover resolution. */
-    val faceGroupCount: StateFlow<Int> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId ->
-            personDao.observePeopleForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER)
-                .map { people ->
-                    people.count { (!it.displayName.isNullOrBlank() && !it.isOther) || isNameableCluster(it.displayName, it.isOther, it.faceCount) }
-                }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
-
-    /** Total faces the scan has detected for the account, a live figure for the status headline. */
-    val faceCount: StateFlow<Int> = accountManager.getPrimaryUserId()
-        .flatMapLatest { userId -> faceDao.observeFaceCountForUser(userId?.id ?: PhotoLocationEntity.LOCAL_USER) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
-
     /** Adapt a domain [PersonSummary] to the gallery's [PersonUi]; a person with no resolvable cover is
      *  dropped, matching how the People rail maps them. */
     private fun PersonSummary.toPersonUi(): PersonUi? {
@@ -369,6 +521,7 @@ class SettingsViewModel @Inject constructor(
         observeBackedUpBytes()
         observeTrashedCount()
         observeCloudTrashOnSession()
+        observeCloudTrashChanges()
         observeUploadProgress()
         observeExcludedFolders()
         observeVaultedCount()
@@ -397,13 +550,13 @@ class SettingsViewModel @Inject constructor(
      * Count what a sign-out takes with it: the photos the vault holds FILES for.
      *
      * Only a vault entry counts. An entry hiding a photo that is still on the device or on Drive is a
-     * filter, and sign-out only drops the filter — nothing of the photo is lost, so warning about it
+     * filter, and sign-out only drops the filter - nothing of the photo is lost, so warning about it
      * would be a warning the user cannot act on.
      *
      * Three things together keep the figure from ever sitting below what the wipe destroys.
      * Reconciliation is awaited first, so a hide interrupted between removing its original and
-     * recording its entry is already settled — published as a vault entry, or dropped because its
-     * original is proven to still be on the device — before any number reaches the screen. The count
+     * recording its entry is already settled - published as a vault entry, or dropped because its
+     * original is proven to still be on the device - before any number reaches the screen. The count
      * itself then comes from the files on disk as well as the index, because the wipe takes the vault
      * directory whole whether or not anything refers to a file in it. And
      * [SettingsUiState.vaultedCountSettled] holds the confirmation back until the first real figure
@@ -412,13 +565,17 @@ class SettingsViewModel @Inject constructor(
      * Both the reconciliation and the directory listing run off the main thread, and the listing is
      * repeated only when the index itself changes.
      */
+
     private fun observeVaultedCount() {
         viewModelScope.launch {
             hiddenVaultJournal.reconcile()
-            context.settingsDataStore.data
-                .map { prefs ->
+            combine(context.settingsDataStore.data, vaultDriveCopies.observeConfirmedUris()) { prefs, confirmed ->
+                    // A file changed since its hide is not recoverable from Drive as it is now.
                     (prefs[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()) to
-                        HiddenVaultRecords.pairedUris(prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet())
+                        eu.akoos.photos.data.hidden.HiddenVaultDecisions.driveBackedUris(
+                            confirmed,
+                            edited = prefs[SettingsKeys.HIDDEN_URI_EDITED] ?: emptySet(),
+                        )
                 }
                 .distinctUntilChanged()
                 // An unreadable preference store leaves the count at zero, but the confirmation is
@@ -438,6 +595,7 @@ class SettingsViewModel @Inject constructor(
                         android.util.Log.w("SettingsViewModel", "vault count: directory unreadable", e)
                         recorded
                     }
+                    countedVaultUris = everything
                     _uiState.update {
                         it.copy(
                             vaultedPhotoCount = everything.size,
@@ -457,12 +615,18 @@ class SettingsViewModel @Inject constructor(
      *
      * Read on demand rather than observed: it walks the vault directory, so a screen that kept it live
      * would re-walk it on every preference change to answer a question nobody has asked yet. The
-     * diagnostics chooser opening is exactly when the answer is wanted.
+     * diagnostics chooser opening is exactly when the answer is wanted. The map's cloud place counts
+     * ([SettingsUiState.mapDiagnostics]) are read at the same moment.
      */
     fun refreshVaultDiagnostics() {
         viewModelScope.launch {
             val snapshot = hiddenVaultJournal.vaultSnapshot()
             _uiState.update { it.copy(vaultDiagnostics = snapshot) }
+        }
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            val counts = runCatching { photoListingDao.cloudPlaceCounts(userId.id) }.getOrNull() ?: return@launch
+            _uiState.update { it.copy(mapDiagnostics = counts.report()) }
         }
     }
 
@@ -471,12 +635,12 @@ class SettingsViewModel @Inject constructor(
      * the on-disk app cache. Called once at init and again from [refresh] / after [clearAppCache].
      *
      * StatFs is cheap (a single statvfs syscall), but the cache walk can touch hundreds of files
-     * — keep it off the main thread via Dispatchers.IO.
+     * - keep it off the main thread via Dispatchers.IO.
      */
     fun refreshLocalStorage() {
         viewModelScope.launch {
             val measured = withContext(Dispatchers.IO) {
-                // /data partition — same partition where cacheDir lives, so it's the relevant
+                // /data partition - same partition where cacheDir lives, so it's the relevant
                 // "free space" number for users worrying about the app filling their device.
                 val statFs = StatFs(Environment.getDataDirectory().absolutePath)
                 val total = statFs.totalBytes
@@ -497,7 +661,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Walks [dir] and sums file lengths. Defensive against deletions racing with the walk —
+     * Walks [dir] and sums file lengths. Defensive against deletions racing with the walk -
      * dead File handles return length() == 0. Skips symlinks implicitly because File.length()
      * follows links and returns the target size (we never create symlinks in cacheDir).
      */
@@ -511,12 +675,12 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * Wipes the three subdirs we manage under cacheDir:
-     * - `thumbnails/` — decrypted photo thumbnails
-     * - `fullres/`    — full-res photo + streamed video downloads
-     * - `upload_<id>/` — temp encrypted block dirs from in-flight uploads
+     * - `thumbnails/` - decrypted photo thumbnails
+     * - `fullres/`    - full-res photo + streamed video downloads
+     * - `upload_<id>/` - temp encrypted block dirs from in-flight uploads
      *
      * Everything else under cacheDir (including OkHttp's HTTP cache and Android's `code_cache/`)
-     * is left alone — those are managed by their owners and silently rebuilt, but blindly nuking
+     * is left alone - those are managed by their owners and silently rebuilt, but blindly nuking
      * them risks interfering with concurrent IO. After delete we recompute `appCacheBytes` so
      * the UI reflects the new value.
      */
@@ -532,7 +696,7 @@ class SettingsViewModel @Inject constructor(
                     val sub = File(cache, name)
                     if (sub.exists()) sub.deleteRecursively()
                 }
-                // upload_<fileId> dirs are siblings — enumerate.
+                // upload_<fileId> dirs are siblings - enumerate.
                 cache.listFiles()?.forEach { f ->
                     if (f.isDirectory && f.name.startsWith("upload_")) {
                         f.deleteRecursively()
@@ -549,7 +713,7 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * Wipes the offline-pinned full-res blobs ([OfflineStorageManager.clearAll]) AND drops the
-     * pin set ([SettingsKeys.OFFLINE_PIN_IDS]) so the two stay consistent — deleting blobs while
+     * pin set ([SettingsKeys.OFFLINE_PIN_IDS]) so the two stay consistent - deleting blobs while
      * leaving the set would leave "pinned" photos with no blob backing them. Recomputes
      * `offlineBytes` afterwards so the row reflects the cleared figure.
      */
@@ -564,7 +728,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Manual refresh hook — currently invoked by the storage-card refresh affordance.
+     * Manual refresh hook - currently invoked by the storage-card refresh affordance.
      * Also re-pulls cloud usage from the Drive API so the Proton bar reflects fresh usage.
      */
     fun refresh() {
@@ -589,10 +753,10 @@ class SettingsViewModel @Inject constructor(
      */
     private fun observeUploadProgress() {
         viewModelScope.launch {
-            // Local batch-window state — only the observer touches it, so plain
+            // Local batch-window state - only the observer touches it, so plain
             // vals are fine. Reset on Idle, accumulated as files progress.
             var batchStartMs = 0L
-            // Live per-URI byte counter — Stage 3 plumbed `evt.doneBytes` via the
+            // Live per-URI byte counter - Stage 3 plumbed `evt.doneBytes` via the
             // per-block onProgress callback. Tracking each file's *current* upload
             // bytes (not just file-completion totals) means the MB/s read-out
             // tracks the real network throughput LIVE during one large upload
@@ -600,7 +764,7 @@ class SettingsViewModel @Inject constructor(
             // no longer reads as "150 KB/s" just because the per-file overhead
             // dominates the cumulative average.
             val uploadedBytesByUri = mutableMapOf<String, Long>()
-            // Use `collect` (NOT `collectLatest`) — with parallel uploads two or
+            // Use `collect` (NOT `collectLatest`) - with parallel uploads two or
             // three events can arrive in the same millisecond, and `collectLatest`
             // would cancel the in-flight `_uiState.update` block before its copy()
             // returned, leaving the Sync card stuck on a stale row.
@@ -617,17 +781,29 @@ class SettingsViewModel @Inject constructor(
                             // clear only the live counters (bytes/sec, in-flight tally).
                             batchStartMs = 0L
                             uploadedBytesByUri.clear()
+                            val (done, total) = closedUploadCounts(current.uploadTotalCount, evt.doneIdx, evt.totalCount)
+                            current.copy(
+                                uploadDoneCount = done,
+                                uploadTotalCount = total,
+                                uploadBatchFraction = null,
+                                uploadBytesPerSecond = null,
+                                uploadDeferReason = null,
+                            )
+                        }
+                        // A photo the user stopped on its own leaves the list; its bytes stop counting.
+                        UploadStatus.Cancelled -> {
+                            uploadedBytesByUri.remove(evt.uri)
                             current.copy(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
-                                uploadBytesPerSecond = null,
-                                uploadDeferReason = null,
+                                uploadBatchFraction = evt.batchFraction ?: current.uploadBatchFraction,
+                                uploadEvents = current.uploadEvents.filter { it.uri != evt.uri },
                             )
                         }
                         UploadStatus.WaitingForWifi,
                         UploadStatus.PreparingBackup,
                         UploadStatus.StorageFull -> {
-                            // Deferral frame — no per-file payload. Surface the reason as a
+                            // Deferral frame - no per-file payload. Surface the reason as a
                             // one-line note in the Sync card without touching the events list
                             // or byte counters. StorageFull also ends the batch, so it clears the
                             // live counters the way Idle does; the reason itself has to survive,
@@ -648,6 +824,7 @@ class SettingsViewModel @Inject constructor(
                         else -> {
                             val uiStatus = when (evt.status) {
                                 UploadStatus.Uploading -> UploadEventStatus.Uploading
+                                UploadStatus.Compressing -> UploadEventStatus.Compressing
                                 UploadStatus.Encrypting -> UploadEventStatus.Encrypting
                                 UploadStatus.Done -> UploadEventStatus.Done
                                 UploadStatus.Failed -> UploadEventStatus.Failed
@@ -655,14 +832,16 @@ class SettingsViewModel @Inject constructor(
                                 UploadStatus.Idle,
                                 UploadStatus.WaitingForWifi,
                                 UploadStatus.PreparingBackup,
-                                UploadStatus.StorageFull -> UploadEventStatus.Done // unreachable
+                                UploadStatus.StorageFull,
+                                UploadStatus.Cancelled -> UploadEventStatus.Done // unreachable
                             }
                             // New-batch detection: a fresh Uploading/Encrypting event that
                             // arrives when the previous batch fully completed (done == total > 0)
                             // signals the start of a new run. Wipe the stale events + bytes map
                             // so the panel doesn't merge two batches into one row list.
                             val firstPerFileStatus = evt.status == UploadStatus.Uploading ||
-                                evt.status == UploadStatus.Encrypting
+                                evt.status == UploadStatus.Encrypting ||
+                                evt.status == UploadStatus.Compressing
                             val isNewBatch = firstPerFileStatus &&
                                 current.uploadTotalCount > 0 &&
                                 current.uploadDoneCount >= current.uploadTotalCount
@@ -677,16 +856,20 @@ class SettingsViewModel @Inject constructor(
                                 displayName = evt.displayName,
                                 status = uiStatus,
                                 sizeBytes = evt.sizeBytes,
+                                doneBytes = evt.doneBytes,
+                                compressFraction = evt.compressFraction,
+                                compressCodecMime = evt.compressCodecMime,
+                                compressSpeedX = evt.compressSpeedX,
                             )).takeLast(30)
 
                             // Start the batch timer on the FIRST per-file signal of the run
-                            // — Encrypting fires before Uploading so a CPU-bound first phase
+                            // - Encrypting fires before Uploading so a CPU-bound first phase
                             // doesn't get hidden from the bytes/sec window.
                             if (batchStartMs == 0L && firstPerFileStatus) {
                                 batchStartMs = System.currentTimeMillis()
                             }
 
-                            // Live byte counter — only Uploading + Done contribute to the
+                            // Live byte counter - only Uploading + Done contribute to the
                             // NETWORK byte count. Encrypting is CPU-only work; counting its
                             // doneBytes would inflate the speed during the pre-network phase.
                             // Done overrides the live counter with the full file size so a
@@ -703,7 +886,7 @@ class SettingsViewModel @Inject constructor(
                                     uploadedBytesByUri[evt.uri] = evt.sizeBytes.coerceAtLeast(0L)
                                 }
                                 UploadStatus.Failed -> {
-                                    // Leave the partial count — bytes that already left the
+                                    // Leave the partial count - bytes that already left the
                                     // wire still count toward the realised speed.
                                 }
                                 else -> Unit
@@ -715,9 +898,15 @@ class SettingsViewModel @Inject constructor(
                                 (totalLiveBytes * 1000L / elapsedMs)
                             } else null
 
+                            val failedCount = (if (isNewBatch) 0 else current.uploadFailedCount) +
+                                if (evt.status == UploadStatus.Failed) 1 else 0
+
                             current.copy(
                                 uploadDoneCount = evt.doneIdx,
                                 uploadTotalCount = evt.totalCount,
+                                uploadFailedCount = failedCount,
+                                uploadBatchFraction = evt.batchFraction
+                                    ?: current.uploadBatchFraction.takeUnless { isNewBatch },
                                 uploadEvents = nextEvents,
                                 uploadBytesPerSecond = bps,
                                 uploadDeferReason = null,
@@ -807,36 +996,26 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Observes counts shown in the Sync card.
+     * Observes counts shown in the Sync card, each read as a number in SQL, never as the rows.
      *
-     * - **Backed up** = total photos that live on Proton Drive. Sourced from the cloud-photo
-     *   listing directly (Room Flow), so the number reacts immediately when a fresh upload
-     *   lands or when the user deletes a cloud photo / removes a Drive-only album. The previous
-     *   implementation counted only SyncState rows in SYNCED status — that misses photos that
-     *   exist purely in the cloud (no on-device twin), and never updates after device deletes.
+     * - **Backed up** = the photos and videos of the user's own stream on Proton Drive and their
+     *   total size, over exactly the rows the timeline lists. Cloud-only photos count, the figures
+     *   follow an upload or a cloud delete, and device-side cleanup (Free up space) leaves them be.
      *
      * - **Pending** = on-device photos that are LOCAL_ONLY AND carry a queued upload intent in
      *   SyncState (i.e. genuinely waiting to upload), the same set the upload processor selects.
-     *
-     * - **Backed-up bytes** = sum of cloud-photo sizes. Cleaner than the SyncState sum because
-     *   it survives device-side cleanup (Free up space).
      */
     private fun observeBackedUpBytes() {
         viewModelScope.launch {
             accountManager.getPrimaryUserId().collectLatest { userId ->
                 if (userId == null) return@collectLatest
                 combine(
-                    cloudRepo.observeCloudPhotos(userId),
-                    syncStateRepo.observeAll(userId),
-                ) { cloudPhotos, syncStates ->
-                    val backedUpVideos = cloudPhotos.count { it.mimeType.startsWith("video/") }
-                    val backedUpPhotos = cloudPhotos.size - backedUpVideos
-                    val backedUpBytes = cloudPhotos.sumOf { it.sizeBytes }
-                    // Only rows that are LOCAL_ONLY AND queued are genuinely waiting to back up, the
-                    // same set the upload processor and the Activity screen use. A LOCAL_ONLY row with
-                    // no queue intent (an out-of-scope local file) must not inflate the pending count.
-                    val pendingCount  = syncStates.count { it.status == SyncStatus.LOCAL_ONLY && it.queued }
-                    BackedUpSnapshot(backedUpPhotos, backedUpVideos, backedUpBytes, pendingCount)
+                    // Each read of the totals passes over the whole listing, and thumbnail, upload and
+                    // backfill writes can land on the table several times a second, so it is paced.
+                    photoListingDao.observeOwnStreamTotals(userId.id).pacedBy(BACKUP_TOTALS_MIN_INTERVAL_MS),
+                    syncStateRepo.countPendingUploads(userId),
+                ) { totals, pendingCount ->
+                    BackedUpSnapshot(totals.photos, totals.videos, totals.bytes, pendingCount)
                 }
                     .retryOnDbTear("SettingsBackedUp")
                     .collectLatest { snap ->
@@ -860,8 +1039,8 @@ class SettingsViewModel @Inject constructor(
     private fun observeTrashedCount() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             viewModelScope.launch {
-                localMediaRepo.observeTrashedMedia().collectLatest { items ->
-                    _uiState.update { it.copy(trashedCount = items.size) }
+                localMediaRepo.countTrashedMedia().collectLatest { count ->
+                    _uiState.update { it.copy(trashedCount = count) }
                 }
             }
         }
@@ -888,9 +1067,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Moves the cached Drive trash count by every trash, restore or permanent delete as it finishes. */
+    private fun observeCloudTrashChanges() {
+        viewModelScope.launch {
+            cloudTrashService.trashCountChanges.collect { delta ->
+                _uiState.update { it.copy(cloudTrashCount = shiftedTrashCount(it.cloudTrashCount, delta)) }
+            }
+        }
+    }
+
     /**
      * Pull the Drive trash list and surface its size in UiState. There's no count-only
-     * endpoint, so we fetch the full list and read `.size` — same approach the Trash
+     * endpoint, so we fetch the full list and read `.size` - same approach the Trash
      * screen takes. Failures (offline, network error) leave `cloudTrashCount` at its
      * prior value or null; the UI then falls back to the device-only subtitle.
      *
@@ -943,6 +1131,8 @@ class SettingsViewModel @Inject constructor(
                     themeMode = ThemeMode.fromKey(migratedPrefs[SettingsKeys.THEME_MODE]),
                     palette = ThemePalette.fromKey(migratedPrefs[SettingsKeys.THEME_PALETTE]),
                     amoledBlack = migratedPrefs[SettingsKeys.AMOLED_BLACK] ?: false,
+                    liquidGlass = migratedPrefs[SettingsKeys.LIQUID_GLASS] ?: false,
+                    seasonalLogo = migratedPrefs[SettingsKeys.SEASONAL_LOGO] ?: true,
                     tintCloudWithAccent = migratedPrefs[SettingsKeys.TINT_CLOUD_WITH_ACCENT] ?: false,
                     gifAutoplayGrid = migratedPrefs[SettingsKeys.GIF_AUTOPLAY_GRID] ?: false,
                     gifAutoplayCovers = migratedPrefs[SettingsKeys.GIF_AUTOPLAY_COVERS] ?: false,
@@ -959,12 +1149,14 @@ class SettingsViewModel @Inject constructor(
                     stripOnUpload = migratedPrefs[SettingsKeys.STRIP_ON_UPLOAD] ?: false,
                     compressOnUpload = migratedPrefs[SettingsKeys.COMPRESS_ON_UPLOAD] ?: false,
                     compressVideosOnUpload = migratedPrefs[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] ?: false,
+                    compressHdrPhotos = migratedPrefs[SettingsKeys.COMPRESS_HDR_PHOTOS] ?: false,
                     compressTier = UploadCompressionTier.fromOrdinalOrDefault(
                         migratedPrefs[SettingsKeys.COMPRESS_UPLOAD_TIER] ?: UploadCompressionTier.BALANCED.ordinal
                     ),
                     compressTierVideo = UploadCompressionTier.fromOrdinalOrDefault(
                         migratedPrefs[SettingsKeys.COMPRESS_UPLOAD_TIER_VIDEO] ?: UploadCompressionTier.BALANCED.ordinal
                     ),
+                    videoCodec = CompressionPreferences.videoCodec(migratedPrefs),
                     mirrorStripToLocal = migratedPrefs[SettingsKeys.MIRROR_STRIP_TO_LOCAL] ?: false,
                     mirrorCompressToLocal = migratedPrefs[SettingsKeys.MIRROR_COMPRESS_TO_LOCAL] ?: false,
                     renameToCaptureDate = migratedPrefs[SettingsKeys.RENAME_TO_CAPTURE_DATE] ?: false,
@@ -980,6 +1172,7 @@ class SettingsViewModel @Inject constructor(
                     stripShareSoftwareInfo = migratedPrefs[SettingsKeys.STRIP_SHARE_SOFTWARE_INFO] ?: false,
                     stripShareAuthorship = migratedPrefs[SettingsKeys.STRIP_SHARE_AUTHORSHIP] ?: false,
                     appLockEnabled = migratedPrefs[SettingsKeys.APP_LOCK_ENABLED] ?: false,
+                    vaultPasswordSet = migratedPrefs[SettingsKeys.VAULT_PASSWORD_BLOB] != null,
                     appLockTimeoutSeconds = migratedPrefs[SettingsKeys.APP_LOCK_TIMEOUT_SECONDS]
                         ?: migratedPrefs[SettingsKeys.APP_LOCK_TIMEOUT_MINUTES]?.let { it * 60 } ?: 0,
                     clearCacheOnAppClose = migratedPrefs[SettingsKeys.CLEAR_CACHE_ON_APP_CLOSE] ?: false,
@@ -1016,19 +1209,25 @@ class SettingsViewModel @Inject constructor(
             _uiState.update { it.copy(autoSync = enabled) }
             // One place arms or tears down ALL background triggers (periodic worker, content
             // observer, opt-in keep-alive service) from the just-written prefs. On disable it also
-            // cancels the content observer — leaving it armed would keep firing SyncWorker on every
+            // cancels the content observer - leaving it armed would keep firing SyncWorker on every
             // photo write and burn wake-ups even though nothing uploads.
             SyncWorker.reconcileBackgroundWork(context)
         }
     }
 
     /** Flip the global "back up every MediaStore image/video" mode. When ON, the
-     *  reconcile + upload pipeline ignores the folder selection — handy for users who
+     *  reconcile + upload pipeline ignores the folder selection - handy for users who
      *  don't want to micromanage which buckets sync. Off keeps the existing per-folder
      *  picker behaviour. */
     fun setBackupEverything(enabled: Boolean) {
+        eu.akoos.photos.data.preferences.BackupScopeChanges.markChanged()
         viewModelScope.launch {
-            context.settingsDataStore.edit { it[SettingsKeys.BACKUP_EVERYTHING] = enabled }
+            context.settingsDataStore.edit {
+                it[SettingsKeys.BACKUP_EVERYTHING] = enabled
+                // Backing up everything also makes every folder a Drive album, a folder made later included; the
+                // folders the user switches off stay off.
+                if (enabled) it[SettingsKeys.ALBUM_ALL_BY_DEFAULT] = true
+            }
             _uiState.update { it.copy(backupEverything = enabled) }
             // Turning this on can make backup effectively-on with no folders selected (arm the
             // triggers); turning it off with no folders selected makes it effectively-off (tear
@@ -1051,7 +1250,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** Persist the Wi-Fi-only-for-fullres preference. Affects only the viewer's auto
-     *  download — explicit user actions (Save to device, Edit) ignore this setting. */
+     *  download - explicit user actions (Save to device, Edit) ignore this setting. */
     fun setFullresWifiOnly(wifiOnly: Boolean) {
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.FULLRES_WIFI_ONLY] = wifiOnly }
@@ -1077,7 +1276,7 @@ class SettingsViewModel @Inject constructor(
             // ("Couldn't reconcile" vs "Couldn't upload") instead of one generic "Sync failed".
             var failedPhaseRes = R.string.settings_sync_failed
             try {
-                // 0. Fresh cloud photo listing — pulls the current Photos stream and DELETES
+                // 0. Fresh cloud photo listing - pulls the current Photos stream and DELETES
                 //    `photo_listing` rows for items no longer on Drive. Without this step the
                 //    subsequent reconcile would see stale SYNCED entries (cloud-deleted items
                 //    still mapped from a previous refresh) and keep them green in the UI.
@@ -1176,10 +1375,10 @@ class SettingsViewModel @Inject constructor(
             // We DELIBERATELY skip AppCompatDelegate.setDefaultNightMode here. That call
             // forces an Activity recreate (visible as a scale-from-center animation) any
             // time the new mode differs from the currently-applied one. The Compose tree
-            // re-themes via the DataStore flow MainActivity collects, so the in-app
+            // re-themes via the DataStore flow MainHostActivity collects, so the in-app
             // surfaces flip instantly without a recreate. ProtonCore login Activities
             // pick up the right theme at the next cold start through
-            // App.applyStoredThemeMode — they don't re-launch within the same session.
+            // App.applyStoredThemeMode - they don't re-launch within the same session.
             _uiState.update { it.copy(themeMode = mode) }
         }
     }
@@ -1187,7 +1386,7 @@ class SettingsViewModel @Inject constructor(
     /**
      * Persist the chosen accent palette and update the in-memory state so the active
      * `ProtonPhotosTheme` re-collects the new key. Note: NOT mirrored to ThemePrefsBoot
-     * and does NOT touch AppCompatDelegate — palette is purely an in-Compose accent
+     * and does NOT touch AppCompatDelegate - palette is purely an in-Compose accent
      * swap and doesn't affect light/dark, system-bar styling, or cold-start theming.
      */
     fun setThemePalette(palette: ThemePalette) {
@@ -1201,9 +1400,23 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * Persist the AMOLED pure-black switch. Like the palette, this is a pure in-Compose surface
-     * swap: MainActivity re-collects the key and re-themes live, so no boot mirror and no
+     * swap: MainHostActivity re-collects the key and re-themes live, so no boot mirror and no
      * AppCompatDelegate recreate are needed.
      */
+    fun setLiquidGlass(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.LIQUID_GLASS] = enabled }
+            _uiState.update { it.copy(liquidGlass = enabled) }
+        }
+    }
+
+    fun setSeasonalLogo(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.SEASONAL_LOGO] = enabled }
+            _uiState.update { it.copy(seasonalLogo = enabled) }
+        }
+    }
+
     fun setAmoledBlack(enabled: Boolean) {
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.AMOLED_BLACK] = enabled }
@@ -1245,6 +1458,13 @@ class SettingsViewModel @Inject constructor(
      * editor and viewer observe [SettingsKeys.AI_FEATURES_ENABLED] directly, so flipping it takes
      * effect the next time either surface is opened.
      */
+
+    fun setMlOnlyWhileCharging(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.ML_ONLY_WHILE_CHARGING] = enabled }
+        }
+    }
+
     fun setAiFeaturesEnabled(enabled: Boolean) {
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.AI_FEATURES_ENABLED] = enabled }
@@ -1252,7 +1472,7 @@ class SettingsViewModel @Inject constructor(
             if (enabled) {
                 // Opt-in begins indexing straight away, so there is no separate manual start step: new
                 // photos are then picked up automatically by the library's own indexing trigger.
-                faceIndexingScheduler.requestIndex(accountManager.getPrimaryUserId().first())
+                startFirstFaceScan()
             } else {
                 // Turning AI off stands any running scan down promptly rather than waiting for its next
                 // per-photo check to notice the flag.
@@ -1354,6 +1574,13 @@ class SettingsViewModel @Inject constructor(
         if (enabled) enableFace() else disableFace()
     }
 
+    /** Starts the face scan once the faces other devices saved on Drive are in, so they are not scanned again. */
+    private suspend fun startFirstFaceScan() {
+        val userId = accountManager.getPrimaryUserId().first()
+        val scheduler = faceIndexingScheduler
+        firstScanGate.startFirstScan(MlDriveFileKind.FACES, userId) { scheduler.requestIndex(userId) }
+    }
+
     /** Both models on disk already: flip face recognition on and start a scan. Otherwise hold it off and
      *  ask to fetch the models first, so the switch never turns on against models that are not there. */
     private fun enableFace() {
@@ -1371,7 +1598,7 @@ class SettingsViewModel @Inject constructor(
                         faceModelDownloadFailed = false,
                     )
                 }
-                faceIndexingScheduler.requestIndex(accountManager.getPrimaryUserId().first())
+                startFirstFaceScan()
             } else {
                 // Note the connection now so the drawer can say the fetch will use mobile data when
                 // Wi-Fi is not there, the same gate sync applies before it moves large data.
@@ -1452,14 +1679,7 @@ class SettingsViewModel @Inject constructor(
         _uiState.update { it.copy(faceModelPrompt = FaceModelPrompt.None) }
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.FACE_ENABLED] = false }
-            faceIndexingScheduler.reset()
-            val account = accountManager.getPrimaryUserId().first()?.id ?: PhotoLocationEntity.LOCAL_USER
-            faceDao.clearForUser(account)
-            personDao.clearForUser(account)
-            faceScanDao.clearForUser(account)
-            personManualPhotoDao.clearForUser(account)
-            notPersonDao.clearForUser(account)
-            personCoverDao.clearForUser(account)
+            faceIndexingScheduler.wipeFaceData(accountManager.getPrimaryUserId().first(), thenIndex = false)
             faceModelManager.deleteAll()
             faceEmbeddingModelManager.deleteAll()
             _uiState.update { it.copy(faceEnabled = false, faceRecognitionAvailable = false) }
@@ -1510,16 +1730,20 @@ class SettingsViewModel @Inject constructor(
                         semanticModelDownloadFailed = false,
                     )
                 }
-                cloudRepo.backfillSemantic(accountManager.getPrimaryUserId().first())
+                val userId = accountManager.getPrimaryUserId().first()
+                val repo = cloudRepo
+                firstScanGate.startFirstScan(MlDriveFileKind.SEARCH, userId) { repo.backfillSemantic(userId) }
             } else {
                 // Note the connection now so the drawer can say the fetch will use mobile data when
                 // Wi-Fi is not there, the same gate sync applies before it moves large data.
                 val onWifi = networkObserver.currentlyOnWifi()
+                val missing = withContext(Dispatchers.IO) { semanticModelManager.missingDownloadBytes() }
                 _uiState.update {
                     it.copy(
                         semanticModelPrompt = SemanticModelPrompt.Download,
                         semanticModelDownloadFailed = false,
                         semanticModelOnWifi = onWifi,
+                        semanticModelDownloadBytes = missing,
                     )
                 }
             }
@@ -1608,6 +1832,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
+     * Resume the face scan from the face card's paused row, whoever paused it. Lifts the switch together with
+     * any hold a restore from Drive kept on it, then starts a walk for the signed-in account (the guest's local
+     * partition when signed out), even in a process where no walk has run yet that an unpause could restart.
+     */
+    fun resumeFaceIndexing() {
+        viewModelScope.launch {
+            MlSyncFacePause.lift(context)
+            faceIndexingScheduler.requestIndex(accountManager.getPrimaryUserId().first())
+        }
+    }
+
+    /**
      * Resume the face scan when the recognition screen opens, so a walk the OS killed (app swiped from
      * Recents) continues without waiting for a pull-to-refresh. Routes through the paused-respecting
      * [DrivePhotoRepository.backfillFaces] -> indexAll, which bails while the user's pause is set, so it
@@ -1615,6 +1851,7 @@ class SettingsViewModel @Inject constructor(
      * no-op. Guest-safe: a null userId scans the local partition, exactly like the gallery's guest kick.
      */
     fun resumeFaceIndexingIfNeeded() {
+        faceNamesCheck.update { it + 1 }
         viewModelScope.launch {
             try {
                 val prefs = context.settingsDataStore.data.first()
@@ -1633,22 +1870,20 @@ class SettingsViewModel @Inject constructor(
     /**
      * Wipe every detected face and clustered person for the account. Stands the running walk down
      * first, mirroring the sign-out order, then clears the face and person tables; the next indexing
-     * run detects faces again from scratch. The photos themselves are untouched.
+     * run detects faces again from scratch. The photos themselves are untouched. With the Drive backup
+     * on, the user picked where: [everywhere] also deletes it on Drive and the other devices
+     * ([FaceDataDelete.everywhere]), otherwise the copies on Drive are read back ([FaceDataDelete.onlyHere]).
      */
-    fun clearFaceIndex() {
+    fun clearFaceIndex(everywhere: Boolean = false) {
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first()
-            val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
-            faceIndexingScheduler.reset()
-            faceDao.clearForUser(account)
-            personDao.clearForUser(account)
-            faceScanDao.clearForUser(account)
-            personManualPhotoDao.clearForUser(account)
-            notPersonDao.clearForUser(account)
-            personCoverDao.clearForUser(account)
-            // Face recognition stays on, and indexing is automatic, so a fresh walk starts right after
-            // the wipe rather than leaving a bare "0 people" until the gallery is next opened.
-            faceIndexingScheduler.requestIndex(userId)
+            when {
+                userId != null && _uiState.value.sharedBackupOn && everywhere -> faceDataDelete.everywhere(userId)
+                userId != null && _uiState.value.sharedBackupOn -> faceDataDelete.onlyHere(userId)
+                // Face recognition stays on, and indexing is automatic, so a fresh walk starts right after
+                // the wipe rather than leaving a bare "0 people" until the gallery is next opened.
+                else -> faceIndexingScheduler.wipeFaceData(userId)
+            }
         }
     }
 
@@ -1722,99 +1957,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private val _faceTransferMsg = MutableStateFlow<String?>(null)
-    val faceTransferMsg: StateFlow<String?> = _faceTransferMsg.asStateFlow()
-
-    fun clearFaceTransferMsg() { _faceTransferMsg.value = null }
-
-    /** The document a successful export was just written to, surfaced so the screen can offer to send it
-     *  on through the system share sheet (another app or a nearby device) right after the save. Null
-     *  until an export succeeds; cleared once the share prompt is answered. */
-    private val _faceExportedUri = MutableStateFlow<Uri?>(null)
-    val faceExportedUri: StateFlow<Uri?> = _faceExportedUri.asStateFlow()
-
-    fun clearFaceExportedUri() { _faceExportedUri.value = null }
-
-    /** True while an export or import runs, so the transfer rows read as busy and cannot be tapped
-     *  again mid-run. */
-    private val _faceTransferInProgress = MutableStateFlow(false)
-    val faceTransferInProgress: StateFlow<Boolean> = _faceTransferInProgress.asStateFlow()
-
-    /** Write the account's portable face index to [uri] (a document the user just chose). Reports the
-     *  face count, or a failure, through [faceTransferMsg]. */
-    fun exportFaceIndex(uri: Uri) {
-        viewModelScope.launch {
-            _faceTransferInProgress.value = true
-            try {
-                val count = runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { exportFaceIndexUseCase(it) } ?: -1
-                }.getOrElse { -1 }
-                _faceTransferMsg.value = when {
-                    count > 0 -> context.getString(R.string.settings_ai_export_done, count)
-                    count == 0 -> context.getString(R.string.settings_ai_export_empty)
-                    else -> context.getString(R.string.settings_ai_transfer_failed)
-                }
-                // A real file landed: offer to send it on (another app / nearby device) via the system
-                // share sheet, so the user does not have to hunt for it to Quick Share it.
-                if (count > 0) _faceExportedUri.value = uri
-            } finally {
-                _faceTransferInProgress.value = false
-            }
-        }
-    }
-
-    /** Read a face index from [uri] and fold it into the account, then recluster so the imported faces
-     *  form people. Reports the counts, or a failure, through [faceTransferMsg]. */
-    fun importFaceIndex(uri: Uri) {
-        viewModelScope.launch {
-            _faceTransferInProgress.value = true
-            try {
-                val userId = accountManager.getPrimaryUserId().firstOrNull() ?: run {
-                    _faceTransferMsg.value = context.getString(R.string.settings_ai_transfer_failed)
-                    return@launch
-                }
-                // Stand any in-flight walk down first, so it cannot re-detect and overwrite the faces we are
-                // about to import (which would wipe their name labels), mirroring rescan's order.
-                faceIndexingScheduler.reset()
-                val result = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { importFaceIndexUseCase(it) }
-                }.getOrNull()
-                when (result) {
-                    is FaceIndexImportOutcome.Success -> {
-                        clusterFacesUseCase(userId)
-                        _faceTransferMsg.value = context.getString(
-                            R.string.settings_ai_import_done, result.faces, result.people,
-                        )
-                        // Resume indexing: the imported photos are marked scanned, so the walk skips them and
-                        // only picks up anything new, reclustering at the end without disturbing the faces.
-                        faceIndexingScheduler.requestIndex(userId)
-                    }
-                    is FaceIndexImportOutcome.ReattachScheduled -> {
-                        // A different model: the names are staged, and a fresh scan puts them back on this
-                        // device's own faces by where each one sat, so start indexing and say what will happen.
-                        _faceTransferMsg.value =
-                            context.getString(R.string.settings_ai_import_reattach, result.people)
-                        faceIndexingScheduler.requestIndex(userId)
-                    }
-                    // A wrong account is a mismatch the user can act on, unlike the generic failure an
-                    // unreadable or missing file (a null result) gets.
-                    FaceIndexImportOutcome.WrongAccount -> {
-                        _faceTransferMsg.value = context.getString(R.string.settings_ai_import_wrong_account)
-                        // A refused import folded in no faces, so re-arm the walk the reset above stood
-                        // down; otherwise a rejected file leaves indexing idle.
-                        faceIndexingScheduler.requestIndex(userId)
-                    }
-                    else -> {
-                        _faceTransferMsg.value = context.getString(R.string.settings_ai_transfer_failed)
-                        faceIndexingScheduler.requestIndex(userId)
-                    }
-                }
-            } finally {
-                _faceTransferInProgress.value = false
-            }
-        }
-    }
-
     /** Persist which top-level tab the gallery opens on at app start. The gallery reads the key
      *  once on first composition; this setter is for immediate UI feedback in Settings. */
     fun setLandingTab(tab: LandingTab) {
@@ -1846,12 +1988,12 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
-     * Language switch — canonical DataStore write plus boot-mirror update so the
+     * Language switch - canonical DataStore write plus boot-mirror update so the
      * next cold start hands the right locale to ProtonCore login Activities.
      * Does NOT call `AppCompatDelegate.setApplicationLocales`: that triggers an
      * Activity recreate which loses navigation state, bounces the user back to
      * Gallery, and plays a reload animation. The in-app Compose tree re-resolves
-     * strings via `LocaleOverride` in `MainActivity` — DataStore change → flow
+     * strings via `LocaleOverride` in `MainHostActivity` - DataStore change → flow
      * re-emits → override key changes → recomposition picks up the new locale.
      */
     fun setLanguage(lang: String) {
@@ -1876,6 +2018,13 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setCompressHdrPhotos(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.COMPRESS_HDR_PHOTOS] = enabled }
+            _uiState.update { it.copy(compressHdrPhotos = enabled) }
+        }
+    }
+
     fun setCompressVideosOnUpload(enabled: Boolean) {
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] = enabled }
@@ -1894,6 +2043,13 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.COMPRESS_UPLOAD_TIER_VIDEO] = tier.ordinal }
             _uiState.update { it.copy(compressTierVideo = tier) }
+        }
+    }
+
+    fun setVideoCodec(choice: VideoCodecChoice) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.COMPRESS_VIDEO_CODEC] = choice.key }
+            _uiState.update { it.copy(videoCodec = choice) }
         }
     }
 
@@ -2004,17 +2160,41 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setAppLockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+    /**
+     * Turns the app lock on or off. Turning it off weakens the lock, so the change waits for
+     * [reauthenticate] to report a successful authentication and is dropped without one.
+     */
+    fun setAppLockEnabled(enabled: Boolean, reauthenticate: (onAuthenticated: () -> Unit) -> Unit) {
+        changeAppLock(reauthenticate, change = { it.copy(enabled = enabled) }) {
             appLockManager.setLockEnabled(enabled)
             _uiState.update { it.copy(appLockEnabled = enabled) }
         }
     }
 
-    fun setAppLockTimeoutSeconds(seconds: Int) {
-        viewModelScope.launch {
+    /** Sets the app lock timeout. A longer one weakens the lock and waits for [reauthenticate] the same way. */
+    fun setAppLockTimeoutSeconds(seconds: Int, reauthenticate: (onAuthenticated: () -> Unit) -> Unit) {
+        changeAppLock(reauthenticate, change = { it.copy(timeoutMs = seconds.coerceAtLeast(0) * 1000L) }) {
             appLockManager.setLockTimeoutSeconds(seconds)
             _uiState.update { it.copy(appLockTimeoutSeconds = seconds) }
+        }
+    }
+
+    /**
+     * Writes an app lock change, first through [reauthenticate] when [appLockChangeNeedsAuth] finds that it
+     * weakens the lock. The decision reads the stored settings rather than this screen's copy of them.
+     */
+    private fun changeAppLock(
+        reauthenticate: (onAuthenticated: () -> Unit) -> Unit,
+        change: (AppLockSettings) -> AppLockSettings,
+        write: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            val current = appLockManager.settings.first()
+            if (appLockChangeNeedsAuth(current, change(current))) {
+                reauthenticate { viewModelScope.launch { write() } }
+            } else {
+                write()
+            }
         }
     }
 
@@ -2082,85 +2262,170 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Signs the current account out, dealing with the vault as [vault] says. Runs on the app scope, so leaving
+     * Settings never stops it half way, and keeps a marker from its first step to its last, so a process that
+     * dies part way has the next launch finish the sign-out rather than leave the account signed in with its
+     * vault and caches already partly emptied (see [SignOutCleanup.userSignOutReplayPlan]). A marker that cannot
+     * be saved starts nothing: the account, the vault and the caches stay as they are, and a short message asks
+     * the user to try again.
+     */
     @OptIn(coil.annotation.ExperimentalCoilApi::class)
-    fun signOut() {
-        viewModelScope.launch {
-            accountManager.getPrimaryUserId().firstOrNull()?.let { userId ->
-                // 1. Stop anything that could re-decrypt content back into the caches we are about
-                //    to wipe, and stop the persistent process-keeper service.
-                runCatching {
-                    SyncWorker.cancel(workManager)
-                    workManager.cancelUniqueWork(SyncWorker.NAME_ONESHOT)
-                    workManager.cancelUniqueWork(SyncWorker.NAME_CONTENT_OBSERVER)
-                    workManager.cancelAllWorkByTag(eu.akoos.photos.worker.AlbumDownloadWorker.TAG)
-                    eu.akoos.photos.service.BackgroundSyncService.stop(context)
-                }
-                // 2. Wipe plaintext key material + this user's cached cloud rows BEFORE the account
-                //    token disappears (heap can't recover keys; the re-login starts from a clean
-                //    fetch instead of replaying stale rows that showed up with black thumbnails).
-                cloudRepo.clearCacheForSignOut(userId)
-                // 3. Delete the decrypted on-disk caches + Coil's caches so no decrypted photo or
-                //    thumbnail of the signed-out user stays readable, and drop the diagnostics
-                //    buffers, which are process-lifetime and would otherwise carry into a sign-in as
-                //    a different user. The offline blobs, the hidden vault and the key material are
-                //    wiped inside clearCacheForSignOut above so EVERY sign-out route (including a
-                //    server-side force-logout) covers them; MediaStore originals and the encrypted
-                //    in-flight upload spill are left alone.
-                runCatching {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        listOf("thumbnails", "fullres", "fullres-session", "editor", "video_editor", "motion")
-                            .forEach { File(context.cacheDir, it).deleteRecursively() }
-                        context.cacheDir.listFiles { f -> f.name.startsWith("album_dl_") }?.forEach { it.delete() }
-                        // Sign-out only: a widget's cached bitmap is a decrypted cloud photo, and the
-                        // CLOUD_* modes cannot re-fetch one without auth. Sweeping it on any other
-                        // cache-clear route would blank the launcher with nothing able to redraw it.
-                        context.cacheDir.listFiles { f -> f.name.startsWith("widget_") }?.forEach { it.delete() }
-                        eu.akoos.photos.widget.PhotoWidget.clearBitmapCache()
-                        val loader = context.imageLoader
-                        loader.memoryCache?.clear()
-                        loader.diskCache?.clear()
-                        eu.akoos.photos.util.SyncDiagnostics.clear()
-                        eu.akoos.photos.util.PerfDiagnostics.clear()
-                        eu.akoos.photos.util.ImportDiagnostics.clear()
-                        File(context.filesDir, "diagnostics").deleteRecursively()
-                        // Drop the Glance state still pointing at the swept bitmaps so each widget
-                        // redraws its placeholder now rather than on its next natural tick.
-                        val glanceManager = androidx.glance.appwidget.GlanceAppWidgetManager(context)
-                        glanceManager.getGlanceIds(eu.akoos.photos.widget.PhotoWidget::class.java)
-                            .forEach { glanceId ->
-                                androidx.glance.appwidget.state.updateAppWidgetState(
-                                    context,
-                                    androidx.glance.state.PreferencesGlanceStateDefinition,
-                                    glanceId,
-                                ) { prefs ->
-                                    prefs.toMutablePreferences().also { mp ->
-                                        mp.remove(eu.akoos.photos.widget.PhotoWidgetKeys.CACHED_BITMAP_PATH)
-                                        mp.remove(eu.akoos.photos.widget.PhotoWidgetKeys.CURRENT_URI)
-                                    }
-                                }
-                                eu.akoos.photos.widget.PhotoWidget().update(context, glanceId)
+    fun signOut(vault: eu.akoos.photos.data.hidden.SignOutVaultChoice = eu.akoos.photos.data.hidden.SignOutVaultChoice.DELETE) {
+        // Read now: the count the confirmation named is the one the user agreed to.
+        val confirmedVault = countedVaultUris
+        appScope.launch {
+            val userId = accountManager.getPrimaryUserId().firstOrNull() ?: return@launch
+            SignOutCleanup.startUserSignOut(context, userId.id, onNotStarted = ::showSignOutNotStarted) {
+                runUserSignOut(userId, vault, confirmedVault)
+            }
+        }
+    }
+
+    /** Posted to the main thread, since the sign-out runs on the app scope and Settings may be gone by then. */
+    private fun showSignOutNotStarted() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, R.string.sign_out_not_started, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Posted to the main thread, as [showSignOutNotStarted] is. */
+    private fun showSignOutFailed() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, R.string.sign_out_failed, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** One step of the sign-out that may fail on its own without stopping the rest; a cancellation still stops it. */
+    private inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        null
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private suspend fun runUserSignOut(
+        userId: me.proton.core.domain.entity.UserId,
+        vault: eu.akoos.photos.data.hidden.SignOutVaultChoice,
+        confirmedVault: Set<String>,
+    ) {
+        // 0. Before anything else, and awaited: stop an ML sync save or restore. It calls into
+        //    this account's Drive client and writes its face data, and the account stays the
+        //    signed-in one until the very end below, so the run would not stop on its own before
+        //    the client is freed and the faces are wiped. Then cancel the widget updates, so none
+        //    draws this account's photo onto the home screen while the account is leaving; the
+        //    widgets get them back once the account is gone (PhotoWidgetSignOut).
+        attempt { mlSyncSignOut.stopFor(userId) }
+        attempt { PhotoWidgetUpdateWorker.cancelAll(context) }
+        // 1. Stop anything that could re-decrypt content back into the caches we are about
+        //    to wipe, and stop the persistent process-keeper service.
+        SignOutCleanup.stopBackgroundWork(context, workManager)
+        // 2. Wipe plaintext key material + this user's cached cloud rows BEFORE the account
+        //    token disappears (heap can't recover keys; the re-login starts from a clean
+        //    fetch instead of replaying stale rows that showed up with black thumbnails).
+        // The photos the user chose to keep go to the gallery before the vault is emptied; the
+        // wipe then destroys only what is safe elsewhere or what the confirmation counted. No hide
+        // is admitted until the account is gone, and the ones already admitted are spared.
+        val busy = hiddenVaultJournal.beginSignOut()
+        try {
+            val vaultFiles = attempt { hiddenStorage.vaultBlobUris().size } ?: 0
+            var vaultNote = "vault deleted ($vaultFiles files)"
+            val vaultWipe = when (vault) {
+                eu.akoos.photos.data.hidden.SignOutVaultChoice.DELETE -> {
+                    val plan = attempt { hiddenVaultRestorer.userDeletePlan(confirmedVault, userId, busy) }
+                    if (plan == null) {
+                        vaultNote = "vault delete not planned, vault left alone"
+                        eu.akoos.photos.domain.repository.VaultWipe.None
+                    } else {
+                        vaultNote = "vault deleted ${plan.delete.size}, ${plan.unconfirmedInDrive.size} kept, not confirmed in Drive"
+                        if (plan.unconfirmedInDrive.isNotEmpty()) {
+                            attempt {
+                                vaultRescueNotifier.notify(
+                                    eu.akoos.photos.data.hidden.RescueNotice.KeptUnconfirmedInDrive,
+                                    afterUserSignOut = true,
+                                )
                             }
+                        }
+                        eu.akoos.photos.domain.repository.VaultWipe.Only(plan.delete)
                     }
                 }
-                // 4. Clear account-tied DataStore state so a sign-in as a different user can't
-                //    inherit the previous account's sync state, folder selection, recent upload
-                //    ids, or favourite list. We keep UI preferences (theme, palette, language) and
-                //    machine-level flags (onboarding-complete, app-lock, update throttle).
-                runCatching { AccountScopedPreferences.clear(context, userId) }
-                // Reset the MainActivity-held lock timestamps BEFORE disableAccount triggers
-                // the route change. A re-login by a different user inherits a fresh
-                // sinceBackground window so the next resume can't fire the previous user's
-                // re-lock check.
-                appLockManager.notifyResetLockTimestamps()
-                accountManager.disableAccount(userId)
+                eu.akoos.photos.data.hidden.SignOutVaultChoice.MOVE_OUT -> {
+                    val rescued = attempt {
+                        hiddenVaultRestorer.rescueDeviceOnly(
+                            eu.akoos.photos.data.hidden.HiddenRescue.SIGN_OUT_FOLDER,
+                            userId = userId,
+                            busy = busy,
+                        )
+                    }
+                    vaultNote = eu.akoos.photos.data.hidden.VaultSignOutPolicy.vaultNote(rescued)
+                    eu.akoos.photos.data.hidden.VaultSignOutPolicy.userSignOutNotice(rescued, vaultFiles)?.let { notice ->
+                        attempt { vaultRescueNotifier.notify(notice, afterUserSignOut = true) }
+                    }
+                    if (!rescued?.keptForDrive.isNullOrEmpty()) {
+                        attempt {
+                            vaultRescueNotifier.notify(
+                                eu.akoos.photos.data.hidden.RescueNotice.KeptUnconfirmedInDrive,
+                                afterUserSignOut = true,
+                            )
+                        }
+                    }
+                    eu.akoos.photos.data.hidden.VaultSignOutPolicy.wipeAfterRescue(rescued, busy)
+                }
             }
+            attempt { cloudRepo.clearCacheForSignOut(userId, vaultWipe) }
+            // 3. Delete the decrypted on-disk caches + Coil's caches so no decrypted photo or
+            //    thumbnail of the signed-out user stays readable, and drop the diagnostics
+            //    buffers, which are process-lifetime and would otherwise carry into a sign-in as
+            //    a different user. The offline blobs, the hidden vault, the widgets' bitmaps and
+            //    the key material are wiped inside clearCacheForSignOut above so EVERY sign-out
+            //    route (including a server-side force-logout) covers them; MediaStore originals
+            //    and the encrypted in-flight upload spill are left alone.
+            attempt {
+                withContext(Dispatchers.IO) {
+                    SignOutCleanup.clearDecryptedCaches(context)
+                    SignOutCleanup.clearDiagnostics(context)
+                }
+            }
+            // 4. Clear account-tied DataStore state so a sign-in as a different user can't
+            //    inherit the previous account's sync state, folder selection, recent upload
+            //    ids, or favourite list. We keep UI preferences (theme, palette, language) and
+            //    machine-level flags (onboarding-complete, app-lock, update throttle).
+            // The vault files still on disk keep their records, so the Hidden screen still reaches them.
+            attempt {
+                val kept = if (vaultWipe is eu.akoos.photos.domain.repository.VaultWipe.None) null
+                else withContext(Dispatchers.IO) { hiddenStorage.vaultBlobUris() }
+                AccountScopedPreferences.clear(context, userId, keptVaultUris = kept)
+            }
+            val left = SignOutCleanup.closeUserSignOut(
+                steps = listOf(
+                    // The line goes in after the buffers were emptied above, so it opens the next session's log.
+                    { eu.akoos.photos.util.SyncDiagnostics.log("sign-out: by user, $vaultNote") },
+                    // The handler every sign-out reaches must know this one was asked for.
+                    { eu.akoos.photos.data.hidden.UserSignOut.mark(userId.id) },
+                    // End the app lock's post-unlock grace in AppLockSession, which holds the lock
+                    // timestamps, BEFORE disableAccount triggers the route change, so the stop and
+                    // start of the sign-in flow is judged by the lock timeout alone.
+                    { appLockManager.notifyResetLockTimestamps() },
+                ),
+                letGo = { accountManager.disableAccount(userId) },
+            )
+            if (!left) {
+                // Still signed in: the work stopped above starts again, and the user is told to try again.
+                attempt { eu.akoos.photos.data.hidden.UserSignOut.consume(userId.id) }
+                attempt { eu.akoos.photos.util.SyncDiagnostics.log("sign-out: by user, account not let go, still signed in") }
+                attempt { SignOutCleanup.restartBackgroundWork(context) }
+                showSignOutFailed()
+            }
+        } finally {
+            hiddenVaultJournal.endSignOut()
         }
     }
 }
 
 /**
  * Internal aggregate used inside [SettingsViewModel.observeBackedUpBytes] so the combine block
- * can return one strongly-typed value instead of a 4-element Tuple — keeps the upsert site
+ * can return one strongly-typed value instead of a 4-element Tuple - keeps the upsert site
  * readable when there are more than 3 derived counters.
  */
 private data class BackedUpSnapshot(
@@ -2171,7 +2436,7 @@ private data class BackedUpSnapshot(
 )
 
 /**
- * Off-thread measurement bundle for [SettingsViewModel.refreshLocalStorage] — folds the four
+ * Off-thread measurement bundle for [SettingsViewModel.refreshLocalStorage] - folds the four
  * storage figures into one strongly-typed value instead of a Tuple.
  */
 private data class LocalStorage(
@@ -2182,3 +2447,32 @@ private data class LocalStorage(
 )
 
 private const val CLOUD_TRASH_TTL_MS = 5L * 60L * 1000L
+
+/** A cached trash count moved by [delta]; an unknown count stays unknown until its fetch. */
+internal fun shiftedTrashCount(count: Int?, delta: Int): Int? = count?.let { (it + delta).coerceAtLeast(0) }
+
+/**
+ * The done / total the Sync card shows once an upload pass closes. A batch closes on its own total
+ * (every file accounted for), but a later pass that found nothing to upload closes on 0 / 0, which
+ * would turn a finished "80 / 80" into "0 % 0 / 0" under the list of files it just uploaded. That
+ * empty close keeps the last batch's total, shown complete.
+ */
+internal fun closedUploadCounts(currentTotal: Int, closingDone: Int, closingTotal: Int): Pair<Int, Int> = when {
+    closingTotal > 0 -> closingDone to closingTotal
+    currentTotal > 0 -> currentTotal to currentTotal
+    else -> 0 to 0
+}
+
+/** Shortest pause between two reads of the backup totals, each a pass over the user's whole listing. */
+private const val BACKUP_TOTALS_MIN_INTERVAL_MS = 1_000L
+
+/**
+ * Passes each value on at once, then waits [pauseMs] before asking upstream for the next. Room folds
+ * the writes to a query's tables into one pending re-run and runs it only when the next value is
+ * asked for, so a Room query flow paced this way re-runs at most once per pause, however fast its
+ * table is written.
+ */
+internal fun <T> Flow<T>.pacedBy(pauseMs: Long): Flow<T> = transform { value ->
+    emit(value)
+    delay(pauseMs)
+}

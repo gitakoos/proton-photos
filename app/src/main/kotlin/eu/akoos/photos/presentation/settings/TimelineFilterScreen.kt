@@ -71,6 +71,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.common.photoVideoCountText
 import eu.akoos.photos.presentation.gallery.CategoryReorderList
 import eu.akoos.photos.presentation.gallery.GridZoom
 import eu.akoos.photos.presentation.settings.components.CollapsibleSection
@@ -86,6 +87,8 @@ import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.StatusError
+import eu.akoos.photos.util.ON_THIS_DAY_MAX_WINDOW_DAYS
+import eu.akoos.photos.util.onThisDayWindowDays
 
 /**
  * The Photos timeline settings hub — a menu of focused sub-pages so each concern lives on its
@@ -98,10 +101,10 @@ fun TimelineFilterScreen(
     onBack: () -> Unit,
     isSignedIn: Boolean = true,
     onOpenLayout: () -> Unit = {},
+    onOpenOnThisDay: () -> Unit = {},
     onOpenCategories: () -> Unit = {},
     onOpenAlbums: () -> Unit = {},
     onOpenDeviceFolders: () -> Unit = {},
-    onOpenLandingTab: () -> Unit = {},
 ) {
     SettingsSubPageScaffold(title = stringResource(R.string.settings_timeline), onBack = onBack) {
         SettingsCard {
@@ -111,6 +114,8 @@ fun TimelineFilterScreen(
                 onClick = onOpenLayout,
             )
             RowDivider()
+            NavRow(label = stringResource(R.string.gallery_on_this_day), onClick = onOpenOnThisDay)
+            RowDivider()
             NavRow(label = stringResource(R.string.timeline_filter_categories_header), onClick = onOpenCategories)
             RowDivider()
             // Albums live only on Proton Drive, so the row is hidden for a local-only session.
@@ -119,8 +124,6 @@ fun TimelineFilterScreen(
                 RowDivider()
             }
             NavRow(label = stringResource(R.string.device_folders_section), onClick = onOpenDeviceFolders)
-            RowDivider()
-            NavRow(label = stringResource(R.string.settings_landing_tab), onClick = onOpenLandingTab)
         }
     }
 }
@@ -129,14 +132,10 @@ fun TimelineFilterScreen(
 @Composable
 fun TimelineLayoutScreen(
     onBack: () -> Unit,
+    onOpenOnThisDay: () -> Unit = {},
     settingsViewModel: SettingsViewModel = hiltViewModel(),
 ) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     val settings by settingsViewModel.uiState.collectAsStateWithLifecycle()
-    val showOnThisDay by remember {
-        ctx.settingsDataStore.data.map { it[SettingsKeys.SHOW_ON_THIS_DAY] ?: true }
-    }.collectAsState(initial = true)
 
     SettingsSubPageScaffold(
         title = stringResource(R.string.settings_timeline_section_layout),
@@ -145,14 +144,12 @@ fun TimelineLayoutScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.grid_remember_last),
-                description = stringResource(R.string.grid_remember_last_desc),
                 checked = settings.gridRememberLast,
                 onCheckedChange = settingsViewModel::setGridRememberLast,
             )
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_keep_scroll_tabs),
-                description = stringResource(R.string.settings_keep_scroll_tabs_desc),
                 checked = settings.keepScrollOnTabSwitch,
                 onCheckedChange = settingsViewModel::setKeepScrollOnTabSwitch,
             )
@@ -184,54 +181,98 @@ fun TimelineLayoutScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_show_scroll_date),
-                description = stringResource(R.string.settings_show_scroll_date_desc),
                 checked = settings.showScrollDate,
                 onCheckedChange = settingsViewModel::setShowScrollDate,
             )
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_reverse_timeline),
-                description = stringResource(R.string.settings_reverse_timeline_desc),
                 checked = settings.reverseTimelineOrder,
                 onCheckedChange = settingsViewModel::setReverseTimelineOrder,
             )
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_mosaic_grid),
-                description = stringResource(R.string.settings_mosaic_grid_desc),
                 checked = settings.mosaicGrid,
                 onCheckedChange = settingsViewModel::setMosaicGrid,
             )
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_seamless_grid),
-                description = stringResource(R.string.settings_seamless_grid_desc),
                 checked = settings.seamlessGrid,
                 onCheckedChange = settingsViewModel::setSeamlessGrid,
             )
             RowDivider()
-            // "On this day" memories carousel on the Photos tab — display toggle, default on.
-            ToggleRow(
-                label = stringResource(R.string.gallery_on_this_day),
-                checked = showOnThisDay,
-                onCheckedChange = { on ->
-                    scope.launch { ctx.settingsDataStore.edit { it[SettingsKeys.SHOW_ON_THIS_DAY] = on } }
-                },
-            )
+            // "On this day" memories: the switch and the range live on their own page.
+            NavRow(label = stringResource(R.string.gallery_on_this_day), onClick = onOpenOnThisDay)
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_gif_autoplay_grid),
-                description = stringResource(R.string.settings_gif_autoplay_grid_summary),
                 checked = settings.gifAutoplayGrid,
                 onCheckedChange = settingsViewModel::setGifAutoplayGrid,
             )
             RowDivider()
             ToggleRow(
                 label = stringResource(R.string.settings_gif_autoplay_covers),
-                description = stringResource(R.string.settings_gif_autoplay_covers_summary),
                 checked = settings.gifAutoplayCovers,
                 onCheckedChange = settingsViewModel::setGifAutoplayCovers,
             )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** "On this day": whether the memories show, and how many whole days either side of the date they reach. */
+@Composable
+fun TimelineOnThisDayScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = AppColors.current
+    val show by remember {
+        ctx.settingsDataStore.data.map { it[SettingsKeys.SHOW_ON_THIS_DAY] ?: true }
+    }.collectAsState(initial = true)
+    val days by remember { ctx.onThisDayWindowDays() }.collectAsState(initial = 0)
+
+    SettingsSubPageScaffold(title = stringResource(R.string.gallery_on_this_day), onBack = onBack) {
+        SettingsCard {
+            ToggleRow(
+                label = stringResource(R.string.gallery_on_this_day),
+                checked = show,
+                onCheckedChange = { on ->
+                    scope.launch { ctx.settingsDataStore.edit { it[SettingsKeys.SHOW_ON_THIS_DAY] = on } }
+                },
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        // Greyed out while the memories are off, as the default columns are while the last zoom is kept.
+        CollapsibleSection(label = stringResource(R.string.settings_on_this_day_range)) {
+            Column(modifier = Modifier.alpha(if (show) 1f else 0.4f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    (0..ON_THIS_DAY_MAX_WINDOW_DAYS).forEach { count ->
+                        TimelinePill(
+                            label = count.toString(),
+                            selected = days == count,
+                            onClick = {
+                                if (show) {
+                                    scope.launch {
+                                        ctx.settingsDataStore.edit { it[SettingsKeys.ON_THIS_DAY_WINDOW_DAYS] = count }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(R.string.settings_on_this_day_range_desc),
+                    color = colors.fgMute,
+                    fontSize = 12.5.sp,
+                )
+            }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -244,11 +285,6 @@ fun TimelineCategoriesScreen(onBack: () -> Unit) {
         title = stringResource(R.string.timeline_filter_categories_header),
         onBack = onBack,
     ) {
-        Text(
-            stringResource(R.string.timeline_filter_reorder_hint),
-            color = FgMute, fontSize = 12.sp, lineHeight = 17.sp,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
         SettingsCard {
             Column(modifier = Modifier.padding(vertical = 6.dp)) {
                 CategoryReorderList()
@@ -270,11 +306,6 @@ fun TimelineAlbumsScreen(
         title = stringResource(R.string.timeline_filter_albums_header),
         onBack = onBack,
     ) {
-        Text(
-            stringResource(R.string.timeline_filter_subtitle),
-            color = FgMute, fontSize = 13.sp, lineHeight = 18.sp,
-            modifier = Modifier.padding(bottom = 12.dp),
-        )
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_hide_album_photos),
@@ -284,10 +315,13 @@ fun TimelineAlbumsScreen(
             )
         }
         if (filterState.albums.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
-                stringResource(R.string.timeline_filter_per_album_hint),
-                color = FgMute, fontSize = 12.sp, lineHeight = 17.sp,
+                stringResource(
+                    R.string.settings_excluded_albums_count_label,
+                    filterState.albums.count { it.isExcluded }, filterState.albums.size,
+                ),
+                color = FgDim, fontSize = 12.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             SettingsCard {
@@ -339,11 +373,6 @@ fun TimelineDeviceFoldersScreen(
                 ),
                 color = FgDim, fontSize = 12.sp,
             )
-            Text(
-                stringResource(R.string.settings_excluded_folders_select_all),
-                color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable { filterViewModel.excludeAll() },
-            )
         }
         SettingsCard {
             if (filterState.folders.isEmpty()) {
@@ -371,9 +400,10 @@ fun TimelineDeviceFoldersScreen(
     }
 }
 
-/** Selectable pill used by the default-columns row, matching the Appearance theme pills. */
+/** Selectable pill used by the default-columns row, matching the Appearance theme pills. The Albums
+ *  settings page lays its pick-one rows out with it too. */
 @Composable
-private fun TimelinePill(
+internal fun TimelinePill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -455,7 +485,7 @@ private fun TimelineFolderRow(
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                pluralStringResource(R.plurals.count_photos_plural, folder.itemCount, folder.itemCount),
+                photoVideoCountText(folder.itemCount - folder.videoCount, folder.videoCount),
                 color    = FgMute,
                 fontSize = 12.sp,
             )
@@ -528,7 +558,7 @@ private fun AlbumFilterRow(
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                pluralStringResource(R.plurals.count_photos_plural, album.itemCount, album.itemCount),
+                pluralStringResource(R.plurals.count_items_plural, album.itemCount, album.itemCount),
                 color    = FgMute,
                 fontSize = 12.sp,
             )

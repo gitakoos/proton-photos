@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import eu.akoos.photos.presentation.common.glassSource
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
 import kotlinx.coroutines.delay
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -64,7 +66,9 @@ import eu.akoos.photos.presentation.common.ReturnToViewerPhoto
 import eu.akoos.photos.presentation.common.SelectionAction
 import eu.akoos.photos.presentation.common.SelectionDrawer
 import eu.akoos.photos.presentation.common.floatingHeaderContentTopPadding
+import eu.akoos.photos.presentation.common.selectionDrawerRestingHeight
 import eu.akoos.photos.presentation.gallery.PhotoCell
+import eu.akoos.photos.presentation.gallery.gridBottomPadding
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
 import eu.akoos.photos.presentation.gallery.rememberDefaultGridColumns
 import eu.akoos.photos.presentation.gallery.rememberSeamlessGrid
@@ -100,6 +104,8 @@ fun OfflinePhotosScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val contentTopPad = floatingHeaderContentTopPadding()
 
+    // The grid as the selection drawer frosts it, when the frosted pills are on.
+    val glass = rememberGlassBackdrop(Bg0)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -150,12 +156,17 @@ fun OfflinePhotosScreen(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(cols),
                 state = gridState,
-                modifier = Modifier.fillMaxSize().then(dragMod),
+                modifier = Modifier.glassSource(glass).fillMaxSize().then(dragMod),
                 contentPadding = PaddingValues(
                     start = if (seamless) 0.dp else 8.dp,
                     top = contentTopPad,
                     end = if (seamless) 0.dp else 8.dp,
-                    bottom = 100.dp + navBottom,
+                    // The drawer's one action takes no slot, so it rests without the button row.
+                    bottom = gridBottomPadding(
+                        base = 100.dp + navBottom,
+                        selecting = inSelectionMode,
+                        drawerHeight = selectionDrawerRestingHeight(withPrimaryRow = false),
+                    ),
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (seamless) 2.dp else 4.dp),
                 verticalArrangement = Arrangement.spacedBy(if (seamless) 2.dp else 4.dp),
@@ -212,6 +223,7 @@ fun OfflinePhotosScreen(
         // cannot pop the screen and drop the selection; the drawer then carries cancel and count.
         if (!inSelectionMode) {
             FloatingHeader(
+                backdrop = glass,
                 title = stringResource(R.string.offline_screen_title),
                 onBack = onBack,
             )
@@ -232,6 +244,7 @@ fun OfflinePhotosScreen(
             )
         }
         SelectionDrawer(
+            backdrop = glass,
             visible = inSelectionMode,
             items = selectedItems,
             actions = actions,

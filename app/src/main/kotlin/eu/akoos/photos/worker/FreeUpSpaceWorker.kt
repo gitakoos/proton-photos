@@ -79,20 +79,23 @@ class FreeUpSpaceWorker @AssistedInject constructor(
         return try {
             // The automatic sweep protects copies the user placed on the device (downloads, undone
             // deletes); only the manual button reclaims those.
-            when (val result = freeUpSpace(userId, olderThanMs, protectDownloaded = true)) {
+            when (val result = freeUpSpace.sweepConfirmed(userId, olderThanMs, protectDownloaded = true)) {
                 is FreeUpSpaceUseCase.FreeUpResult.Done ->
                     Log.d(TAG, "Sweep reclaimed ${result.freed} photo(s)")
                 is FreeUpSpaceUseCase.FreeUpResult.NeedsPermission -> {
                     // A worker has no Activity to drive the system delete dialog, so the URIs go on
                     // the batched consent queue that the foreground handler drains.
+                    val queued = result.localUris + result.remaining.map { it.localUri }
                     context.settingsDataStore.edit { p ->
                         val existing = p[SettingsKeys.PENDING_DELETE_URIS] ?: emptySet()
-                        p[SettingsKeys.PENDING_DELETE_URIS] = existing + result.localUris
+                        p[SettingsKeys.PENDING_DELETE_URIS] = existing + queued
                     }
-                    Log.d(TAG, "Sweep queued ${result.localUris.size} photo(s) for batched consent dialog")
+                    Log.d(TAG, "Sweep queued ${queued.size} photo(s) for batched consent dialog")
                 }
             }
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Categorise failures so we only burn the retry budget on transient ones.
             // Permanent failures (file disappeared mid-sweep, MediaStore revoked write

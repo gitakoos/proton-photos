@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.common.AppLogo
 import eu.akoos.photos.presentation.common.PrimaryButton
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg0
@@ -68,6 +69,10 @@ fun SignInScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
+
+        AppLogo(plateSize = 72.dp)
+
+        Spacer(Modifier.height(20.dp))
 
         // The "for Proton" phrasing already signals this is an unofficial client built
         // against Proton's public Drive API, paired with the "Unofficial third-party app"

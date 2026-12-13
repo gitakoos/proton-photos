@@ -49,6 +49,8 @@ import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.usecase.ForceUploadLocalUrisUseCase
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
+import eu.akoos.photos.domain.usecase.LocatedItem
+import eu.akoos.photos.domain.usecase.PlaceLabelParts
 import eu.akoos.photos.presentation.common.GalleryItemSelectionController
 import eu.akoos.photos.presentation.common.MoveToFolderController
 import eu.akoos.photos.presentation.common.addToAlbumOutcome
@@ -66,8 +68,12 @@ data class SaveAsAlbumResult(
 )
 
 data class LocationDetailUiState(
-    /** "City, Country" resolved from the tapped pin - the screen title. */
-    val placeName: String = "",
+    /** The tapped pin's city, blank until it resolves. The screen names the place from the three parts. */
+    val city: String = "",
+    /** ISO code of the city's country, named in the app language on screen. */
+    val countryCode: String = "",
+    /** The country name the geocode carried, the fallback for a code the platform cannot name. */
+    val countryName: String = "",
     val isLoading: Boolean = true,
     val items: List<GalleryItem> = emptyList(),
     /** True while the "Save as album" round-trip is in flight. */
@@ -78,12 +84,13 @@ data class LocationDetailUiState(
 
 /**
  * Backs the place page ([LocationPhotosContent] in [PlaceCityScreen]): an album-style view of every
- * geotagged photo taken in one place (city). The coordinates resolve to a "City, Country" label via
+ * geotagged photo taken in one place (city). The coordinates resolve to a city and its country via
  * [OfflineGeocoder]; the screen then shows every located photo whose own coordinates geocode to the
- * SAME label, resolved to its [GalleryItem] from the shared library merge so each cell opens the
- * viewer with the correct synced / cloud state. "Save as album" creates a real Drive album named
- * after the city and adds those photos (uploading any local-only ones first), reusing the same
- * album-create + add-to-album path as the gallery and device-folder surfaces.
+ * SAME dataset city ([isPhotoInPlace]), resolved to its [GalleryItem] from the shared library merge
+ * so each cell opens the viewer with the correct synced / cloud state. The screen names the place in
+ * the app language. "Save as album" creates a real Drive album under the name the screen shows and adds
+ * those photos (uploading any local-only ones first), reusing the same album-create + add-to-album path
+ * as the gallery and device-folder surfaces.
  *
  * The multi-select (share / add-to-album / back-up / download / offline / favourite / hide / delete /
  * strip) runs through the shared [GalleryItemSelectionController], the same one the timeline and search
@@ -117,8 +124,8 @@ class LocationDetailViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     /**
-     * Resolve the tapped pin to its place label, then collect every located photo that geocodes to
-     * the same place and resolve each to a [GalleryItem]. Keyed on the coordinates so re-entering a
+     * Resolve the tapped pin to its city and country, then collect every located photo that geocodes
+     * to the same place and resolve each to a [GalleryItem]. Keyed on the coordinates so re-entering a
      * different pin reloads cleanly.
      */
     fun load(latitude: Double, longitude: Double) {
@@ -129,27 +136,15 @@ class LocationDetailViewModel @Inject constructor(
                 val userId = accountManager.getPrimaryUserId().first()
                 // The tapped pin's place is the title. A null geocode (dataset missing) leaves the
                 // screen empty rather than guessing.
-                val target = OfflineGeocoder.reverseGeocode(context, latitude, longitude) ?: run {
+                val target = OfflineGeocoder.reverseGeocodeDetailed(context, latitude, longitude) ?: run {
                     _uiState.update { it.copy(isLoading = false) }
                     return@launch
                 }
-                _uiState.update { it.copy(placeName = target) }
-
-                // The merged library is the single source the gallery / search / calendar open the
-                // viewer with, so a resolved item carries the right synced / cloud state.
-                val libraryItems = (if (userId == null) getGalleryItems.invokeLocalOnly()
-                    else getGalleryItems.invoke(userId)).first()
-                val itemByKey = HashMap<String, GalleryItem>(libraryItems.size * 2)
-                for (item in libraryItems) {
-                    when (item) {
-                        is GalleryItem.LocalOnly -> itemByKey[item.local.uri] = item
-                        is GalleryItem.Synced -> {
-                            itemByKey[item.local.uri] = item
-                            itemByKey[item.cloud.linkId] = item
-                        }
-                        is GalleryItem.CloudOnly -> itemByKey[item.cloud.linkId] = item
-                    }
+                _uiState.update {
+                    it.copy(city = target.city, countryCode = target.countryCode, countryName = target.countryName)
                 }
+
+                val itemByKey = libraryByKey(userId)
 
                 // Geocode every located row off the main thread; OfflineGeocoder caches its dataset so
                 // this is a sub-millisecond scan per row. Keep those matching the tapped place and map
@@ -161,8 +156,9 @@ class LocationDetailViewModel @Inject constructor(
                     val seen = LinkedHashSet<String>()
                     val out = ArrayList<GalleryItem>()
                     for (loc in located) {
-                        val place = OfflineGeocoder.reverseGeocode(context, loc.latitude, loc.longitude)
-                        if (place != target) continue
+                        val geo = OfflineGeocoder.reverseGeocodeDetailed(context, loc.latitude, loc.longitude)
+                            ?: continue
+                        if (!isPhotoInPlace(target.cityId, geo.cityId)) continue
                         val item = itemByKey[loc.id] ?: continue
                         // De-dup: a Synced item is reachable by both its uri and its linkId.
                         if (!seen.add(item.stableId)) continue
@@ -181,7 +177,64 @@ class LocationDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Show exactly [photos] (one map pin's), newest first, named after the place they share: their city when
+     * every placed photo is in one, else their country, else the map's own name. Like [load], read once, and
+     * resolved against the current library, so a photo deleted or hidden since the map was drawn is left out.
+     */
+    fun loadPhotos(photos: List<LocatedItem>) {
+        loadJob?.cancel()
+        _uiState.update { it.copy(isLoading = true, error = null) }
+        loadJob = viewModelScope.launch {
+            val itemByKey = libraryByKey(accountManager.getPrimaryUserId().first())
+            val current = photos.filter { it.id in itemByKey }
+            // A geocode that fails (the dataset unreadable) only costs the title, never the photos.
+            val labels = try {
+                withContext(Dispatchers.Default) {
+                    current.mapNotNull { OfflineGeocoder.reverseGeocodeDetailed(context, it.latitude, it.longitude) }
+                        .map { PlaceLabelParts(it.city, it.countryCode, it.countryName, it.cityId) }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList()
+            }
+            val place = sharedPlace(labels) ?: PlaceLabelParts(context.getString(R.string.map_title), "", "")
+            val items = current.mapNotNull { itemByKey[it.id] }.distinctBy { it.stableId }.sortedByDescending { it.captureTimeMs }
+            _uiState.update {
+                it.copy(
+                    city = place.city,
+                    countryCode = place.countryCode,
+                    countryName = place.countryName,
+                    isLoading = false,
+                    items = items,
+                )
+            }
+        }
+    }
+
     fun clearError() = _uiState.update { it.copy(error = null) }
+
+    /**
+     * The merged library indexed by the keys a `photo_location` id can carry (a local content uri and a cloud
+     * linkId). It is the single source the gallery, search and calendar open the viewer with, so a resolved
+     * item carries the right synced / cloud state.
+     */
+    private suspend fun libraryByKey(userId: UserId?): Map<String, GalleryItem> {
+        val libraryItems = (if (userId == null) getGalleryItems.invokeLocalOnly()
+            else getGalleryItems.invoke(userId)).first()
+        val itemByKey = HashMap<String, GalleryItem>(libraryItems.size * 2)
+        for (item in libraryItems) {
+            when (item) {
+                is GalleryItem.LocalOnly -> itemByKey[item.local.uri] = item
+                is GalleryItem.Synced -> {
+                    itemByKey[item.local.uri] = item
+                    itemByKey[item.cloud.linkId] = item
+                }
+                is GalleryItem.CloudOnly -> itemByKey[item.cloud.linkId] = item
+            }
+        }
+        return itemByKey
+    }
 
     // ── Multi-select ──────────────────────────────────────────────────────────────────────────────
     //
@@ -209,11 +262,11 @@ class LocationDetailViewModel @Inject constructor(
     fun clearSelection() = sel.clearSelection()
     fun selectAll() = sel.selectAll(_uiState.value.items)
     fun shareSelected() = sel.shareSelected()
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) =
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) =
         sel.addSelectedToAlbum(albumLinkId, onResult)
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) = sel.createAlbumThenAddSelected(name, onResult)
     fun backUpSelected(onResult: (queued: Int) -> Unit) = sel.backUpSelected(onResult)
     fun downloadSelected(onResult: (succeeded: Int, failed: Int) -> Unit) = sel.downloadSelected(onResult)
@@ -274,21 +327,22 @@ class LocationDetailViewModel @Inject constructor(
     // ── Save as album ──────────────────────────────────────────────────────────────
 
     /**
-     * Create a Drive album named after the city and add every photo in this place to it. Local-only
-     * photos upload first and join afterwards; the first cloud-backed photo becomes the cover. This
-     * is the same create + add-to-album path the gallery's "New album from selection" uses.
+     * Create a Drive album named [name], the place's title exactly as the confirmation showed it, and
+     * add every photo in this place to it. Local-only photos upload first and join afterwards; the first
+     * cloud-backed photo becomes the cover. This is the same create + add-to-album path the gallery's
+     * "New album from selection" uses.
      */
-    fun saveAsAlbum() {
+    fun saveAsAlbum(name: String) {
         val items = _uiState.value.items
-        val placeName = _uiState.value.placeName
-        if (items.isEmpty() || placeName.isBlank() || _uiState.value.isSavingAsAlbum) return
-        viewModelScope.launch {
+        if (items.isEmpty() || name.isBlank() || _uiState.value.isSavingAsAlbum) return
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _uiState.update { it.copy(error = context.getString(R.string.viewer_not_signed_in)) }
                 return@launch
             }
             _uiState.update { it.copy(isSavingAsAlbum = true, error = null) }
-            val album: Album = runCatching { driveRepo.createDriveAlbum(userId, placeName) }
+            val album: Album = runCatching { driveRepo.createDriveAlbum(userId, name) }
                 .getOrElse { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     val friendly = friendlyNetworkError(e, true, context)
@@ -316,7 +370,7 @@ class LocationDetailViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isSavingAsAlbum = false,
-                    saveAsAlbumResult = SaveAsAlbumResult(joined, queued, placeName),
+                    saveAsAlbumResult = SaveAsAlbumResult(joined, queued, name),
                 )
             }
         }
@@ -341,7 +395,7 @@ class LocationDetailViewModel @Inject constructor(
         val joined = if (cloudLinkIds.isNotEmpty()) {
             val outcome = try {
                 val result = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                addToAlbumOutcome(cloudLinkIds.size, result.succeededLinkIds.size, result.failedLinkIds.size, threw = false)
+                addToAlbumOutcome(cloudLinkIds.size, result.newlyAdded, result.failedLinkIds.size, threw = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -363,4 +417,21 @@ class LocationDetailViewModel @Inject constructor(
         } else 0
         return joined to queued
     }
+}
+
+/**
+ * Whether a photo whose coordinates geocode to the dataset city [photoCityId] belongs on the page of the city
+ * [placeCityId]: the same dataset row, the key the Places list groups a city by, so two cities of one name in
+ * one country keep apart.
+ */
+internal fun isPhotoInPlace(placeCityId: Int, photoCityId: Int): Boolean = placeCityId >= 0 && photoCityId == placeCityId
+
+/**
+ * The place a set of photos placed at [labels] shares: the city when they are all in one, the country alone
+ * (a blank city) when they are all in one country, or null when they span countries or none is placed.
+ */
+internal fun sharedPlace(labels: List<PlaceLabelParts>): PlaceLabelParts? {
+    val first = labels.firstOrNull() ?: return null
+    if (labels.any { it.countryCode != first.countryCode }) return null
+    return if (labels.all { it.city == first.city }) first else first.copy(city = "")
 }

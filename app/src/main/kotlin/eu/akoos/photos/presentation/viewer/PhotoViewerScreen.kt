@@ -32,6 +32,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,16 +41,33 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Panorama
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import eu.akoos.photos.presentation.common.AppModalSheet
+import eu.akoos.photos.presentation.common.GlassBackdrop
+import eu.akoos.photos.presentation.common.HiddenKind
+import eu.akoos.photos.presentation.common.HiddenPhotoActions
+import eu.akoos.photos.presentation.common.LocalGlassBackdrop
+import eu.akoos.photos.presentation.common.glassPanel
+import eu.akoos.photos.presentation.common.glassSource
+import eu.akoos.photos.presentation.common.pillSurface
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -65,6 +84,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -83,27 +103,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.MotionPhotosOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,36 +135,48 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import eu.akoos.photos.R
 import eu.akoos.photos.presentation.common.ConfirmDialog
-import eu.akoos.photos.presentation.common.EditFieldSheet
 import eu.akoos.photos.presentation.common.anyMetadataEditable
+import eu.akoos.photos.presentation.common.rememberAddLabelsAction
 import eu.akoos.photos.presentation.gallery.MetadataStripPickerDialog
 import eu.akoos.photos.presentation.gallery.MoveToFolderHost
 import eu.akoos.photos.presentation.common.SecureScreenEffect
 import eu.akoos.photos.presentation.common.UndoAction
+import eu.akoos.photos.presentation.common.snackbarAboveBars
+import eu.akoos.photos.presentation.common.snackbarObstacle
+import eu.akoos.photos.presentation.lock.LocalAppLock
+import eu.akoos.photos.presentation.lock.runWhenOpen
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -152,6 +188,7 @@ import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.OfflinePin
@@ -159,6 +196,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import eu.akoos.photos.data.hidden.VaultMove
 import eu.akoos.photos.data.image.ULTRA_HDR_TAG
 import eu.akoos.photos.data.image.decodeUltraHdr
+import eu.akoos.photos.data.ocr.InteractiveTextReads
 import eu.akoos.photos.data.ocr.OcrModelPreparation
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
@@ -166,6 +204,9 @@ import eu.akoos.photos.domain.usecase.DeletePhotoUseCase
 import eu.akoos.photos.presentation.common.LocalVideoThumb
 import eu.akoos.photos.presentation.common.rememberLocalVideoThumbnail
 import eu.akoos.photos.presentation.gallery.LocalThumbnailUrls
+import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
+import eu.akoos.photos.presentation.people.NameOrMergeSheet
+import eu.akoos.photos.presentation.people.NameOrMergeSubject
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg0
 import eu.akoos.photos.presentation.theme.CloudBadgeSurface
@@ -173,11 +214,13 @@ import eu.akoos.photos.presentation.theme.cloudBadgeTint
 import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.FgDim
-import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.PillBg
+import eu.akoos.photos.presentation.theme.PillBgOpaque
 import eu.akoos.photos.presentation.theme.PillBorder
+import eu.akoos.photos.presentation.util.appLocale
 import eu.akoos.photos.presentation.util.findActivity
+import eu.akoos.photos.util.cityCountryLabel
 import eu.akoos.photos.util.copySensitiveText
 
 internal val bubbleShape = CircleShape
@@ -191,6 +234,9 @@ private fun GalleryItem.localUriOrNull(): String? = when (this) {
     is GalleryItem.CloudOnly -> null
 }
 
+/** How many replacements in a row one photo is followed through, a guard against a loop. */
+private const val MAX_REPLACEMENT_HOPS = 8
+
 /**
  * Reconcile the static [snapshot] handed to the viewer against the [live] timeline so the open
  * viewer reflects a photo finishing upload (LocalOnly → Synced) and any metadata refresh, without
@@ -203,23 +249,39 @@ private fun GalleryItem.localUriOrNull(): String? = when (this) {
  * surface the viewer opens from: the caller already hands a filtered list (the gallery strips
  * hidden / timeline-excluded items, albums hand their own membership), and reconciliation never
  * injects an item that wasn't in that list. Returns [snapshot] unchanged until [live] first emits.
+ *
+ * A Drive photo [replaced] by an edited copy (original link to copy) resolves to that copy, followed
+ * through a later replacement of the copy too: the original is in the trash and the live timeline no
+ * longer carries it, and a Drive-only photo has no local uri to find the copy by.
  */
 internal fun reconcileViewerItems(
     snapshot: List<GalleryItem>,
     live: List<GalleryItem>,
+    replaced: Map<String, String> = emptyMap(),
 ): List<GalleryItem> {
-    if (live.isEmpty() || snapshot.isEmpty()) return snapshot
+    if (live.isEmpty() || snapshot.isEmpty()) return distinctViewerItems(snapshot)
     val byStableId = live.associateBy { it.stableId }
     val byLocalUri = live.asSequence()
         .mapNotNull { item -> item.localUriOrNull()?.let { it to item } }
         .toMap()
 
+    fun copyOf(stableId: String): GalleryItem? {
+        var link = stableId
+        repeat(MAX_REPLACEMENT_HOPS) {
+            link = replaced[link] ?: return null
+            byStableId[link]?.let { return it }
+        }
+        return null
+    }
+
     fun resolve(item: GalleryItem): GalleryItem =
         byStableId[item.stableId]
             ?: item.localUriOrNull()?.let { byLocalUri[it] }
+            ?: copyOf(item.stableId)
             ?: item
 
-    val resolved = snapshot.map(::resolve)
+    // A device file and a Drive photo the snapshot held apart both resolve to the pair once linked.
+    val resolved = distinctViewerItems(snapshot.map(::resolve))
     // Keep a STABLE list identity across no-op re-emits. The timeline feed backing the
     // gallery viewer re-emits many times a second during the cold listing / thumbnail
     // decrypt burst, yet those ticks rarely change any item the viewer is currently showing.
@@ -228,6 +290,49 @@ internal fun reconcileViewerItems(
     // the original instance when reconciliation changed nothing.
     return if (resolved == snapshot) snapshot else resolved
 }
+
+/** [items] with one page per photo (pager and filmstrip throw on a repeated key), the paired item kept over its halves. */
+internal fun distinctViewerItems(items: List<GalleryItem>): List<GalleryItem> {
+    if (items.size < 2) return items
+    val claimed = HashSet<String>(items.size * 2)
+    if (items.all { claimed.claimPhoto(it) }) return items
+    claimed.clear()
+    val kept = BooleanArray(items.size)
+    for (pairedFirst in booleanArrayOf(true, false)) {
+        items.forEachIndexed { i, item ->
+            if ((item is GalleryItem.Synced) == pairedFirst) kept[i] = claimed.claimPhoto(item)
+        }
+    }
+    return items.filterIndexed { i, _ -> kept[i] }
+}
+
+/** Claims [item]'s stable id and device file, false when either is taken; a device-only id is its file. */
+private fun HashSet<String>.claimPhoto(item: GalleryItem): Boolean {
+    val uri = item.localUriOrNull()
+    if (item.stableId in this || (uri != null && uri in this)) return false
+    add(item.stableId)
+    if (uri != null) add(uri)
+    return true
+}
+
+/** The page of [after] showing the photo on [page] of [before], or [page] when it is gone (its slot goes to the next one). */
+internal fun pageOfSamePhoto(before: List<GalleryItem>, page: Int, after: List<GalleryItem>): Int {
+    if (after.isEmpty()) return 0
+    val fallback = page.coerceIn(0, after.lastIndex)
+    val current = before.getOrNull(page) ?: return fallback
+    if (after.getOrNull(page)?.let { isSamePhoto(it, current.stableId) } == true) return page
+    val byId = after.indexOfFirst { it.stableId == current.stableId }
+    if (byId >= 0) return byId
+    val uri = current.localUriOrNull() ?: return fallback
+    return after.indexOfFirst { it.localUriOrNull() == uri }.takeIf { it >= 0 } ?: fallback
+}
+
+/** Whether [item] is the photo [key] names, by stable id or by the device file a device-only key is. */
+private fun isSamePhoto(item: GalleryItem, key: String): Boolean =
+    item.stableId == key || item.localUriOrNull() == key
+
+/** The list the pager last laid out, held without being read by composition. */
+private class LastPagedItems(var items: List<GalleryItem>)
 
 /**
  * [items] with every vaulted photo the vault has [moves]d pointed at the file's new path, under the
@@ -258,6 +363,28 @@ internal fun applyVaultMoves(
         )
     }
     return if (moved == items) items else moved
+}
+
+/**
+ * What the naming sheet asks about when [person]'s face tag or People pill is tapped, or null for a
+ * named person, whose page opens instead.
+ *
+ * A single Unsorted face is named on its own, never as the whole bucket. An unnamed group is asked about
+ * as the group, headed by its face as it appears on this photo. [faceSource] is the model the viewer draws
+ * the photo from, the one the face is cropped out of.
+ */
+internal fun nameOrMergeSubjectFor(
+    person: PhotoViewerViewModel.ViewerPerson,
+    faceSource: Any?,
+): NameOrMergeSubject? = when {
+    person.isOther -> NameOrMergeSubject.Face(person.faceId, faceSource, person.faceBox)
+    person.name.isNullOrBlank() -> NameOrMergeSubject.Group(
+        personId = person.personId,
+        photoCount = person.photoCount,
+        coverSource = faceSource,
+        faceBox = person.faceBox,
+    )
+    else -> null
 }
 
 /** One press's outcome for the viewer's hand-rolled tap detector: a lift (a tap), a hold past the
@@ -300,6 +427,22 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.awa
     }
 }
 
+/** Whether [item] is a still image rather than a video. */
+private fun isImageMedia(item: GalleryItem?): Boolean = when (item) {
+    is GalleryItem.LocalOnly -> item.local.mimeType.startsWith("image/")
+    is GalleryItem.Synced -> item.local.mimeType.startsWith("image/")
+    is GalleryItem.CloudOnly -> item.cloud.mimeType.startsWith("image/")
+    null -> false
+}
+
+/** Whether the editors take [item]: an image or a video, from its device file or its Drive copy. */
+private fun isEditableMedia(item: GalleryItem?): Boolean = when (item) {
+    is GalleryItem.LocalOnly -> item.local.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
+    is GalleryItem.Synced -> item.local.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
+    is GalleryItem.CloudOnly -> item.cloud.mimeType.let { it.startsWith("image/") || it.startsWith("video/") }
+    null -> false
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PhotoViewerScreen(
@@ -339,6 +482,16 @@ fun PhotoViewerScreen(
     onEditMetadata: (GalleryItem) -> Unit = {},
     /** Opens the page of the person the face index grouped, from the "people in this photo" bar. */
     onOpenPerson: (Long) -> Unit = {},
+    /** Opens an album the photo is in, from a cover in the details panel's Albums box. */
+    onOpenAlbum: (Album) -> Unit = {},
+    /** Opens a device folder by its name, from the cover in the details panel's Folder box. */
+    onOpenDeviceFolder: (String) -> Unit = {},
+    /** Opened from a named person's page: make the photo on screen that person's cover, or take it off
+     *  them. Null anywhere else, which leaves both out of the menu. */
+    onSetPersonCover: ((GalleryItem) -> Unit)? = null,
+    onRemoveFromPerson: ((GalleryItem) -> Unit)? = null,
+    /** Opens the full map centred on the photo's place, from the map box in the details panel. */
+    onOpenMapAt: (latitude: Double, longitude: Double) -> Unit = { _, _ -> },
     /** True when the viewer was opened from the Trash screen: adds a Restore / Delete-forever bar to
      *  the bottom chrome. The mutating chrome is already suppressed through [isReadOnlyAlbum]. */
     trashMode: Boolean = false,
@@ -361,9 +514,31 @@ fun PhotoViewerScreen(
     // change the uri the snapshot holds it under. The live merge leaves vaulted photos out, so the
     // vault reports its own moves and they are applied on top. See [applyVaultMoves].
     val vaultMoves by viewModel.vaultMoves.collectAsStateWithLifecycle()
-    val reconciled = remember(items, liveItems, vaultMoves) {
-        applyVaultMoves(reconcileViewerItems(items, liveItems), vaultMoves)
+    // A Drive photo replaced by an edited copy while the viewer is open: the page moves to the copy.
+    val cloudReplacements by viewModel.cloudReplacements.collectAsStateWithLifecycle()
+    // Copies the editor saved from a photo in this list go in right after it. See [insertSavedCopies].
+    val savedEditCopies by viewModel.savedEditCopies.collectAsStateWithLifecycle()
+    // Worked out off the main thread: on a library of a hundred thousand photos the two lookup maps and the list
+    // compare took long enough to drop frames as the viewer opened. The viewer opens on the snapshot at once and
+    // takes the reconciled list when it is ready; where reconciliation changed nothing that is the same instance.
+    val openingItems = remember(items) { distinctViewerItems(items) }
+    val openingIndex = remember(items, initialIndex) { pageOfSamePhoto(items, initialIndex, openingItems) }
+    var matched by remember(openingItems) { mutableStateOf(openingItems) }
+    var insertedCopies by remember(openingItems) { mutableIntStateOf(0) }
+    // Twins reconciliation folded into one page, which shifts the photos after them like a removal.
+    var foldedTwins by remember(openingItems) { mutableIntStateOf(0) }
+    LaunchedEffect(openingItems, liveItems, cloudReplacements, savedEditCopies) {
+        val (list, withCopiesSize) = withContext(Dispatchers.Default) {
+            val withCopies = insertSavedCopies(openingItems, savedEditCopies, liveItems)
+            reconcileViewerItems(withCopies, liveItems, cloudReplacements) to withCopies.size
+        }
+        matched = list
+        insertedCopies = withCopiesSize - openingItems.size
+        foldedTwins = withCopiesSize - list.size
     }
+    // The vault's moves are applied on the spot, not with the matching: a moved file's page effects start in the
+    // composition that sees the move, and they must find the new path in the list they read.
+    val reconciled = remember(matched, vaultMoves) { applyVaultMoves(matched, vaultMoves) }
     // Photos deleted from inside the viewer. The snapshot the caller handed us cannot shrink on its
     // own (reconciliation swaps items in place and deliberately keeps ones the live merge no longer
     // carries, since an album view legitimately holds photos the timeline does not), so a delete has
@@ -374,17 +549,20 @@ fun PhotoViewerScreen(
     val visible = remember(reconciled, removedIds.size) {
         // Hand back the same instance while nothing is removed, preserving the stable list identity
         // reconcileViewerItems goes out of its way to keep.
-        if (removedIds.isEmpty()) reconciled else reconciled.filterNot { it.stableId in removedIds }
+        // A hash set for the walk: a lookup in the removed list itself scans it for every photo of the library.
+        if (removedIds.isEmpty()) reconciled
+        else removedIds.toHashSet().let { removed -> reconciled.filterNot { it.stableId in removed } }
     }
     // Render off the reconciled list; every per-page lookup below reads from `items` so alias it.
     @Suppress("NAME_SHADOWING") val items = visible
-    // Changes whenever the set of dropped photos does, or a vaulted photo moves to a new path. Each
-    // per-page effect below keys on the page INDEX, and neither event changes that index: a removal
+    // Changes whenever the set of dropped photos does, a vaulted photo moves to a new path, or an editor
+    // copy is put in (which shifts the photos after it). Each
+    // per-page effect below keys on the page INDEX, which a removal or a move leaves as it is: a removal
     // deliberately leaves the next photo in the deleted one's slot, and a move leaves the same photo in
     // its own. So on their own neither changes anything those effects can see, and the viewer would
     // keep the state it built for a file that is no longer there: the photo would be drawn, but never
     // loaded at full resolution, never zoomable, and a video would never start.
-    val pageGeneration = removedIds.size + vaultMoves.size
+    val pageGeneration = removedIds.size + vaultMoves.size + insertedCopies + foldedTwins
     // An undone delete or album removal puts its photo back where it was. Drop exactly the ids that
     // undo restored, so a photo deleted earlier in this session, whose own undo window has since
     // been taken over, stays gone.
@@ -401,8 +579,18 @@ fun PhotoViewerScreen(
         }
     }
 
-    val clampedInitial = initialIndex.coerceIn(0, items.lastIndex)
+    val clampedInitial = openingIndex.coerceIn(0, items.lastIndex)
     val pagerState = rememberPagerState(initialPage = clampedInitial) { items.size }
+    // Keeps the user on their photo in the same frame a list change moves it to another page.
+    val lastPaged = remember { LastPagedItems(items) }
+    SideEffect {
+        val before = lastPaged.items
+        if (before === items) return@SideEffect
+        lastPaged.items = items
+        if (pagerState.isScrollInProgress) return@SideEffect
+        val page = pageOfSamePhoto(before, pagerState.currentPage, items)
+        if (page != pagerState.currentPage) pagerState.requestScrollToPage(page)
+    }
     // Identity of the page the user is settled on, remembered so that — should a future live
     // change ever alter the list length — we can re-find the photo by key and keep the user on it.
     // With the in-place swap the index is stable, so the scroll-back below is normally inert; the
@@ -421,10 +609,22 @@ fun PhotoViewerScreen(
         // change still re-anchors on the next settled frame.
         if (pagerState.isScrollInProgress) return@LaunchedEffect
         val key = anchorKey ?: return@LaunchedEffect
-        val newIndex = items.indexOfFirst { it.stableId == key }
+        // The usual case, the photo still on its page, needs no walk of the whole list.
+        if (items.getOrNull(pagerState.currentPage)?.let { isSamePhoto(it, key) } == true) return@LaunchedEffect
+        val newIndex = items.indexOfFirst { isSamePhoto(it, key) }
         if (newIndex >= 0 && newIndex != pagerState.currentPage) {
             pagerState.scrollToPage(newIndex)
         }
+    }
+    // An editor save lands on its copy, as long as the user is still on the photo it was made from.
+    LaunchedEffect(items, savedEditCopies) {
+        if (pagerState.isScrollInProgress) return@LaunchedEffect
+        val landing = savedCopyLanding(items, savedEditCopies, viewModel.seenCopySeqs, pagerState.settledPage)
+            ?: return@LaunchedEffect
+        viewModel.seenCopySeqs += landing.seen
+        val goTo = landing.goTo ?: return@LaunchedEffect
+        anchorKey = items[goTo].stableId
+        pagerState.scrollToPage(goTo)
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Master AI-features gate, still required by the people-in-this-photo action alongside the
@@ -433,14 +633,23 @@ fun PhotoViewerScreen(
     // Copy-text gate: the master switch and the per-feature Copy text opt-in together. With it off the
     // long press to read is inert, so no OCR model is ever fetched from the viewer.
     val copyTextEnabled by viewModel.copyTextEnabled.collectAsStateWithLifecycle()
+    // Settings, Appearance: a long press opens the top-right menu instead of selecting text.
+    val longPressOpensMenu by viewModel.longPressOpensMenu.collectAsStateWithLifecycle()
     // Per-feature face gate: the people-in-this-photo action needs this AND the master switch.
     val faceEnabled by viewModel.faceEnabled.collectAsStateWithLifecycle()
+    val peopleVisible by viewModel.peopleVisible.collectAsStateWithLifecycle()
     // The people the face index found on the settled photo, and whether their name tags are pinned over
     // the faces. Reset on every page settle so tags never carry a previous photo's faces.
     val peopleInPhoto by viewModel.peopleInPhoto.collectAsStateWithLifecycle()
+    // The photo that list was read for, so the details panel shows only the settled photo's people.
+    val peopleInPhotoKey by viewModel.peopleInPhotoKey.collectAsStateWithLifecycle()
+    // The people the photo was added to by hand, shown in the details panel beside the faces found.
+    val manualPeopleInPhoto by viewModel.manualPeopleInPhoto.collectAsStateWithLifecycle()
     var facesMode by remember { mutableStateOf(false) }
-    // The single Unsorted face the user tapped in the tags overlay to name, or null when no sheet is open.
-    var faceToName by remember { mutableStateOf<String?>(null) }
+    // The nameless face or group a face tag or a People pill was tapped for, or null while the naming
+    // sheet is closed.
+    var nameOrMergeSubject by remember { mutableStateOf<NameOrMergeSubject?>(null) }
+    var notPersonFace by remember { mutableStateOf<PhotoViewerViewModel.ViewerPerson?>(null) }
     // The settled photo's decoded pixel size, shared by the tags and the long-press face hit-test.
     var settledImageSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // Once any settled photo decodes to HDR, hold the window in HDR colour mode for the rest of the
@@ -471,6 +680,7 @@ fun PhotoViewerScreen(
     val photoTags by viewModel.currentPhotoTags.collectAsStateWithLifecycle()
     val isHidden by viewModel.isHidden.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    val isSavingToDrive by viewModel.isSavingToDrive.collectAsStateWithLifecycle()
     val isOffline by viewModel.isOffline.collectAsStateWithLifecycle()
     // Null userId is the local-only session; ANDed into the cloud-only viewer actions below.
     val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
@@ -507,13 +717,30 @@ fun PhotoViewerScreen(
     val isVaultedItem = remember(gatedItem) {
         PhotoViewerVaultGate.vaultUriOf(gatedItem, viewModel::isVaultUri) != null
     }
-    val outbound = remember(gatedItem, isVaultedItem) {
-        PhotoViewerVaultGate.outboundActions(gatedItem, isVaultedItem)
+    // Hidden here is read off the item and the screen the viewer came from, never off the per-page
+    // check, which lags a page behind and would offer Edit or Share for a moment on a hidden photo.
+    val hiddenLinks by viewModel.hiddenLinks.collectAsStateWithLifecycle()
+    val hiddenKind = remember(gatedItem, isVaultedItem, hiddenLinks, hiddenCloudLinkIds, secure, sourceAlbumLinkId) {
+        HiddenPhotoActions.kindOf(
+            item = gatedItem,
+            vaulted = isVaultedItem,
+            hiddenLinkIds = hiddenLinks.photoIds + hiddenCloudLinkIds,
+            inHiddenArea = secure || (sourceAlbumLinkId != null && sourceAlbumLinkId in hiddenLinks.albumIds),
+        )
+    }
+    val outbound = remember(gatedItem, hiddenKind) {
+        PhotoViewerVaultGate.outboundActions(gatedItem, hiddenKind)
     }
 
     LaunchedEffect(Unit) { viewModel.loadAlbums() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    // The same Add labels sheet the selection drawer opens, held here so it outlives the menu and the
+    // details panel that open it, and adds to the photo on screen, its current labels counting to the cap.
+    LaunchedEffect(gatedItem) { gatedItem?.let { viewModel.loadLabels(it) } }
+    val addLabelsAction = rememberAddLabelsAction(listOfNotNull(gatedItem)) { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
 
     val transientError by viewModel.transientError.collectAsStateWithLifecycle()
     LaunchedEffect(transientError) {
@@ -526,7 +753,9 @@ fun PhotoViewerScreen(
     val addedToAlbumTemplate = stringResource(R.string.viewer_added_to_album)
     val coverUpdatedMessage = stringResource(R.string.album_cover_updated)
     val shareChooserTitle = stringResource(R.string.share_chooser_title)
+    val setAsChooserTitle = stringResource(R.string.viewer_set_as)
     val shareContext = LocalContext.current
+    val appLock = LocalAppLock.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -545,10 +774,26 @@ fun PhotoViewerScreen(
                     snackbarHostState.showSnackbar(msg)
                 }
             }
+            launch {
+                viewModel.saveToDriveMessage.collect { msg ->
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
             // In the STARTED block so a backgrounded viewer doesn't pop the chooser over another screen.
+            // A share that lands under the app lock waits for the unlock, as the chooser would open
+            // above the lock.
             launch {
                 viewModel.shareIntent.collect { intent ->
-                    shareContext.startActivity(Intent.createChooser(intent, shareChooserTitle))
+                    appLock.runWhenOpen {
+                        shareContext.startActivity(eu.akoos.photos.util.ShareIntentBuilder.chooser(shareContext, intent, shareChooserTitle))
+                    }
+                }
+            }
+            launch {
+                viewModel.setAsIntent.collect { intent ->
+                    appLock.runWhenOpen {
+                        runCatching { shareContext.startActivity(Intent.createChooser(intent, setAsChooserTitle)) }
+                    }
                 }
             }
         }
@@ -621,18 +866,22 @@ fun PhotoViewerScreen(
 
     var scale  by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    // How far the settled page may zoom: further for a photo the deep zoom reads at its own detail.
+    var maxZoom by remember { mutableFloatStateOf(DEFAULT_MAX_SCALE) }
+    // Composition reads this, not [scale], so a pinch recomposes the screen only at the fit boundary.
+    val atFit by remember { derivedStateOf { scale <= 1f } }
     var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     // The zoom and pan the page was sitting at when text mode took it over. Text mode moves the
     // photo for its own reasons, so leaving it hands back what the user had rather than the
     // fit the mode chose. Null whenever there is nothing owed back.
     var textZoomBefore by remember { mutableStateOf<ViewerZoom?>(null) }
-    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero }
+    LaunchedEffect(pagerState.settledPage, pageGeneration) { scale = 1f; offset = Offset.Zero; maxZoom = DEFAULT_MAX_SCALE }
 
     val onZoomPan by rememberUpdatedState<(Float, Offset, Offset) -> Unit>({ zoomChange, panChange, centroid ->
         // The user's own fingers on the photo outrank anything text mode set up: from here the page
         // is theirs and there is no earlier zoom left to restore.
         textZoomBefore = null
-        val newScale = (scale * zoomChange).coerceIn(1f, 6f)
+        val newScale = (scale * zoomChange).coerceIn(1f, maxZoom)
         if (newScale > 1f) {
             // Zoom toward the pinch point (the centroid between the fingers), not the view centre, then
             // add the finger pan. Both surfaces scale around the view centre (graphicsLayer for a still,
@@ -663,6 +912,8 @@ fun PhotoViewerScreen(
     // Per-page full-res image cache: keeps the last loaded image so non-settled pages
     // don't visually drop quality to thumbnail while the exit animation is still playing.
     val pageImageCache = remember { mutableMapOf<Int, Any>() }
+    // An inserted copy or a folded twin moves later photos to another page, so the cached images no longer match their pages.
+    LaunchedEffect(insertedCopies, foldedTwins) { pageImageCache.clear() }
     // When the editor pops back after a save, drop everything we cached for the touched
     // page — otherwise the bitmap held in this map is the stale one rendered by Coil
     // BEFORE the cache wipe and the user sees the pre-edit version until they page away.
@@ -699,6 +950,7 @@ fun PhotoViewerScreen(
     // Video state — reset when page changes
     var videoStarted  by remember { mutableStateOf(false) }
     var currentPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var currentTracks by remember { mutableStateOf<VideoTracksState?>(null) }
     var isVideoPlaying by remember { mutableStateOf(false) }
     // Flipped true the instant a back is initiated, BEFORE the pop animation runs, so the live
     // PlayerView surface is torn out of the composition immediately and the already-drawn
@@ -822,9 +1074,11 @@ fun PhotoViewerScreen(
         // A panorama and an inline motion clip each put their own frame on screen under their own
         // placement, so the fit the overlay works from would not be the one the user is looking at.
         // A photo the device hide keeps behind a blur is not one to lift words off either.
-        val blocked = isPanoramaMode ||
-            motionVideoFile != null ||
-            (settledLinkId != null && settledLinkId in hiddenCloudLinkIds)
+        val blocked = viewerTextReadBlocked(
+            panorama = isPanoramaMode,
+            motionClip = motionVideoFile != null,
+            hiddenBlurred = settledLinkId != null && settledLinkId in hiddenCloudLinkIds,
+        )
         if (!blocked) {
             textHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
             textJob?.cancel()
@@ -854,8 +1108,10 @@ fun PhotoViewerScreen(
                             val frameW = pixels.width
                             val frameH = pixels.height
                             val found = try {
-                                textRecognizer.recognize(pixels.bitmap) { stage ->
-                                    textState = ViewerTextState.Working(stage.asViewerStage())
+                                InteractiveTextReads.run {
+                                    textRecognizer.recognize(pixels.bitmap) { stage ->
+                                        textState = ViewerTextState.Working(stage.asViewerStage())
+                                    }
                                 }
                             } finally {
                                 // A 4096px frame as ARGB_8888 is tens of megabytes, on top of the
@@ -904,6 +1160,8 @@ fun PhotoViewerScreen(
     // so the loading badge keeps showing through download + prepare + first-paint and
     // then disappears for good (ordinary pause/resume after that doesn't bring it back).
     var videoEverPlayed by remember { mutableStateOf(false) }
+    // Set when the settled page's player cannot show its video; a lasting message replaces the loading pill.
+    var videoUnplayable by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState.settledPage, pageGeneration) {
         // Reset playback flags but DO NOT null currentPlayer here. The composable for the
         // new page builds a fresh ExoPlayer in its own remember(uri) block and the previous
@@ -914,6 +1172,7 @@ fun PhotoViewerScreen(
         videoStarted  = false
         isVideoPlaying = false
         videoEverPlayed = false
+        videoUnplayable = false
     }
     LaunchedEffect(isVideoPlaying) {
         if (isVideoPlaying) videoEverPlayed = true
@@ -953,6 +1212,17 @@ fun PhotoViewerScreen(
     // whatever the user had before it.
     val showChrome = showOverlays && textState !is ViewerTextState.Showing
 
+    // Immersive browsing follows the tap that hid the chrome, not text mode: text recognition
+    // still needs the system bars for its inset squeeze, while a plain hide drops them and
+    // fades the page to pitch black with the chrome.
+    val immersive = !showOverlays
+    val viewerBg by animateColorAsState(
+        targetValue = if (immersive) Color.Black else Bg0,
+        animationSpec = tween(durationMillis = 220),
+        label = "viewerImmersiveBg",
+    )
+    ViewerImmersiveSystemUi(immersive = immersive, themeBackground = Bg0)
+
     // Pause if the user single-taps anywhere on a photo (the same gesture that
     // toggles chrome). We do this by observing [showOverlays] — when it flips from
     // hidden to visible while playing, the user just tapped, so stop the slideshow.
@@ -967,6 +1237,17 @@ fun PhotoViewerScreen(
             if (isPlaying) showOverlays = false
         }
     }
+
+    // A playing video takes the chrome down on its own a moment after it starts, as a tap would.
+    val viewerTouches = rememberViewerTouches()
+    VideoChromeAutoHide(
+        chromeVisible = showChrome,
+        videoPlaying = isVideoPlaying,
+        slideshowRunning = isPlaying,
+        settledPage = pagerState.settledPage,
+        touches = viewerTouches,
+        onHide = { showOverlays = false },
+    )
 
     // Tick: every 4 seconds, advance to the next page. Loops back to 0 from the end.
     // For VIDEOS we hold the advance until either the clip ends (player flips out of
@@ -1012,24 +1293,32 @@ fun PhotoViewerScreen(
     }
 
     var showMetadata by remember { mutableStateOf(false) }
+    var metadataPages by remember { mutableStateOf(listOf(DetailsPage.Main)) }
     // Every trash action confirms in-app, since a device delete under MANAGE_MEDIA runs with no OS
     // dialog. Null hides the confirm; "restore" or "delete" name the pending action.
     var trashConfirmAction by remember { mutableStateOf<String?>(null) }
-    var showStripPicker by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var pendingPersonCover by remember { mutableStateOf<GalleryItem?>(null) }
+    // Compress on Drive for the photo on screen, when it lives only on Drive and is the user's own.
+    val compressItem = items.getOrNull(pagerState.settledPage)
+        ?.takeIf { !isReadOnlyAlbum && !trashMode && outbound.compress }
+    val compressAction = eu.akoos.photos.presentation.common.rememberCloudCompressAction(
+        listOfNotNull(compressItem), isSignedIn,
+    )
+    var pendingPersonRemove by remember { mutableStateOf<GalleryItem?>(null) }
     val renameState by viewModel.renameState.collectAsStateWithLifecycle()
     val metadataSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showRemoveFromAlbumConfirm by remember { mutableStateOf(false) }
     // stableId of the photo the running delete will take off the screen, or null when the running
     // delete only converts it (see DeletePhotoUseCase.removesFromGallery). Captured when the sheet's
     // button is pressed rather than read back when the delete finishes, so nothing depends on where
     // the pager happens to sit by then.
     var pendingRemoval by remember { mutableStateOf<String?>(null) }
     var showAddToAlbumSheet by remember { mutableStateOf(false) }
-    // Logged-out "Move to folder" for the single on-device photo the viewer is showing.
+    // "Move to folder" for the single on-device photo the viewer is showing.
     var showMoveSheet by remember { mutableStateOf(false) }
-    val addToAlbumSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Set when "New album" is tapped in the add-to-album sheet: holds the photo to drop into the
     // album the create dialog makes.
     var newAlbumForPhoto by remember { mutableStateOf<GalleryItem?>(null) }
@@ -1100,7 +1389,10 @@ fun PhotoViewerScreen(
                 when {
                     // Nothing left to look at, and the photo that was on screen is the one just
                     // deleted, so there is nowhere to send the grid back to.
-                    removed != null && items.size <= 1 -> onBack(null)
+                    removed != null && items.size <= 1 -> {
+                        viewModel.keepUndoThroughClose()
+                        onBack(null)
+                    }
                     removed != null -> {
                         // Cached full-res images are keyed by page index, and every index past the
                         // deleted one is about to shift down, so a stale entry would paint the
@@ -1156,6 +1448,7 @@ fun PhotoViewerScreen(
             if (currentItems.size <= 1) {
                 // Nothing left to look at, and the photo on screen is the one just taken out, so
                 // there is nowhere to send the grid back to.
+                viewModel.keepUndoThroughClose()
                 onBack(null)
             } else {
                 // Cached full-res images are keyed by page index, and every index past the removed
@@ -1177,15 +1470,42 @@ fun PhotoViewerScreen(
     // a tap, double tap, long press, or upward drag they do not consume lands here.
     val rootReadText   by rememberUpdatedState(readTextOnPhoto)
     val rootCopyTextOn by rememberUpdatedState(copyTextEnabled)
+    val rootOpensMenu  by rememberUpdatedState(longPressOpensMenu)
     val rootTextState  by rememberUpdatedState(textState)
     val rootMetaShown  by rememberUpdatedState(showMetadata)
-    val rootScale      by rememberUpdatedState(scale)
     val rootSlideshow  by rememberUpdatedState(isPlaying)
+    val rootPlayer     by rememberUpdatedState(currentPlayer)
+    val rootIsVideo    by rememberUpdatedState(
+        when (val item = items.getOrNull(pagerState.settledPage)) {
+            is GalleryItem.LocalOnly -> item.local.mimeType.startsWith("video/")
+            is GalleryItem.Synced    -> item.local.mimeType.startsWith("video/")
+            is GalleryItem.CloudOnly -> item.cloud.mimeType.startsWith("video/")
+            null -> false
+        },
+    )
+    // The label of a double tap that seeked a video, shown on the side it went to.
+    var seekFlash by remember { mutableStateOf<VideoSeekFlash?>(null) }
+    // The speed a held side of a video plays it at, null while nothing is held.
+    var holdSpeed by remember { mutableStateOf<Float?>(null) }
+    // The top-right menu's open state, held here so a long press opens the same menu the button does. The
+    // bars' bounds tell a press on a control from one on the photo, and are zero while a bar is not shown.
+    var menuExpanded by remember { mutableStateOf(false) }
+    var topBarBounds by remember { mutableStateOf(Rect.Zero) }
+    var bottomBarBounds by remember { mutableStateOf(Rect.Zero) }
+    var viewerOrigin by remember { mutableStateOf(Offset.Zero) }
+    val rootTopBar by rememberUpdatedState(topBarBounds)
+    val rootBottomBar by rememberUpdatedState(bottomBarBounds)
+    val rootOrigin by rememberUpdatedState(viewerOrigin)
+    // The photo as the viewer's pills frost it, when the frosted pills are on.
+    val glass = rememberGlassBackdrop(Bg0)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Bg0)
+            .background(viewerBg)
             .onSizeChanged { containerSize = it }
+            .onGloballyPositioned { viewerOrigin = it.positionInRoot() }
+            // Sees every press and lift first and consumes none, for the video chrome's auto-hide.
+            .observeTouches(viewerTouches)
             .pointerInput("viewer-taps") {
                 // Hand-rolled tap, double tap and long press. The down is read even if a lower node
                 // consumed it (so the first press on a freshly landed page is not lost), and a tap
@@ -1194,8 +1514,31 @@ fun PhotoViewerScreen(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val slop = viewConfiguration.touchSlop
                     val longPressMs = viewConfiguration.longPressTimeoutMillis
-                    val readIfAllowed = {
-                        if (rootCopyTextOn && rootTextState !is ViewerTextState.Showing && !rootMetaShown) rootReadText()
+                    val longPress = { pressAt: Offset ->
+                        val onControls = rootTopBar.translate(-rootOrigin).contains(pressAt) ||
+                            rootBottomBar.translate(-rootOrigin).contains(pressAt)
+                        when (viewerLongPressAction(
+                            opensMenu = rootOpensMenu,
+                            trashMode = trashMode,
+                            copyTextEnabled = rootCopyTextOn,
+                            textShowing = rootTextState is ViewerTextState.Showing,
+                            metadataShown = rootMetaShown,
+                            onControls = onControls,
+                        )) {
+                            ViewerLongPressAction.ReadText -> rootReadText()
+                            ViewerLongPressAction.OpenMenu -> {
+                                textHaptics.performHapticFeedback(
+                                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
+                                )
+                                // The menu hangs off the top bar, so the bar comes up with it, and a
+                                // running slideshow stops as it does for a tap rather than turning the
+                                // page under an open menu.
+                                if (rootSlideshow) isPlaying = false
+                                showOverlays = true
+                                menuExpanded = true
+                            }
+                            ViewerLongPressAction.None -> Unit
+                        }
                     }
                     val toggleChrome = {
                         if (rootTextState is ViewerTextState.Showing) {
@@ -1212,7 +1555,7 @@ fun PhotoViewerScreen(
                     }
                     val zoomToward = { p: Offset ->
                         textZoomBefore = null
-                        if (rootScale > 1f) {
+                        if (scale > 1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
@@ -1228,8 +1571,58 @@ fun PhotoViewerScreen(
                             )
                         }
                     }
+                    // On a video the outer thirds seek back or forward instead; the middle still zooms.
+                    val doubleTapAt = { p: Offset ->
+                        val player = rootPlayer?.takeIf { rootIsVideo }
+                        val tap = if (player == null) VideoDoubleTap.Zoom else videoDoubleTap(p.x, containerSize.width.toFloat(), scale)
+                        when (tap) {
+                            VideoDoubleTap.Zoom -> zoomToward(p)
+                            VideoDoubleTap.Back, VideoDoubleTap.Forward -> {
+                                val forward = tap == VideoDoubleTap.Forward
+                                val delta = if (forward) VIDEO_SEEK_STEP_MS else -VIDEO_SEEK_STEP_MS
+                                runCatching { player!!.seekTo(videoSeekTarget(player.currentPosition, delta, player.duration)) }
+                                seekFlash = nextVideoSeekFlash(seekFlash, forward)
+                            }
+                        }
+                    }
                     when (val first = awaitViewerTapOutcome(down.id, down.position, slop, longPressMs)) {
-                        ViewerTapOutcome.HeldLong -> readIfAllowed()
+                        ViewerTapOutcome.HeldLong -> {
+                            val player = rootPlayer?.takeIf { rootIsVideo }
+                            // A press on the controls (the video's scrubber, the bars) belongs to them, as it does
+                            // for the long press: holding there never speeds the video up.
+                            val onControls = rootTopBar.translate(-rootOrigin).contains(down.position) ||
+                                rootBottomBar.translate(-rootOrigin).contains(down.position)
+                            if (player != null && !onControls &&
+                                videoHoldPlaysFaster(down.position.x, containerSize.width.toFloat(), scale)
+                            ) {
+                                // A held side plays the video faster (as fast as this phone decodes it smoothly)
+                                // until the finger lifts, then it goes
+                                // back to its own speed, and to a pause if it was paused. The events are
+                                // taken first so the pager does not turn the page under a moving finger.
+                                val wasPlaying = player.isPlaying
+                                val speed = player.playbackParameters.speed
+                                val fast = runCatching { videoHoldSpeedOf(player) }.getOrDefault(VIDEO_HOLD_SPEEDS.first())
+                                runCatching { player.setPlaybackSpeed(fast); player.play() }
+                                textHaptics.performHapticFeedback(
+                                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
+                                )
+                                holdSpeed = fast
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        event.changes.forEach { it.consume() }
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    holdSpeed = null
+                                    runCatching {
+                                        player.setPlaybackSpeed(speed)
+                                        if (!wasPlaying) player.pause()
+                                    }
+                                }
+                            } else {
+                                longPress(down.position)
+                            }
+                        }
                         ViewerTapOutcome.Cancelled -> Unit
                         // A tap whose up a control consumed (a chrome button) belongs to that control,
                         // so tapping the top or bottom bar uses the button without also hiding the bar.
@@ -1240,8 +1633,8 @@ fun PhotoViewerScreen(
                             if (second == null) {
                                 toggleChrome()
                             } else when (awaitViewerTapOutcome(second.id, second.position, slop, longPressMs)) {
-                                is ViewerTapOutcome.Lifted -> zoomToward(second.position)
-                                ViewerTapOutcome.HeldLong -> { toggleChrome(); readIfAllowed() }
+                                is ViewerTapOutcome.Lifted -> doubleTapAt(second.position)
+                                ViewerTapOutcome.HeldLong -> { toggleChrome(); longPress(second.position) }
                                 ViewerTapOutcome.Cancelled -> toggleChrome()
                             }
                         }
@@ -1252,7 +1645,7 @@ fun PhotoViewerScreen(
                 // Swipe up opens details when not zoomed and not reading text. Its own detector so it
                 // does not disturb the tap gesture above.
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (rootScale <= 1f && !rootMetaShown && dragAmount < -40f &&
+                    if (scale <= 1f && !rootMetaShown && dragAmount < -40f &&
                         rootTextState !is ViewerTextState.Showing
                     ) {
                         showMetadata = true
@@ -1278,7 +1671,7 @@ fun PhotoViewerScreen(
                         if (!engaged) {
                             if (pressedCount >= 2) {
                                 engaged = true
-                            } else if (pressedCount == 1 && rootScale > 1f) {
+                            } else if (pressedCount == 1 && scale > 1f) {
                                 accumPan += event.calculatePan()
                                 if (accumPan.getDistance() > touchSlop) engaged = true
                             }
@@ -1304,7 +1697,7 @@ fun PhotoViewerScreen(
             // Compose and load one page either side, so swiping onto a neighbour finds its thumbnail
             // already decoded instead of a blank Bg0 frame while it loads.
             beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().glassSource(glass),
             // Key each page slot to its item's stable identity so a live reconcile rebinds per-page
             // state (video flags, painted-thumb gate) to the photo rather than the position. When a
             // LocalOnly is swapped for the Synced it became, its stable id changes (uri → linkId)
@@ -1315,7 +1708,7 @@ fun PhotoViewerScreen(
             // own horizontal drag doesn't fight the pager, and while recognised text is up: a selection
             // is dragged horizontally, so paging there would swap the photo out from under the words the
             // user is picking.
-            userScrollEnabled = scale <= 1f && !isPanoramaMode && textState !is ViewerTextState.Showing,
+            userScrollEnabled = atFit && !isPanoramaMode && textState !is ViewerTextState.Showing,
         ) { page ->
             val item      = items.getOrNull(page)
             val isSettled = page == pagerState.settledPage
@@ -1323,11 +1716,11 @@ fun PhotoViewerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    // Theme-reactive page background: pure black viewer chrome in dark
-                    // mode, white in light mode. Bg0 also covers the one-frame window
-                    // between the thumb hiding and the full-res draw, so no off-theme
-                    // flash can show through.
-                    .background(Bg0),
+                    // Theme-reactive page background while the chrome is up (near-black in
+                    // dark mode, light in light mode); fades to pitch black with immersive
+                    // browsing. Also covers the one-frame window between the thumb hiding
+                    // and the full-res draw, so no off-theme flash can show through.
+                    .background(viewerBg),
                 contentAlignment = Alignment.Center,
             ) {
                 // The poster is the SAME thumbnail the grid and the bottom reel show for this item, so
@@ -1335,11 +1728,11 @@ fun PhotoViewerScreen(
                 // neighbour: a device photo or video decodes from its own file (Coil's VideoFrameDecoder
                 // grabs a frame for a video), and a cloud-only item uses its cloud thumbnail resolved from
                 // the shared store (falling back to any URL still on the item, e.g. an album row).
-                val thumbUrls = LocalThumbnailUrls.current.value
+                val storeThumbUrl by rememberStoreThumbnailUrl((item as? GalleryItem.CloudOnly)?.cloud?.linkId)
                 val thumbModel: Any? = when (item) {
                     is GalleryItem.LocalOnly -> Uri.parse(item.local.uri)
                     is GalleryItem.Synced -> Uri.parse(item.local.uri)
-                    is GalleryItem.CloudOnly -> thumbUrls[item.cloud.linkId] ?: item.cloud.thumbnailUrl
+                    is GalleryItem.CloudOnly -> storeThumbUrl ?: item.cloud.thumbnailUrl
                     null -> null
                 }
                 // Skip the AsyncImage poster for local videos once the user has tapped Play.
@@ -1412,7 +1805,7 @@ fun PhotoViewerScreen(
                         },
                         // On a cache miss (this video's own poster not yet decoded) paint the themed
                         // background at once, never the image a recycled pager slot kept from a neighbour.
-                        placeholder = ColorPainter(Bg0),
+                        placeholder = ColorPainter(viewerBg),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
@@ -1423,10 +1816,10 @@ fun PhotoViewerScreen(
                             // neighbour must stay at identity until it becomes the settled page.
                             .then(
                                 if (isSettled) {
-                                    Modifier.graphicsLayer(
-                                        scaleX = scale, scaleY = scale,
-                                        translationX = offset.x, translationY = offset.y,
-                                    )
+                                    Modifier.graphicsLayer {
+                                        scaleX = scale; scaleY = scale
+                                        translationX = offset.x; translationY = offset.y
+                                    }
                                 } else {
                                     Modifier
                                 },
@@ -1473,6 +1866,7 @@ fun PhotoViewerScreen(
                                         uri = Uri.fromFile(motionFile),
                                         autoPlay = true,
                                         onEnded = { viewModel.stopMotionPhoto() },
+                                        pageBackground = viewerBg,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else if (isPanoramaMode) {
@@ -1483,6 +1877,7 @@ fun PhotoViewerScreen(
                                     // edge-paging) is left untouched.
                                     PanoramaPager(
                                         model = s.model,
+                                        deepZoomSource = s.deepZoomSource(),
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -1506,12 +1901,10 @@ fun PhotoViewerScreen(
                                             .decodeUltraHdr()
                                             .build()
                                     }
-                                    // A corrupt or unsupported file gives Coil nothing to decode, so
-                                    // the viewer would sit on the bare background with no cue that a
-                                    // file is even there. Track the Error state and draw a muted
-                                    // broken-image glyph instead. Re-armed per item so each photo
-                                    // starts clean.
+                                    // A corrupt or unsupported file gives Coil nothing to decode, so only the
+                                    // preview shows; a notice says so. Re-armed per item.
                                     var fullResFailed by remember(currentItemKey) { mutableStateOf(false) }
+                                    var fullResHasGainMap by remember(currentItemKey) { mutableStateOf<Boolean?>(null) }
                                     AsyncImage(
                                         model = fullResRequest,
                                         contentDescription = null,
@@ -1520,6 +1913,7 @@ fun PhotoViewerScreen(
                                             when (st) {
                                                 is AsyncImagePainter.State.Success -> {
                                                     fullResFailed = false
+                                                    fullResHasGainMap = st.result.drawable.hasGainMap()
                                                     // Latch the session into HDR colour mode the first
                                                     // time a settled photo carries a gain map, and never
                                                     // back, so the window mode is not toggled per page.
@@ -1538,22 +1932,27 @@ fun PhotoViewerScreen(
                                         },
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer(
-                                                scaleX = scale, scaleY = scale,
-                                                translationX = offset.x, translationY = offset.y,
-                                            ),
+                                            .graphicsLayer {
+                                                scaleX = scale; scaleY = scale
+                                                translationX = offset.x; translationY = offset.y
+                                            },
                                     )
-                                    if (fullResFailed) {
-                                        // Centered over the viewer background, a touch larger than
-                                        // the grid tile's placeholder but the same muted treatment.
-                                        Icon(
-                                            Icons.Default.BrokenImage,
-                                            contentDescription = null,
-                                            tint = FgMute.copy(alpha = 0.55f),
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .size(64.dp),
+                                    // The photo's own pixels while zoomed in, from the original on the device or the
+                                    // downloaded one, never the thumbnail. A photo with a gain map keeps the decode
+                                    // above, the one that carries its HDR.
+                                    val deepZoomSource = s.deepZoomSource()
+                                    if (isSettled && deepZoomSource != null && fullResHasGainMap == false) {
+                                        DeepZoomLayer(
+                                            source = deepZoomSource,
+                                            container = containerSize,
+                                            scale = { scale },
+                                            offset = { offset },
+                                            onImageSize = { size -> maxZoom = deepZoomMaxScale(size, containerSize) },
+                                            modifier = Modifier.fillMaxSize(),
                                         )
+                                    }
+                                    if (fullResFailed) {
+                                        FullSizeUnavailableNotice(Modifier.align(Alignment.TopCenter).padding(top = 104.dp))
                                     }
                                 }
                             }
@@ -1585,6 +1984,7 @@ fun PhotoViewerScreen(
                                     // fresh prepare() against the freshly-written bytes.
                                     reloadKey = editedAt,
                                     onPlayerReady = { currentPlayer = it },
+                                    onTracks = { currentTracks = it },
                                     // The frame size the face tags letterbox to; a still uses its decoded
                                     // size, a video reports its own here.
                                     onVideoSize = { videoFrameSize = it },
@@ -1598,6 +1998,9 @@ fun PhotoViewerScreen(
                                     // via a Compose graphicsLayer (which does not scale a SurfaceView).
                                     scale = scale,
                                     offset = offset,
+                                    // Letterbox/shutter follow immersive black with the page.
+                                    pageBackground = viewerBg,
+                                    onUnplayable = { videoUnplayable = true },
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -1633,8 +2036,8 @@ fun PhotoViewerScreen(
                     // Face name tags over the settled photo or video when the menu has them on, placed
                     // through the same fit and zoom the media rides so each tag stays on its face while
                     // panning and pinching. A video uses its decoded frame size once the player reports
-                    // it, a still its decoded size; the still's size stands in until then. A tap opens
-                    // the person, or names a lone Unsorted face on the spot. Drawn under the hidden-blur
+                    // it, a still its decoded size; the still's size stands in until then. A tap opens a
+                    // named person, or the sheet that names a nameless face. Drawn under the hidden-blur
                     // below so a hidden item never shows tags on top.
                     val faceOverlaySize = if (
                         state is PhotoViewerViewModel.ViewerState.ShowVideo &&
@@ -1650,17 +2053,19 @@ fun PhotoViewerScreen(
                             offset = offset,
                             people = peopleInPhoto,
                             onFaceClick = { person ->
-                                // A leftover (Unsorted) face has no person to open, so name this one
-                                // face into a real person right here, and KEEP the overlay up so the next
-                                // face in a group photo can be tagged without reopening it. Opening a real
-                                // person navigates away, so there the overlay is dropped.
-                                if (person.isOther) {
-                                    faceToName = person.faceId
+                                // A nameless face opens the naming sheet, cropped from this page's model as
+                                // the People box crops it, and the overlay STAYS up so the next face in a
+                                // group photo can be tagged without reopening it. A named person's page
+                                // navigates away, so there the overlay is dropped.
+                                val subject = nameOrMergeSubjectFor(person, thumbModel)
+                                if (subject != null) {
+                                    nameOrMergeSubject = subject
                                 } else {
                                     facesMode = false
                                     onOpenPerson(person.personId)
                                 }
                             },
+                            onFaceLongClick = { person -> notPersonFace = person },
                         )
                     }
 
@@ -1671,7 +2076,9 @@ fun PhotoViewerScreen(
                     // pill stays hidden through ordinary pause/resume cycles. Without this
                     // continuity the pill disappears at 100% but the video takes another
                     // second to start, leaving an empty black frame in between.
-                    val isVideoLoading = isVideoItemThumb && (
+                    val showsUnplayableVideo = isVideoItemThumb && videoUnplayable && stateMatchesPage &&
+                        state is PhotoViewerViewModel.ViewerState.ShowVideo
+                    val isVideoLoading = isVideoItemThumb && !showsUnplayableVideo && (
                         isDownloading ||
                         (state is PhotoViewerViewModel.ViewerState.ShowVideo && !videoEverPlayed)
                     )
@@ -1722,7 +2129,7 @@ fun PhotoViewerScreen(
                         }
                         Row(
                             modifier = Modifier
-                                .background(PillBg, RoundedCornerShape(999.dp))
+                                .background(PillBgOpaque, RoundedCornerShape(999.dp))
                                 .border(0.5.dp, PillBorder, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1748,6 +2155,29 @@ fun PhotoViewerScreen(
                             )
                         }
                     }
+                    if (showsUnplayableVideo) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 360.dp)
+                                .background(PillBgOpaque, RoundedCornerShape(16.dp))
+                                .border(0.5.dp, PillBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = FgPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                stringResource(R.string.viewer_video_unplayable),
+                                color = FgPrimary, fontSize = 13.sp,
+                            )
+                        }
+                    }
 
                     // Motion-photo "play" and panorama "view" affordances live in the bottom
                     // control pills (next to the video pill) so the open still stays
@@ -1765,7 +2195,7 @@ fun PhotoViewerScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(PillBg, RoundedCornerShape(999.dp))
+                                    .background(PillBgOpaque, RoundedCornerShape(999.dp))
                                     .border(0.5.dp, PillBorder, RoundedCornerShape(999.dp))
                                     .clickable { viewModel.exitPanorama() }
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1789,134 +2219,273 @@ fun PhotoViewerScreen(
             }
         }
 
+        val isLandscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // Share, favourite, details, edit and delete: share and delete as round buttons either side of one pill.
+        // Upright they sit under the filmstrip; turned sideways they are the compact form in the top bar, which
+        // leaves the foot of the short screen to the filmstrip and a video's controls.
+        val actionRow: @Composable (Boolean) -> Unit = actionRow@{ compact ->
+            val settledItem = items.getOrNull(pagerState.settledPage)
+            val canShare = settledItem != null && outbound.anyShareRoute
+            val canFavorite = settledItem != null && !isReadOnlyAlbum
+            val canEdit = settledItem != null && isEditableMedia(settledItem) && !isReadOnlyAlbum && outbound.edit
+            val canDelete = settledItem != null && !isReadOnlyAlbum
+            val onDrive = settledItem is GalleryItem.CloudOnly || settledItem is GalleryItem.Synced
+            // A photo in an album someone shared goes into this user's own Drive from here: the album's own
+            // save copies the whole album, and the share can end.
+            val canSaveToDrive = isReadOnlyAlbum && sourceAlbumLinkId != null && isSignedIn && onDrive
+            // Where the user may take photos out of a shared album, that is the one change offered there; it
+            // stands where delete does in their own albums.
+            val canRemoveHere = isReadOnlyAlbum && sourceAlbumLinkId != null && canRemoveFromAlbum && onDrive
+            // A shared album the user can only look at: save, details and share fill the three places.
+            val sharedViewer = canSaveToDrive && !canRemoveHere
+
+            val shareButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+                ViewerBubble(size = size, onClick = {
+                    viewModel.loadPublicLink(settledItem!!)
+                    showShareSheet = true
+                }) {
+                    Icon(Icons.Default.Share, stringResource(R.string.share_action),
+                        tint = FgPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+            val saveButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+                ViewerBubble(size = size, onClick = { viewModel.saveToMyDrive(settledItem!!, sourceAlbumLinkId!!) }) {
+                    if (isSavingToDrive) {
+                        CircularProgressIndicator(color = Accent, strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp))
+                    } else {
+                        Icon(Icons.Default.CloudDownload, stringResource(R.string.viewer_save_to_drive),
+                            tint = FgPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            val removeButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+                ViewerBubble(size = size, onClick = { if (!isAddingToAlbum) showRemoveFromAlbumConfirm = true }) {
+                    Icon(Icons.Default.RemoveCircleOutline, stringResource(R.string.album_remove_from_album),
+                        tint = FgPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+            val deleteButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+                ViewerBubble(size = size, onClick = {
+                    if (deleteState !is PhotoViewerViewModel.DeleteState.Working) showDeleteSheet = true
+                }) {
+                    Icon(Icons.Default.DeleteOutline, stringResource(R.string.viewer_menu_delete),
+                        tint = FgPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+            val infoButton: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+                ViewerBubble(size = size, onClick = { showMetadata = true }) {
+                    Icon(Icons.Default.Info, stringResource(R.string.viewer_menu_details),
+                        tint = FgPrimary, modifier = Modifier.size(20.dp))
+                }
+            }
+
+            if (compact) {
+                // Turned sideways: the actions as round buttons in the top bar, the size of the buttons beside
+                // them. Favourite and edit go in the menu.
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (canShare) shareButton(40.dp)
+                    if (canSaveToDrive) saveButton(40.dp)
+                    infoButton(40.dp)
+                    if (canRemoveHere) removeButton(40.dp)
+                    if (canDelete) deleteButton(40.dp)
+                }
+                return@actionRow
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                // Left corner: save in a shared album the user only views, otherwise share.
+                when {
+                    sharedViewer -> saveButton(48.dp)
+                    canShare -> shareButton(48.dp)
+                    else -> Spacer(Modifier.size(48.dp))
+                }
+                Row(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (canFavorite) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(CircleShape)
+                                .clickable { viewModel.toggleFavorite(settledItem!!) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                stringResource(
+                                    if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add,
+                                ),
+                                tint = if (isFavorite) Color(0xFFFF3B30) else FgPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (canSaveToDrive && !sharedViewer) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(CircleShape).clickable {
+                                viewModel.saveToMyDrive(settledItem!!, sourceAlbumLinkId!!)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSavingToDrive) {
+                                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(Icons.Default.CloudDownload, stringResource(R.string.viewer_save_to_drive),
+                                    tint = FgPrimary, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(CircleShape).clickable { showMetadata = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Info, stringResource(R.string.viewer_menu_details),
+                            tint = FgPrimary, modifier = Modifier.size(20.dp))
+                    }
+                    if (canEdit) {
+                        Box(
+                            modifier = Modifier.size(40.dp).clip(CircleShape)
+                                .clickable { onEditItem(settledItem!!) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Tune, stringResource(R.string.cd_viewer_edit),
+                                tint = FgPrimary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                // Right corner: share beside the save in a shared album the user only views, taking a photo out
+                // of one the user may edit, otherwise delete.
+                when {
+                    sharedViewer -> if (canShare) shareButton(48.dp) else Spacer(Modifier.size(48.dp))
+                    canRemoveHere -> removeButton(48.dp)
+                    canDelete -> deleteButton(48.dp)
+                    else -> Spacer(Modifier.size(48.dp))
+                }
+            }
+        }
+
+        // The photo's date, with its cloud state and its place in the list, centred in the top bar. A tap opens
+        // the details, where the old info pill at the bottom did.
+        val datePill: @Composable () -> Unit = {
+            val currentItem = items.getOrNull(pagerState.currentPage)
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
+                    .clickable { showMetadata = true }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // Cloud/device badge, as the gallery cells show it: green when the photo is on Drive and on this
+                // device, white when it is on Drive only, none when it is on the device only. A cloud-only
+                // photo whose linkId is mirrored to a device file, and a vaulted photo whose Drive copy the
+                // vault's records still name, read as synced, though the item snapshot cannot say so.
+                val effectiveSynced = currentItem is GalleryItem.Synced ||
+                    (currentItem is GalleryItem.CloudOnly &&
+                        localUriByLinkId.containsKey(currentItem.cloud.linkId)) ||
+                    (currentItem is GalleryItem.LocalOnly &&
+                        currentItem.local.uri in pairedVaultUris)
+                when {
+                    effectiveSynced -> Icon(
+                        Icons.Default.Cloud,
+                        contentDescription = stringResource(R.string.cd_status_backed_up_device),
+                        // Green (or the accent, when the cloud is set to take it), as in the grid, so a photo on Drive
+                        // and on the device reads differently from one on Drive only (white); the grid's green is too
+                        // pale on the light theme's pill, so the pill takes a deeper one.
+                        tint = when {
+                            !eu.akoos.photos.presentation.theme.AppColors.current.isLight ->
+                                cloudBadgeTint(CloudBadgeSurface.DarkChip)
+                            eu.akoos.photos.presentation.theme.LocalTintCloudWithAccent.current ->
+                                cloudBadgeTint(CloudBadgeSurface.Pill)
+                            else -> androidx.compose.ui.graphics.Color(0xFF1E9E48)
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    currentItem is GalleryItem.CloudOnly -> Icon(
+                        Icons.Default.Cloud,
+                        contentDescription = stringResource(R.string.cd_status_cloud_only),
+                        tint = FgPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    else -> Unit
+                }
+                if (currentItem != null) {
+                    Text(formatItemDate(currentItem), color = FgPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(
+                        eu.akoos.photos.presentation.util.formatTimeOfDay(
+                            currentItem.captureTimeMs,
+                            eu.akoos.photos.presentation.util.appLocale(),
+                            eu.akoos.photos.presentation.util.LocalIs24Hour.current,
+                        ),
+                        color = FgDim, fontSize = 13.sp, maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        VideoSeekFlashLabel(flash = seekFlash, onDone = { seekFlash = null })
+        VideoHoldSpeedLabel(speed = holdSpeed)
+
         // ── Top bar (fades with overlays) ─────────────────────────────────────
+        CompositionLocalProvider(LocalGlassBackdrop provides glass) {
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart),
         ) {
-            Row(
+            DisposableEffect(Unit) { onDispose { topBarBounds = Rect.Zero } }
+            Box(
                 modifier = Modifier
+                    .onGloballyPositioned { topBarBounds = it.boundsInRoot() }
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                ViewerBubble(onClick = startExit) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.onboarding_back),
-                        tint = FgPrimary, modifier = Modifier.size(20.dp))
+                Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                    ViewerBubble(onClick = startExit) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.onboarding_back),
+                            tint = FgPrimary, modifier = Modifier.size(20.dp))
+                    }
                 }
+                // Centred on the screen, not in what is left between the buttons: turned sideways the right-hand
+                // group is wider, and a pill that took the room left over would slide off the middle.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = if (isLandscapeNow) 196.dp else 56.dp),
+                ) { datePill() }
                 Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val isDeleting = deleteState is PhotoViewerViewModel.DeleteState.Working
                     val settledItem = items.getOrNull(pagerState.settledPage)
 
-                    // Favorite button — hidden for shared-with-me viewers because the
-                    // favorite flag is a node-level tag on the OWNER's photo, not a
-                    // private bookmark on the recipient side. Writing it from the
-                    // recipient would either fail or mutate the owner's library.
-                    if (settledItem != null && !isReadOnlyAlbum) {
-                        ViewerBubble(onClick = { viewModel.toggleFavorite(settledItem) }) {
-                            Icon(
-                                if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                stringResource(
-                                    if (isFavorite) R.string.cd_favorite_remove
-                                    else R.string.cd_favorite_add,
-                                ),
-                                tint = if (isFavorite) Color(0xFFFF3B30) else FgDim,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    // Make available offline — cloud-only photos only. A Synced/LocalOnly item
-                    // already has its bytes on the device, so there's nothing to pin. The label
-                    // names the press rather than the state, so a pinned photo announces the
-                    // removal the tap would do, the way the selection drawer's row does.
-                    if (settledItem is GalleryItem.CloudOnly && !isReadOnlyAlbum) {
-                        ViewerBubble(onClick = { viewModel.toggleOfflinePin(settledItem) }) {
-                            Icon(
-                                if (isOffline) Icons.Filled.OfflinePin else Icons.Outlined.OfflinePin,
-                                stringResource(
-                                    if (isOffline) R.string.offline_remove
-                                    else R.string.offline_make_available,
-                                ),
-                                tint = if (isOffline) Accent else FgDim,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    // Add to album — available for any item with at least a local OR cloud
-                    // representation. Cloud / Synced → cloud album add (addPhotosToAlbum API).
-                    // LocalOnly / Synced → local virtual-album membership (DataStore write,
-                    // no file move so DATE_TAKEN survives Android Q+ MediaProvider restrictions).
-                    // Add to album — hidden for shared-with-me viewers. The recipient
-                    // could in theory pin someone else's photo into one of their own
-                    // albums, but the underlying call needs cloud-side share access
-                    // and our path doesn't bridge across the recipient/owner volume
-                    // boundary. A vaulted photo is left out too: a Drive album add uploads the
-                    // device-only file first, which is the one thing the vault exists to prevent.
-                    if (settledItem != null && !isReadOnlyAlbum && outbound.addToAlbum && isSignedIn) {
-                        ViewerBubble(onClick = { showAddToAlbumSheet = true }) {
-                            if (isAddingToAlbum) {
-                                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp))
-                            } else {
-                                Icon(Icons.Default.LibraryAdd, stringResource(R.string.gallery_add_to_album),
-                                    tint = FgDim, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    // Move to folder, the logged-out counterpart of Add to album: with no account
-                    // there is no Drive album to add to, so a device photo is relocated into another
-                    // DCIM folder instead. Q+ only (the relocation uses MediaStore), and only for an
-                    // item with a device file (LocalOnly / Synced); a cloud-only photo has none.
-                    val isOnDeviceItem = settledItem is GalleryItem.LocalOnly ||
-                        settledItem is GalleryItem.Synced
-                    if (!isSignedIn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isOnDeviceItem) {
-                        ViewerBubble(onClick = { showMoveSheet = true }) {
-                            Icon(Icons.AutoMirrored.Filled.DriveFileMove,
-                                stringResource(R.string.move_to_folder),
-                                tint = FgDim, modifier = Modifier.size(18.dp))
-                        }
-                    }
-
-                    // Edit button — images go to PhotoEditor, videos to VideoEditor. NavGraph
-                    // routes based on mimeType at click time, so we just need an editable media item.
-                    val isEditable = when (settledItem) {
-                        is GalleryItem.LocalOnly -> {
-                            val m = settledItem.local.mimeType
-                            m.startsWith("image/") || m.startsWith("video/")
-                        }
-                        is GalleryItem.Synced -> {
-                            val m = settledItem.local.mimeType
-                            m.startsWith("image/") || m.startsWith("video/")
-                        }
-                        is GalleryItem.CloudOnly -> {
-                            val m = settledItem.cloud.mimeType
-                            m.startsWith("image/") || m.startsWith("video/")
-                        }
-                        null -> false
-                    }
-                    if (settledItem != null && isEditable && !isReadOnlyAlbum) {
-                        ViewerBubble(onClick = { onEditItem(settledItem) }) {
-                            Icon(Icons.Default.Edit, stringResource(R.string.cd_viewer_edit),
-                                tint = FgPrimary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-
                     // A trashed item has no overflow actions (people, save to device, hide, delete),
                     // so the More menu and its trigger are left out entirely in trash mode.
+                    if (isLandscapeNow && !trashMode) actionRow(true)
+                    if (trashMode) Spacer(Modifier.size(40.dp))
                     if (!trashMode) {
                     Box {
                         val appColors = eu.akoos.photos.presentation.theme.AppColors.current
-                        var menuExpanded by remember { mutableStateOf(false) }
+                        // The open state outlives this button, so the menu still closes when the bar
+                        // goes away under it.
+                        DisposableEffect(Unit) { onDispose { menuExpanded = false } }
                         ViewerBubble(onClick = { menuExpanded = true }) {
                             val anyInFlight = isDeleting || isSavingToDevice || isSharing
                             if (anyInFlight) {
@@ -1927,46 +2496,76 @@ fun PhotoViewerScreen(
                                     tint = FgPrimary, modifier = Modifier.size(20.dp))
                             }
                         }
+                        // The menu opens in a window of its own, over a photo that stands still while it is open,
+                        // so its glass frosts one picture of the photo taken as it opens.
+                        val liveGlass = LocalGlassBackdrop.current
+                        var menuGlass by remember { mutableStateOf<GlassBackdrop?>(null) }
+                        LaunchedEffect(menuExpanded, liveGlass) {
+                            menuGlass = if (menuExpanded) liveGlass?.freeze() else null
+                        }
+                        val menuShape = RoundedCornerShape(18.dp)
                         androidx.compose.material3.DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = appColors.cardBg,
-                            border = androidx.compose.foundation.BorderStroke(0.5.dp, appColors.pillBorder),
+                            shape = menuShape,
+                            containerColor = if (menuGlass != null) Color.Transparent else appColors.cardBg,
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.5.dp,
+                                if (menuGlass != null) Color.White.copy(alpha = 0.10f) else appColors.pillBorder,
+                            ),
+                            modifier = Modifier.glassPanel(menuGlass, appColors.cardBg, menuShape),
                         ) {
-                            // Menu order runs from the most-reached actions to the destructive ones:
-                            // share, then the metadata cluster (details, edit, strip), then the album
-                            // and storage actions, then playback, and finally hide and delete at the
-                            // bottom where an accidental tap is least likely.
+                            // Menu order: the favourite and edit listed turned sideways, then the people and
+                            // metadata cluster, then the album and storage actions, then playback, and hide
+                            // at the bottom where an accidental tap is least likely.
 
                             // Synced / CloudOnly carry a Drive linkId, LocalOnly does not, so the
                             // album actions below need a cloud-backed item.
                             val isCloudItem = settledItem is GalleryItem.Synced ||
                                 settledItem is GalleryItem.CloudOnly
 
-                            // Share opens the unified share drawer (Send to another app, Share
-                            // with people, Public link) instead of jumping straight to the OS
-                            // sheet, and opening it kicks off the public-link lookup. A guest in
-                            // someone else's album keeps the item; the drawer itself narrows
-                            // which rows it offers there. Dropped entirely once the vault has
-                            // taken every row the drawer would have drawn.
-                            if (settledItem != null && outbound.anyShareRoute) {
+                            // The menu holds what the buttons around the photo do not show. Share, details, save to
+                            // Drive, taking a photo out of a shared album and delete are buttons in both layouts;
+                            // favourite and edit are buttons only upright, so turned sideways they are listed here.
+                            if (isLandscapeNow && settledItem != null && !isReadOnlyAlbum) {
                                 androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.share_action),
-                                        color = FgPrimary) },
-                                    leadingIcon = { Icon(Icons.Default.Share, null,
-                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    text = { Text(stringResource(
+                                        if (isFavorite) R.string.cd_favorite_remove else R.string.cd_favorite_add,
+                                    ), color = FgPrimary) },
+                                    leadingIcon = { Icon(
+                                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        null,
+                                        tint = if (isFavorite) Color(0xFFFF3B30) else Accent,
+                                        modifier = Modifier.size(20.dp),
+                                    ) },
                                     onClick = {
                                         menuExpanded = false
-                                        viewModel.loadPublicLink(settledItem)
-                                        showShareSheet = true
+                                        viewModel.toggleFavorite(settledItem)
                                     },
                                 )
+                                if (isEditableMedia(settledItem) && outbound.edit) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.cd_viewer_edit), color = FgPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.Tune, null,
+                                            tint = Accent, modifier = Modifier.size(20.dp)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onEditItem(settledItem)
+                                        },
+                                    )
+                                }
                             }
                             // People in this photo: detect the faces on this photo (if not already) and
                             // pin their name tags, or take them down. The reliable path when a long
                             // press is awkward, and the only one on a photo not yet scanned.
-                            if (aiFeaturesEnabled && faceEnabled) {
+                            if (viewerOffersPeopleInPhoto(
+                                    faceFeaturesOn = aiFeaturesEnabled && faceEnabled,
+                                    readOnlyAlbum = isReadOnlyAlbum,
+                                    secure = secure,
+                                    vaulted = isVaultedItem,
+                                    hidden = isHidden || !outbound.faces,
+                                )
+                            ) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(R.string.viewer_people_in_photo),
                                         color = FgPrimary) },
@@ -1992,16 +2591,75 @@ fun PhotoViewerScreen(
                                     },
                                 )
                             }
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(stringResource(R.string.viewer_menu_details),
-                                    color = FgPrimary) },
-                                leadingIcon = { Icon(Icons.Default.Info, null,
-                                    tint = Accent, modifier = Modifier.size(20.dp)) },
-                                onClick = {
-                                    menuExpanded = false
-                                    showMetadata = true
-                                },
-                            )
+                            // Add labels opens the selection drawer's sheet for the photo on screen.
+                            // Offered where the details sheet shows the labels box: not on a vaulted,
+                            // hidden or shared photo.
+                            val menuLinkId = when (val s = settledItem) {
+                                is GalleryItem.CloudOnly -> s.cloud.linkId
+                                is GalleryItem.Synced -> s.cloud.linkId
+                                else -> null
+                            }
+                            if (addLabelsAction != null && !trashMode && !isReadOnlyAlbum && !secure &&
+                                !isHidden && outbound.labels
+                            ) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(addLabelsAction.label, color = FgPrimary) },
+                                    leadingIcon = { Icon(addLabelsAction.icon, null,
+                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        addLabelsAction.onClick()
+                                    },
+                                )
+                            }
+                            // From a person's page the photo can be made their cover or taken off them right
+                            // here, the same two actions (and confirms) the page's own selection offers.
+                            if (settledItem != null && !trashMode && !secure) {
+                                onSetPersonCover?.let { setCover ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.person_set_cover), color = FgPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.AccountCircle, null,
+                                            tint = Accent, modifier = Modifier.size(20.dp)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            pendingPersonCover = settledItem
+                                        },
+                                    )
+                                }
+                                onRemoveFromPerson?.let {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.person_remove_from), color = FgPrimary) },
+                                        leadingIcon = { Icon(Icons.Default.PersonRemove, null,
+                                            tint = Accent, modifier = Modifier.size(20.dp)) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            pendingPersonRemove = settledItem
+                                        },
+                                    )
+                                }
+                            }
+                            // Recognize text runs the read the long press starts, so it is in reach however the
+                            // long press is set. Offered for an image shown as itself, not a panorama, an inline
+                            // motion clip, or a photo the device hide keeps behind a blur. With Copy text off the
+                            // item says where to turn it on, so no model is fetched from here.
+                            if (isImageMedia(settledItem) && !viewerTextReadBlocked(
+                                    panorama = isPanoramaMode,
+                                    motionClip = motionVideoFile != null,
+                                    hiddenBlurred = menuLinkId != null && menuLinkId in hiddenCloudLinkIds,
+                                )
+                            ) {
+                                val copyTextOffMessage = stringResource(R.string.viewer_text_off)
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.viewer_recognize_text), color = FgPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.TextFields, null,
+                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        if (copyTextEnabled) readTextOnPhoto()
+                                        else scope.launch { snackbarHostState.showSnackbar(copyTextOffMessage) }
+                                    },
+                                )
+                            }
                             // Edit the capture date and place. Offered when the item is editable (a
                             // device photo, a cloud or backed-up image the corrected-copy replace can
                             // rewrite, or a cloud / synced video whose capture date it can change) outside
@@ -2031,7 +2689,10 @@ fun PhotoViewerScreen(
                                         tint = Accent, modifier = Modifier.size(20.dp)) },
                                     onClick = {
                                         menuExpanded = false
-                                        showStripPicker = true
+                                        // The details sheet's own page: what this file holds, each group
+                                        // picked on its own, rather than a fixed list of checkboxes.
+                                        metadataPages = listOf(DetailsPage.Main, DetailsPage.Private)
+                                        showMetadata = true
                                     },
                                 )
                             }
@@ -2051,7 +2712,7 @@ fun PhotoViewerScreen(
                                     if (!isReadOnlyAlbum && s.cloud.mimeType.startsWith("video/")) s else null
                                 null -> null
                             }
-                            if (gifVideo != null) {
+                            if (gifVideo != null && outbound.makeGif) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_make_gif),
                                         color = FgPrimary) },
@@ -2060,6 +2721,74 @@ fun PhotoViewerScreen(
                                     onClick = {
                                         menuExpanded = false
                                         onCreateGif(gifVideo)
+                                    },
+                                )
+                            }
+                            // Add to album — available for any item with at least a local OR cloud
+                            // representation. Cloud / Synced → cloud album add (addPhotosToAlbum API).
+                            // LocalOnly / Synced → local virtual-album membership (DataStore write,
+                            // no file move so DATE_TAKEN survives Android Q+ MediaProvider restrictions).
+                            // Hidden for shared-with-me viewers: the call needs cloud-side share access
+                            // that does not bridge the recipient/owner volume boundary. A vaulted photo
+                            // is left out too: a Drive album add uploads the device-only file first,
+                            // which is the one thing the vault exists to prevent.
+                            if (settledItem != null && !isReadOnlyAlbum && outbound.addToAlbum && isSignedIn) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.gallery_add_to_album),
+                                        color = FgPrimary) },
+                                    leadingIcon = {
+                                        if (isAddingToAlbum) {
+                                            CircularProgressIndicator(color = Accent, strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp))
+                                        } else {
+                                            Icon(Icons.Default.LibraryAdd, null,
+                                                tint = Accent, modifier = Modifier.size(20.dp))
+                                        }
+                                    },
+                                    enabled = !isAddingToAlbum,
+                                    onClick = {
+                                        menuExpanded = false
+                                        showAddToAlbumSheet = true
+                                    },
+                                )
+                            }
+                            // Move to folder: a device photo is relocated into another DCIM folder, and the
+                            // Drive albums of mirrored folders follow a backed-up one. Q+ only (the relocation
+                            // uses MediaStore), and only for an item with a device file (LocalOnly / Synced);
+                            // a cloud-only photo has none, and a vaulted one's file is the vault's, in no folder.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isVaultedItem &&
+                                (settledItem is GalleryItem.LocalOnly || settledItem is GalleryItem.Synced)
+                            ) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.move_to_folder),
+                                        color = FgPrimary) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null,
+                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showMoveSheet = true
+                                    },
+                                )
+                            }
+                            // Make available offline — cloud-only photos only. A Synced/LocalOnly item
+                            // already has its bytes on the device, so there's nothing to pin. The label
+                            // names the press rather than the state, so a pinned photo announces the
+                            // removal the tap would do.
+                            if (settledItem is GalleryItem.CloudOnly && !isReadOnlyAlbum) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(
+                                        if (isOffline) R.string.offline_remove
+                                        else R.string.offline_make_available,
+                                    ), color = FgPrimary) },
+                                    leadingIcon = { Icon(
+                                        if (isOffline) Icons.Filled.OfflinePin else Icons.Outlined.OfflinePin,
+                                        null,
+                                        tint = if (isOffline) Accent else FgDim,
+                                        modifier = Modifier.size(20.dp),
+                                    ) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        viewModel.toggleOfflinePin(settledItem)
                                     },
                                 )
                             }
@@ -2084,10 +2813,9 @@ fun PhotoViewerScreen(
                             }
                             // Taking the photo back out of the album it was opened from, the one
                             // route that does not mean backing out to the grid and long-pressing.
-                            // Gated on the album's write grant rather than ownership, so an editor
-                            // on a shared album keeps this while the rest of the mutating menu
-                            // stays hidden.
-                            if (sourceAlbumLinkId != null && canRemoveFromAlbum && isCloudItem) {
+                            // An editor on a shared album has this as a button beside the photo, so
+                            // the menu lists it for the albums the user owns.
+                            if (sourceAlbumLinkId != null && canRemoveFromAlbum && isCloudItem && !isReadOnlyAlbum) {
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = { Text(stringResource(R.string.album_remove_from_album),
                                         color = ErrorColor) },
@@ -2096,8 +2824,7 @@ fun PhotoViewerScreen(
                                     enabled = !isAddingToAlbum,
                                     onClick = {
                                         menuExpanded = false
-                                        val item = settledItem ?: return@DropdownMenuItem
-                                        viewModel.removeFromAlbum(sourceAlbumLinkId, item)
+                                        showRemoveFromAlbumConfirm = true
                                     },
                                 )
                             }
@@ -2114,6 +2841,31 @@ fun PhotoViewerScreen(
                                     onClick = {
                                         menuExpanded = false
                                         viewModel.downloadToDevice(settledItem)
+                                    },
+                                )
+                            }
+                            // Set as hands a still to the system's wallpaper and contact-photo setters, the
+                            // way a share hands it to another app, so it is offered wherever sharing is.
+                            if (isImageMedia(settledItem)) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.viewer_set_as), color = FgPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.Wallpaper, null,
+                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    enabled = !isSharing,
+                                    onClick = {
+                                        menuExpanded = false
+                                        settledItem?.let { viewModel.setAsItem(it) }
+                                    },
+                                )
+                            }
+                            compressAction?.let { action ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(action.label, color = FgPrimary) },
+                                    leadingIcon = { Icon(action.icon, null,
+                                        tint = Accent, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        action.onClick()
                                     },
                                 )
                             }
@@ -2187,22 +2939,6 @@ fun PhotoViewerScreen(
                                     },
                                 )
                             }
-                            // Destroying someone else's photo is not a guest's call whatever album
-                            // rights they hold, and Drive rejects it, so a shared album offers no
-                            // delete. Taking the photo out of the album, above, is the editor's route.
-                            if (!isReadOnlyAlbum) {
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.viewer_menu_delete),
-                                        color = ErrorColor) },
-                                    leadingIcon = { Icon(Icons.Default.DeleteOutline, null,
-                                        tint = ErrorColor, modifier = Modifier.size(20.dp)) },
-                                    enabled = !isDeleting,
-                                    onClick = {
-                                        menuExpanded = false
-                                        showDeleteSheet = true
-                                    },
-                                )
-                            }
                         }
                     }
                     }
@@ -2210,20 +2946,39 @@ fun PhotoViewerScreen(
             }
         }
 
+        }
+
         // ── Bottom section — hidden when overlays are off ────────────────────
+        CompositionLocalProvider(LocalGlassBackdrop provides glass) {
         AnimatedVisibility(
             visible = showChrome,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
+        // A landscape screen is short: the controls of a video take less of it, and its info pill shares the
+        // control pill's row, so the stack covers less of the picture. A photo's controls stay as they were.
+        val chromeSettled = items.getOrNull(pagerState.settledPage)
+        val chromeLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+            when (chromeSettled) {
+                is GalleryItem.LocalOnly -> chromeSettled.local.mimeType.startsWith("video/")
+                is GalleryItem.Synced    -> chromeSettled.local.mimeType.startsWith("video/")
+                is GalleryItem.CloudOnly -> chromeSettled.cloud.mimeType.startsWith("video/")
+                null -> false
+            }
+        DisposableEffect(Unit) { onDispose { bottomBarBounds = Rect.Zero } }
         Column(
             modifier = Modifier
+                .onGloballyPositioned { bottomBarBounds = it.boundsInRoot() }
+                // Snackbars (the undo bar of a delete among them) sit above these controls while they
+                // show, and drop to the bottom edge once immersive browsing hides them.
+                .snackbarObstacle()
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(bottom = if (chromeLandscape) 4.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (chromeLandscape) 4.dp else 10.dp),
         ) {
             // Full-quality-paused hint — sits with the bottom controls and is dismissable, shown
             // only while the Wi-Fi-only-for-fullres preference skipped the auto-download on a
@@ -2231,8 +2986,7 @@ fun PhotoViewerScreen(
             if (fullResBlockedByMetered && !meteredHintDismissed) {
                 Row(
                     modifier = Modifier
-                        .background(PillBg, RoundedCornerShape(999.dp))
-                        .border(0.5.dp, PillBorder, RoundedCornerShape(999.dp))
+                        .pillSurface(PillBgOpaque, RoundedCornerShape(999.dp), border = PillBorder)
                         .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2263,14 +3017,34 @@ fun PhotoViewerScreen(
             // Shared across the pill and the reel filmstrip so a drag on either hides the pill's
             // paused-only frame-step buttons (a seek briefly reports the player as not playing).
             var isScrubbing by remember { mutableStateOf(false) }
-            if (isVideoItem) {
-                VideoControlPill(
-                    player       = currentPlayer,
-                    videoStarted = videoStarted,
-                    isScrubbing  = isScrubbing,
-                    onScrubbingChange = { isScrubbing = it },
-                    onPlay       = { videoStarted = true },
-                )
+            if (offersVideoControls(isVideoItem, videoUnplayable)) {
+                if (chromeLandscape) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VideoControlPill(
+                            player       = currentPlayer,
+                            videoStarted = videoStarted,
+                            isScrubbing  = isScrubbing,
+                            onScrubbingChange = { isScrubbing = it },
+                            onPlay       = { videoStarted = true },
+                            modifier     = Modifier.weight(1f),
+                            tracks       = currentTracks?.takeIf { it.player === currentPlayer },
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                } else {
+                    VideoControlPill(
+                        player       = currentPlayer,
+                        videoStarted = videoStarted,
+                        isScrubbing  = isScrubbing,
+                        onScrubbingChange = { isScrubbing = it },
+                        onPlay       = { videoStarted = true },
+                        tracks       = currentTracks?.takeIf { it.player === currentPlayer },
+                    )
+                }
             }
 
             // Motion-photo control pill — play or stop the embedded clip from the bottom
@@ -2287,8 +3061,7 @@ fun PhotoViewerScreen(
                 val motionPlaying = motionVideoFile != null
                 Row(
                     modifier = Modifier
-                        .background(PillBg, infoPillShape)
-                        .border(0.5.dp, PillBorder, infoPillShape)
+                        .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
                         .clickable(enabled = !isExtractingMotion) {
                             if (motionPlaying) viewModel.stopMotionPhoto()
                             else viewModel.playMotionPhoto(motionKey)
@@ -2326,8 +3099,7 @@ fun PhotoViewerScreen(
                 state is PhotoViewerViewModel.ViewerState.ShowImage) {
                 Row(
                     modifier = Modifier
-                        .background(PillBg, infoPillShape)
-                        .border(0.5.dp, PillBorder, infoPillShape)
+                        .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
                         .clickable { viewModel.enterPanorama() }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2362,78 +3134,22 @@ fun PhotoViewerScreen(
                     if (reelItem.cloud.mimeType.startsWith("video/")) currentPlayer?.currentMediaItem?.localConfiguration?.uri else null
                 null -> null
             }
+            val reelScrubs = offersVideoControls(
+                isVideo = reelVideoUri != null,
+                unplayable = videoUnplayable && pagerState.currentPage == pagerState.settledPage,
+            )
             Filmstrip(
                 items = items,
                 currentPage = pagerState.currentPage,
-                player = if (reelVideoUri != null) currentPlayer else null,
-                videoUri = reelVideoUri,
+                player = if (reelScrubs) currentPlayer else null,
+                videoUri = if (reelScrubs) reelVideoUri else null,
                 onScrubbingChange = { isScrubbing = it },
                 onThumbnailClick = { idx ->
                     scope.launch { pagerState.animateScrollToPage(idx) }
                 },
             )
 
-            // Info pill — always, unchanged
-            val currentItem = items.getOrNull(pagerState.currentPage)
-            Row(
-                modifier = Modifier
-                    .background(PillBg, infoPillShape)
-                    .border(0.5.dp, PillBorder, infoPillShape)
-                    .clickable { showMetadata = true }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Cloud/device badge — sits to the LEFT of the position counter, with a thin
-                // separator. Mirrors the gallery cell badges so the user can tell at a glance
-                // whether the currently viewed photo is in cloud + on device (green cloud),
-                // cloud-only (white cloud), or device-only (no badge — no point showing
-                // anything since the user is obviously looking at it).
-                // Upgrade a stale CloudOnly to "synced" once we know the cloud linkId is
-                // mirrored to a device file — happens after the user downloads it from this
-                // screen but the static `items` snapshot can't reflect it.
-                // A vaulted photo is upgraded the same way from the other side: vaulting removes the
-                // MediaStore row that made it a Synced item, so it opens here as LocalOnly however it
-                // was reached, and the vault's cloud-id records are the only thing left that can say
-                // its Drive copy is still there.
-                val effectiveSynced = currentItem is GalleryItem.Synced ||
-                    (currentItem is GalleryItem.CloudOnly &&
-                        localUriByLinkId.containsKey(currentItem.cloud.linkId)) ||
-                    (currentItem is GalleryItem.LocalOnly &&
-                        currentItem.local.uri in pairedVaultUris)
-                when {
-                    effectiveSynced -> {
-                        Icon(
-                            Icons.Default.Cloud,
-                            contentDescription = stringResource(R.string.cd_status_backed_up_device),
-                            tint = cloudBadgeTint(CloudBadgeSurface.Pill),
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text("·", color = FgMute, fontSize = 13.sp)
-                    }
-                    currentItem is GalleryItem.CloudOnly -> {
-                        Icon(
-                            Icons.Default.Cloud,
-                            contentDescription = stringResource(R.string.cd_status_cloud_only),
-                            // Theme-reactive tint: the pill background turns near-white in
-                            // light mode, where a fixed white glyph disappears entirely.
-                            tint = FgPrimary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text("·", color = FgMute, fontSize = 13.sp)
-                    }
-                    else -> { /* LocalOnly — no badge */ }
-                }
-                Text(
-                    "${pagerState.currentPage + 1} / ${items.size}",
-                    color = FgPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                )
-                if (currentItem != null) {
-                    Text("·", color = FgMute, fontSize = 13.sp)
-                    Text(formatItemDate(currentItem), color = FgDim, fontSize = 13.sp)
-                }
-                Text("›", color = FgMute, fontSize = 15.sp)
-            }
+            if (!isLandscapeNow && !trashMode) actionRow(false)
 
             // Trash action bar with Restore + Delete forever for the settled item, shown only when the
             // viewer was opened from Trash. Fades with the chrome; the Trash screen behind us runs the
@@ -2445,8 +3161,7 @@ fun PhotoViewerScreen(
                 ) {
                     Row(
                         modifier = Modifier
-                            .background(PillBg, infoPillShape)
-                            .border(0.5.dp, PillBorder, infoPillShape)
+                            .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
                             .clickable { if (settledItem != null) trashConfirmAction = "restore" }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2465,8 +3180,7 @@ fun PhotoViewerScreen(
                     }
                     Row(
                         modifier = Modifier
-                            .background(PillBg, infoPillShape)
-                            .border(0.5.dp, PillBorder, infoPillShape)
+                            .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
                             .clickable { if (settledItem != null) trashConfirmAction = "delete" }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2487,6 +3201,7 @@ fun PhotoViewerScreen(
             }
         }
         } // AnimatedVisibility
+        }
 
         // Text mode takes the viewer's own chrome down, so this is the only thing on screen that
         // names the mode and the only control it needs; everything the user does with the words
@@ -2505,20 +3220,21 @@ fun PhotoViewerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = ViewerTextPillPadding),
+                    .padding(horizontal = 24.dp, vertical = ViewerTextPillPadding)
+                    .snackbarObstacle(),
             )
         }
 
         // Bottom-anchored themed snackbar — keeps add-to-album / set-as-cover
         // confirmations + delete-failure errors inside the app's visual language
         // instead of the OS Toast popup that ignored our theme + sat below the
-        // navigation bar.
+        // navigation bar. Placed like the app-wide undo bar: above the bottom controls
+        // while they show, at the bottom edge while they are hidden.
         eu.akoos.photos.presentation.common.ThemedSnackbarHost(
             snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 96.dp),
+                .snackbarAboveBars(24.dp),
         )
     }
 
@@ -2556,23 +3272,34 @@ fun PhotoViewerScreen(
         }
     }
 
-    // ── Metadata sheet ─────────────────────────────────────────────────────────
-    if (showStripPicker) {
-        val stripItem = items.getOrNull(pagerState.settledPage)
-        MetadataStripPickerDialog(
-            onConfirm = { config ->
-                showStripPicker = false
-                val uri = when (stripItem) {
-                    is GalleryItem.LocalOnly -> stripItem.local.uri
-                    is GalleryItem.Synced -> stripItem.local.uri
-                    else -> null
-                }
-                if (uri != null) viewModel.stripMetadataFromLocal(uri, config)
-            },
-            onDismiss = { showStripPicker = false },
-        )
+    // Taking a photo out of the album it was opened from, asked before it happens whichever control started it.
+    if (showRemoveFromAlbumConfirm) {
+        val removeItem = items.getOrNull(pagerState.settledPage)
+        val removeAlbumId = sourceAlbumLinkId
+        if (removeItem == null || removeAlbumId == null) {
+            showRemoveFromAlbumConfirm = false
+        } else {
+            ConfirmDialog(
+                title = stringResource(R.string.album_remove_confirm_title),
+                // In an album someone shared, the photo may exist nowhere in this library, so the usual line that the
+                // photo stays in the timeline would be untrue.
+                message = stringResource(
+                    if (isReadOnlyAlbum) R.string.viewer_remove_shared_confirm_body
+                    else R.string.album_remove_confirm_body,
+                ),
+                confirmLabel = stringResource(R.string.album_remove_from_album),
+                dismissLabel = stringResource(R.string.cancel),
+                onConfirm = {
+                    showRemoveFromAlbumConfirm = false
+                    viewModel.removeFromAlbum(removeAlbumId, removeItem)
+                },
+                onDismiss = { showRemoveFromAlbumConfirm = false },
+                destructive = true,
+            )
+        }
     }
 
+    // ── Metadata sheet ─────────────────────────────────────────────────────────
     if (showMetadata) {
         val item = items.getOrNull(pagerState.settledPage)
         LaunchedEffect(item) {
@@ -2581,22 +3308,68 @@ fun PhotoViewerScreen(
                 viewModel.loadDetailsAlbums(item)
             }
         }
-        ModalBottomSheet(
-            onDismissRequest = { showMetadata = false },
+        // A face crop or a pin on the map gives away what a vaulted or hidden photo shows, and the
+        // viewer blurs a photo hidden on this device, so neither box is drawn for one.
+        val detailsLinkId = when (item) {
+            is GalleryItem.CloudOnly -> item.cloud.linkId
+            is GalleryItem.Synced -> item.cloud.linkId
+            else -> null
+        }
+        val detailsPrivate = secure || hiddenKind != HiddenKind.NONE || isHidden ||
+            (detailsLinkId != null && detailsLinkId in hiddenCloudLinkIds)
+        val showPeopleBox = !trashMode && !detailsPrivate && peopleVisible &&
+            peopleBelongTo(peopleInPhotoKey, item)
+        // The model the pager draws this photo from, so each face is cropped out of the image on screen.
+        val detailsThumbUrls = LocalThumbnailUrls.current.value
+        val faceSource: Any? = when (item) {
+            is GalleryItem.LocalOnly -> Uri.parse(item.local.uri)
+            is GalleryItem.Synced -> Uri.parse(item.local.uri)
+            is GalleryItem.CloudOnly -> detailsThumbUrls[item.cloud.linkId] ?: item.cloud.thumbnailUrl
+            null -> null
+        }
+        // "City, Country" for the Place row and the map caption, the country named in the app language.
+        val locale = appLocale()
+        val placeLabel = remember(detailsPlace, locale) {
+            detailsPlace?.let { cityCountryLabel(it.city, it.countryCode, it.countryName, locale) }
+        }
+        // Albums live on Drive, so the Albums box needs an account; like labels, none on a vaulted or hidden
+        // photo, in the trash, or in someone else's album.
+        val showAlbumsBox = item != null && isSignedIn && !trashMode && !detailsPrivate && !isReadOnlyAlbum
+        val albumMembers = remember(albums, detailsAlbums) {
+            detailsMemberAlbums(albums, detailsAlbums.albumIds, detailsAlbums.queuedAlbumIds)
+        }
+        // Without an account the albums' place holds the device folder the file is in.
+        val showFolderBox = detailsFolderBoxShown(item, isSignedIn, trashMode, detailsPrivate, isReadOnlyAlbum)
+        val folderUri = detailsDeviceUri(item)
+        LaunchedEffect(folderUri, showFolderBox) { viewModel.loadDetailsFolders(folderUri.takeIf { showFolderBox }) }
+        val detailsFolders by viewModel.detailsFolders.collectAsStateWithLifecycle()
+        val detailsLoading by viewModel.detailsLoading.collectAsStateWithLifecycle()
+        val shownFolder = folderUri?.takeIf { showFolderBox }?.let { uri ->
+            detailsShownFolder(uri, detailsDeviceBucket(item), detailsFolders)
+        }
+        val canMoveFolder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        AppModalSheet(
+            onDismissRequest = { showMetadata = false; metadataPages = listOf(DetailsPage.Main) },
             sheetState = metadataSheetState,
             containerColor = SheetBg,
             scrimColor = Color.Black.copy(alpha = 0.5f),
+            onBackStep = {
+                (metadataPages.size > 1).also { stepped -> if (stepped) metadataPages = metadataPages.dropLast(1) }
+            },
         ) {
             PhotoMetadataSheet(
                 item = item,
+                pages = metadataPages,
+                onPagesChange = { metadataPages = it },
                 exif = metadata,
-                place = detailsPlace,
+                place = placeLabel,
                 resolvedGps = detailsGps,
-                localFolder = detailsAlbums.localFolder,
+                localFolder = shownFolder?.name ?: detailsAlbums.localFolder,
                 cloudAlbums = detailsAlbums.cloudAlbums,
                 cloudVideoMeta = cloudVideoMeta,
                 isStripping = isStrippingMetadata,
                 cloudSizeFallback = cloudFullResSize,
+                detailsLoading = detailsLoading,
                 photoTags = photoTags,
                 hasCloudCopy = item is GalleryItem.LocalOnly && item.local.uri in pairedVaultUris,
                 onToggleTag = { tagId, add -> item?.let { viewModel.setPhotoTag(it, tagId, add) } },
@@ -2608,25 +3381,138 @@ fun PhotoViewerScreen(
                     }
                     if (uri != null) viewModel.stripMetadataFromLocal(uri, config)
                 },
-                onRenameClick = {
-                    // Rename is a node-level mutation we don't grant guests of a
-                    // shared-with-me album. The metadata sheet's button is hidden
-                    // when no callback fires, and this stays a no-op on that path.
-                    if (!isReadOnlyAlbum) {
-                        showMetadata = false
-                        showRenameDialog = true
+                // Date and place: none on a shared-with-me album, and none for an item no editor can change, so
+                // the Adjust buttons show exactly where the multi-select entry does.
+                metadataEditable = !isReadOnlyAlbum && item != null && anyMetadataEditable(listOf(item)),
+                isReadOnlyAlbum = isReadOnlyAlbum,
+                onMetadataSaved = {
+                    when (item) {
+                        is GalleryItem.LocalOnly -> viewModel.loadMetadata(item.local.uri)
+                        is GalleryItem.Synced -> viewModel.loadMetadata(item.local.uri)
+                        else -> Unit
+                    }
+                    item?.let { viewModel.loadDetailsPlace(it) }
+                },
+                // Labels are the user's own: none on a vaulted or hidden photo, nor on someone else's.
+                labelsSection = if (item != null && !detailsPrivate && !isReadOnlyAlbum) {
+                    { onEdit -> DetailsLabels(viewModel, item, onEdit = onEdit) }
+                } else null,
+                labelsPage = if (item != null && !detailsPrivate && !isReadOnlyAlbum) {
+                    { close -> DetailsLabelsPage(viewModel, item, onClose = close) }
+                } else null,
+                albumsSection = if (showAlbumsBox && item != null) {
+                    { onOpen ->
+                        DetailsAlbumsSection(
+                            albumMembers,
+                            busy = isAddingToAlbum,
+                            onOpen = onOpen,
+                            onOpenAlbum = onOpenAlbum,
+                            onRemove = { album -> viewModel.removeFromAlbum(album.linkId, item) },
+                            onAdd = { showAddToAlbumSheet = true },
+                        )
+                    }
+                } else if (showFolderBox && (shownFolder != null || canMoveFolder)) {
+                    { onOpen ->
+                        DetailsFolderSection(shownFolder, onOpen = onOpen.takeIf { canMoveFolder }, onOpenFolder = onOpenDeviceFolder)
+                    }
+                } else null,
+                albumsPage = if (showAlbumsBox && item != null) {
+                    { close ->
+                        DetailsAlbumsPage(
+                            member = albumMembers,
+                            busy = isAddingToAlbum,
+                            onBack = close,
+                            onRemove = { album -> viewModel.removeFromAlbum(album.linkId, item) },
+                            onAdd = { showAddToAlbumSheet = true },
+                        )
+                    }
+                } else if (showFolderBox && canMoveFolder && folderUri != null) {
+                    { close ->
+                        DetailsFolderPage(
+                            folders = detailsFolders?.takeIf { it.uri == folderUri }?.folders.orEmpty(),
+                            current = shownFolder?.name,
+                            onBack = close,
+                            onMove = { name -> viewModel.moveToFolder(folderUri, name) },
+                            onCreate = { name -> viewModel.createFolderWith(folderUri, name) },
+                        )
+                    }
+                } else null,
+                // Rename is a node-level mutation a guest of a shared-with-me album is not granted.
+                renamePage = if (item == null || isReadOnlyAlbum) null else {
+                    { _ ->
+                        RenameForm(
+                            currentName = when (item) {
+                                is GalleryItem.LocalOnly -> item.local.displayName
+                                is GalleryItem.Synced -> item.local.displayName
+                                is GalleryItem.CloudOnly -> item.cloud.displayName
+                            },
+                            isCloud = item is GalleryItem.CloudOnly,
+                            isVaulted = isVaultedItem,
+                            isWorking = renameState is PhotoViewerViewModel.RenameState.Working,
+                            errorMessage = (renameState as? PhotoViewerViewModel.RenameState.Failed)?.message,
+                            onConfirm = { newName, replaceOriginal ->
+                                viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
+                            },
+                            copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
+                        )
                     }
                 },
-                // Edit date + place. Null on a shared-with-me album, and null for an item the editor
-                // cannot change, so the row shows exactly where the multi-select entry does (a cloud or
-                // synced video included, whose capture date it can change).
-                onEditMetadata = if (isReadOnlyAlbum || item == null ||
-                    !anyMetadataEditable(listOf(item))
-                ) null else {
-                    { showMetadata = false; onEditMetadata(item) }
+                peopleBox = {
+                    if (showPeopleBox) {
+                        DetailsPeopleBox(
+                            people = DetailsPeopleRow.withManual(peopleInPhoto, manualPeopleInPhoto),
+                            faceSource = faceSource,
+                            onPersonClick = { person ->
+                                // The details sheet goes first, so the naming sheet never opens over it.
+                                showMetadata = false
+                                val subject = nameOrMergeSubjectFor(person, faceSource)
+                                if (subject != null) {
+                                    nameOrMergeSubject = subject
+                                } else {
+                                    onOpenPerson(person.personId)
+                                }
+                            },
+                        )
+                    }
+                },
+                showMapBox = !detailsPrivate,
+                // Inert in trash, where the photo is on its way out rather than something to explore.
+                onOpenMap = if (trashMode) null else {
+                    { latitude: Double, longitude: Double ->
+                        showMetadata = false
+                        onOpenMapAt(latitude, longitude)
+                    }
                 },
             )
         }
+    }
+
+    pendingPersonCover?.let { item ->
+        ConfirmDialog(
+            title = stringResource(R.string.person_set_cover_confirm_title),
+            message = stringResource(R.string.person_set_cover_confirm_body),
+            confirmLabel = stringResource(R.string.person_set_cover),
+            dismissLabel = stringResource(R.string.cancel),
+            onConfirm = {
+                onSetPersonCover?.invoke(item)
+                pendingPersonCover = null
+            },
+            onDismiss = { pendingPersonCover = null },
+        )
+    }
+    pendingPersonRemove?.let { item ->
+        ConfirmDialog(
+            title = stringResource(R.string.person_remove_confirm_title),
+            message = stringResource(R.string.person_remove_confirm_body),
+            confirmLabel = stringResource(R.string.person_remove_confirm),
+            dismissLabel = stringResource(R.string.cancel),
+            destructive = true,
+            onConfirm = {
+                onRemoveFromPerson?.invoke(item)
+                pendingPersonRemove = null
+            },
+            onDismiss = { pendingPersonRemove = null },
+        )
     }
 
     // ── Rename dialog ─────────────────────────────────────────────────────────
@@ -2651,6 +3537,7 @@ fun PhotoViewerScreen(
                 onConfirm = { newName, replaceOriginal ->
                     viewModel.renameItem(item, newName, replaceOriginal, sourceAlbumLinkId)
                 },
+                copiesOnDrive = HiddenPhotoActions.copiesOnDrive(item, driveHidden = hiddenKind == HiddenKind.CLOUD),
             )
         }
     }
@@ -2663,6 +3550,7 @@ fun PhotoViewerScreen(
         if (rs is PhotoViewerViewModel.RenameState.Done) {
             items.getOrNull(pagerState.settledPage)?.let { viewModel.invalidateAfterRename(it) }
             showRenameDialog = false
+            if (metadataPages.lastOrNull() == DetailsPage.Rename) metadataPages = listOf(DetailsPage.Main)
             viewModel.resetRenameState()
         } else if (rs is PhotoViewerViewModel.RenameState.NeedsPermission) {
             runCatching {
@@ -2673,41 +3561,31 @@ fun PhotoViewerScreen(
         }
     }
 
-    // ── Add to Album sheet ────────────────────────────────────────────────────────
+    // ── Add to album ──────────────────────────────────────────────────────────────
+    // The picker every multi-select uses, with the photo on screen as its selection. A tap on an album the
+    // photo is already in takes it out through the viewer, so the details sheet follows at once.
     if (showAddToAlbumSheet) {
-        val settledItem = items.getOrNull(pagerState.settledPage)
-        val currentPhotoAlbumIds by viewModel.currentPhotoAlbumIds.collectAsStateWithLifecycle()
-        val hasCloud = settledItem is GalleryItem.Synced || settledItem is GalleryItem.CloudOnly
-        // Refresh membership for the current photo every time the sheet opens — fast on cache
-        // hit (20-min TTL in AlbumService) and self-heals if the user removed the photo from an
-        // album on Drive web between sheet opens.
-        LaunchedEffect(showAddToAlbumSheet, settledItem) {
-            if (settledItem != null && hasCloud) viewModel.loadCurrentPhotoAlbumIds(settledItem)
+        items.getOrNull(pagerState.settledPage)?.let { settledItem ->
+            eu.akoos.photos.presentation.gallery.GalleryAddToAlbumDialog(
+                selectedItems = remember(settledItem) { setOf(settledItem) },
+                cloudAlbums = remember(albums) { albums.filter { it.canAddPhotos } },
+                onCreateNew = {
+                    newAlbumForPhoto = settledItem
+                    showAddToAlbumSheet = false
+                },
+                onCloudAlbumSelected = { album ->
+                    showAddToAlbumSheet = false
+                    viewModel.addToAlbum(album.linkId, settledItem)
+                },
+                onCloudAlbumRemove = { album ->
+                    if (!isAddingToAlbum) viewModel.removeFromAlbum(album.linkId, settledItem)
+                },
+                onDismiss = { showAddToAlbumSheet = false },
+            )
         }
-        AddToAlbumSheet(
-            sheetState = addToAlbumSheetState,
-            cloudAlbums = albums,
-            currentPhotoAlbumIds = currentPhotoAlbumIds,
-            onDismiss = { showAddToAlbumSheet = false },
-            onCreateNew = {
-                newAlbumForPhoto = settledItem
-                showAddToAlbumSheet = false
-            },
-            onCloudAlbumPicked = { albumLinkId ->
-                if (settledItem != null) {
-                    // Tap-to-remove when the photo is already in this album, otherwise add.
-                    if (albumLinkId in currentPhotoAlbumIds) {
-                        viewModel.removeFromAlbum(albumLinkId, settledItem)
-                    } else {
-                        viewModel.addToAlbum(albumLinkId, settledItem)
-                    }
-                }
-                showAddToAlbumSheet = false
-            },
-        )
     }
 
-    // New album from the add-to-album sheet: create it and drop the photo in (same dialog the
+    // New album from the add-to-album picker: create it and drop the photo in (same dialog the
     // gallery uses).
     newAlbumForPhoto?.let { photo ->
         eu.akoos.photos.presentation.gallery.GalleryNewAlbumDialog(
@@ -2719,11 +3597,10 @@ fun PhotoViewerScreen(
         )
     }
 
-    // ── Move to folder host (logged-out, single on-device photo) ──────────────────
+    // ── Move to folder host (single on-device photo) ──────────────────
     // The picker, the new-folder name dialog, the write-consent launcher a foreign-file move needs
-    // and the completion snackbar, all device-only. Mounts only while logged out and the settled
-    // photo has a device file, so a signed-in viewer subscribes none of it and relocates that one
-    // photo's uri.
+    // and the completion snackbar. Mounts only while the settled photo has a device file, and
+    // relocates that one photo's uri.
     run {
         val settledItem = items.getOrNull(pagerState.settledPage)
         val currentUri = when (settledItem) {
@@ -2731,7 +3608,7 @@ fun PhotoViewerScreen(
             is GalleryItem.Synced    -> settledItem.local.uri
             else -> null
         }
-        if (!isSignedIn && currentUri != null) {
+        if (currentUri != null) {
             val moveTargetFolders by viewModel.moveTargetFolders.collectAsStateWithLifecycle()
             val pendingMoveIntent by viewModel.pendingMoveIntent.collectAsStateWithLifecycle()
             MoveToFolderHost(
@@ -2806,6 +3683,7 @@ fun PhotoViewerScreen(
                 }
             },
             onRemoveLink = { viewModel.revokePublicLink() },
+            onSetExpiry = { viewModel.setLinkExpiry(it) },
             onSetPassword = { password ->
                 viewModel.setLinkPassword(password)
                 // Confirm the change; a failure still surfaces in the sheet's Error state.
@@ -2820,7 +3698,7 @@ fun PhotoViewerScreen(
         val item = items.getOrNull(pagerState.settledPage)
         if (item != null) {
             val deleteSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet(
+            AppModalSheet(
                 onDismissRequest = { showDeleteSheet = false },
                 sheetState = deleteSheetState,
                 containerColor = SheetBg,
@@ -2849,26 +3727,41 @@ fun PhotoViewerScreen(
         }
     }
 
-    // ── Name a single Unsorted face tapped in the tags overlay ─────────────────
-    // A leftover face has no person page to open, so naming happens here: type a name and this one face
-    // becomes (or joins) that person, lifting it out of the Unsorted pile.
-    if (faceToName != null) {
-        val settledItem = items.getOrNull(pagerState.settledPage)
-        val fid = faceToName
-        EditFieldSheet(
-            title = stringResource(R.string.person_add_name),
-            hint = stringResource(R.string.person_rename_hint),
-            initialValue = "",
-            singleLine = true,
-            confirmLabel = stringResource(R.string.person_add_name),
-            onDismiss = { faceToName = null },
-            onSave = { name ->
-                if (fid != null && settledItem != null) viewModel.nameFace(settledItem, fid, name)
+    notPersonFace?.let { face ->
+        val faceName = face.name.orEmpty()
+        ConfirmDialog(
+            title = stringResource(R.string.viewer_not_person_title, faceName),
+            message = stringResource(R.string.viewer_not_person_body, faceName),
+            confirmLabel = stringResource(R.string.viewer_not_person_confirm, faceName),
+            dismissLabel = stringResource(R.string.cancel),
+            destructive = true,
+            onConfirm = {
+                items.getOrNull(pagerState.settledPage)?.let { viewModel.markFaceNotThisPerson(it, face) }
+                notPersonFace = null
             },
-            canConfirm = { it.isNotBlank() },
+            onDismiss = { notPersonFace = null },
+        )
+    }
+
+    // ── Name a nameless face tapped in the tags overlay or the People box ──────
+    // A single Unsorted face goes to a picked or typed person; an unnamed group takes a name or joins
+    // someone. Once done, the settled photo's people are read again so its tags and pills show the name.
+    nameOrMergeSubject?.let { subject ->
+        NameOrMergeSheet(
+            subject = subject,
+            onDismiss = { nameOrMergeSubject = null },
+            onOpenGroup = { personId ->
+                facesMode = false
+                onOpenPerson(personId)
+            },
+            onDone = { _ -> items.getOrNull(pagerState.settledPage)?.let { viewModel.loadPeopleInPhoto(it) } },
         )
     }
 }
+
+/** The photo the deep zoom may read: the original on the device or the downloaded one, never the thumbnail. */
+private fun PhotoViewerViewModel.ViewerState.ShowImage.deepZoomSource(): Uri? =
+    (model as? Uri)?.takeIf { isFullRes || it.scheme == "content" }
 
 /**
  * True when this decoded drawable is a bitmap carrying an Ultra HDR gain map. Reads the result Coil
@@ -2895,5 +3788,73 @@ private fun HdrWindowColorMode(enabled: Boolean) {
             if (enabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
         android.util.Log.d(ULTRA_HDR_TAG, "window color mode hdr=$enabled")
         onDispose { window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
+    }
+}
+
+/** Said over the preview when the photo's own file cannot be drawn here, so the blurry preview is not taken for the photo. */
+@Composable
+private fun FullSizeUnavailableNotice(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .height(44.dp)
+            .pillSurface(PillBgOpaque, infoPillShape, border = PillBorder)
+            .padding(start = 8.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp).clip(CircleShape).background(Accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            stringResource(R.string.viewer_full_size_unavailable),
+            color = FgPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Hides the status and navigation bars while immersive browsing is on, and brings them back with
+ * the chrome. A swipe from the edge still flashes the bars briefly; icons stay light over the
+ * pitch-black page. Leaving the viewer always restores the bars.
+ *
+ * Applied in a [SideEffect] so it wins over MainActivity's theme-driven bar-icon contrast on the
+ * same frame.
+ */
+@Composable
+private fun ViewerImmersiveSystemUi(immersive: Boolean, themeBackground: Color) {
+    val view = LocalView.current
+    val restoreLightIcons = themeBackground.luminance() > 0.5f
+    val currentRestoreLightIcons by rememberUpdatedState(restoreLightIcons)
+    SideEffect {
+        val window = view.context.findActivity()?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (immersive) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.isAppearanceLightStatusBars = restoreLightIcons
+            controller.isAppearanceLightNavigationBars = restoreLightIcons
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(view) {
+        onDispose {
+            val window = view.context.findActivity()?.window ?: return@onDispose
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = currentRestoreLightIcons
+            controller.isAppearanceLightNavigationBars = currentRestoreLightIcons
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 }

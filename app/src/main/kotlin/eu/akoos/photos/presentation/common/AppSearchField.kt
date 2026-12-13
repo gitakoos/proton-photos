@@ -22,8 +22,10 @@
 
 package eu.akoos.photos.presentation.common
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +35,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -51,12 +57,21 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.gallery.PILL_FADE_MS
 import eu.akoos.photos.presentation.theme.AppColors
 
 /**
@@ -78,6 +93,14 @@ internal fun AppSearchField(
     iconSize: Dp = 20.dp,
     textSize: TextUnit = TextUnit.Unspecified,
     onFocusChanged: (Boolean) -> Unit = {},
+    // A field whose keyboard key does something (a picker committing the typed name) passes its own.
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    // True while something besides the text narrows the results (shown as pills beneath the field), which
+    // turns the border to the accent colour like typed text does.
+    filtered: Boolean = false,
+    // What Backspace does on an empty field, such as taking the last pill away.
+    onBackspaceWhenEmpty: (() -> Unit)? = null,
 ) {
     val colors = AppColors.current
     val focusRequester = remember { FocusRequester() }
@@ -90,12 +113,11 @@ internal fun AppSearchField(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) { focusRequester.requestFocus() }
-            .clip(RoundedCornerShape(14.dp))
-            .background(background)
-            .border(
-                1.dp,
-                if (query.isNotEmpty()) colors.accent else colors.line,
+            // Glass over the page where the host provides a backdrop, the plain fill elsewhere.
+            .pillSurface(
+                background,
                 RoundedCornerShape(14.dp),
+                border = if (query.isNotEmpty() || filtered) colors.accent else colors.line,
             )
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -117,10 +139,22 @@ internal fun AppSearchField(
                 singleLine = true,
                 textStyle = TextStyle(color = colors.fgPrimary, fontSize = textSize),
                 cursorBrush = SolidColor(colors.accent),
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
-                    .onFocusChanged { onFocusChanged(it.isFocused) },
+                    .onFocusChanged { onFocusChanged(it.isFocused) }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace &&
+                            query.isEmpty() && onBackspaceWhenEmpty != null
+                        ) {
+                            onBackspaceWhenEmpty()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
         }
         if (query.isNotEmpty()) {
@@ -139,5 +173,76 @@ internal fun AppSearchField(
                 )
             }
         }
+    }
+}
+
+/** One thing that narrows a search, shown as a pill beneath the field: its [label] and what removes it. */
+internal data class SearchFieldTerm(
+    val label: String,
+    val removeDescription: String? = null,
+    // A mark in front of the label, such as a label pill's tag.
+    val icon: ImageVector? = null,
+    val onRemove: () -> Unit,
+)
+
+/** What narrows a search, as a sideways-scrolling row of [SearchTermPill]s beneath the field; nothing at all
+ *  while there is none, so the header does not grow. */
+@Composable
+internal fun SearchTermRow(terms: List<SearchFieldTerm>, modifier: Modifier = Modifier) {
+    if (terms.isEmpty()) return
+    val keys = termKeys(terms)
+    // A pill fades in or out while the others glide aside, like the timeline's filter pill.
+    LazyRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(terms, key = { index, _ -> keys[index] }) { _, term ->
+            SearchTermPill(
+                term,
+                large = true,
+                modifier = Modifier.animateItem(
+                    fadeInSpec = tween(PILL_FADE_MS),
+                    placementSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                    fadeOutSpec = tween(PILL_FADE_MS),
+                ),
+            )
+        }
+    }
+}
+
+/** A stable key per pill; a scope and a label may share a name, so a repeat gets its count. */
+private fun termKeys(terms: List<SearchFieldTerm>): List<String> {
+    val seen = HashMap<String, Int>()
+    return terms.map { term ->
+        val base = (if (term.icon != null) "i:" else "t:") + term.label
+        val n = seen.merge(base, 1, Int::plus) ?: 1
+        if (n == 1) base else "$base#$n"
+    }
+}
+
+/** A [SearchFieldTerm] as a pill; a tap anywhere on it removes it. Shared with the Add labels field. */
+@Composable
+internal fun SearchTermPill(term: SearchFieldTerm, modifier: Modifier = Modifier, large: Boolean = false) {
+    val colors = AppColors.current
+    Row(
+        modifier = modifier
+            .height(if (large) 34.dp else 24.dp)
+            .clip(RoundedCornerShape(if (large) 14.dp else 8.dp))
+            .background(
+                if (large) colors.accent.copy(alpha = 0.18f).compositeOver(colors.bg0)
+                else colors.accent.copy(alpha = 0.18f),
+            )
+            .clickable { term.onRemove() }
+            .padding(start = if (large) 12.dp else 8.dp, end = if (large) 8.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (large) 4.dp else 2.dp),
+    ) {
+        term.icon?.let { Icon(it, contentDescription = null, tint = colors.accent, modifier = Modifier.size(if (large) 15.dp else 11.dp)) }
+        Text(term.label, color = colors.accent, fontSize = if (large) 14.sp else 11.sp, maxLines = 1)
+        Icon(
+            Icons.Filled.Close, contentDescription = term.removeDescription, tint = colors.accent,
+            modifier = Modifier.size(if (large) 16.dp else 12.dp),
+        )
     }
 }

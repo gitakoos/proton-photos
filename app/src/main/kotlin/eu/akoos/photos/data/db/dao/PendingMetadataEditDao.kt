@@ -55,6 +55,24 @@ interface PendingMetadataEditDao {
     @Query("DELETE FROM pending_metadata_edit")
     suspend fun clear()
 
+    /** The cancel path: drop the edits queued up to [enqueuedUpTo] whose corrected copy was never
+     *  uploaded. A row with a recorded copy stays, so the drain can finish it instead of leaving the
+     *  original and its copy both in Drive; a batch queued after the cancel is left alone. */
+    @Query("DELETE FROM pending_metadata_edit WHERE newLinkId IS NULL AND enqueuedAt <= :enqueuedUpTo")
+    suspend fun clearNotStarted(enqueuedUpTo: Long)
+
+    @Query("SELECT COUNT(*) FROM pending_metadata_edit")
+    suspend fun count(): Int
+
+    /** Whether a date or place edit of [linkId] is waiting, so another replacement of it holds back. */
+    @Query("SELECT EXISTS(SELECT 1 FROM pending_metadata_edit WHERE linkId = :linkId)")
+    suspend fun has(linkId: String): Boolean
+
+    /** Points a waiting edit of [oldLinkId] at [newLinkId], the copy that replaced the photo meanwhile, so
+     *  the edit lands on the photo the user sees. An edit already uploading a copy of its own is left. */
+    @Query("UPDATE OR IGNORE pending_metadata_edit SET linkId = :newLinkId WHERE linkId = :oldLinkId AND newLinkId IS NULL")
+    suspend fun retarget(oldLinkId: String, newLinkId: String)
+
     /** Live count of pending edits, so a progress surface can show the outstanding backlog. */
     @Query("SELECT COUNT(*) FROM pending_metadata_edit")
     fun observeCount(): Flow<Int>

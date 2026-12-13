@@ -24,6 +24,8 @@ package eu.akoos.photos.presentation.settings
 
 import androidx.annotation.StringRes
 import eu.akoos.photos.domain.entity.UploadCompressionTier
+import eu.akoos.photos.domain.entity.compression.EncoderCapabilities
+import eu.akoos.photos.domain.entity.compression.VideoCodecChoice
 
 data class SettingsUiState(
     val autoSync: Boolean = true,
@@ -68,6 +70,9 @@ data class SettingsUiState(
     /** When true, dark mode forces base surfaces to true black for OLED panels. Off by default;
      *  has no effect in light mode. */
     val amoledBlack: Boolean = false,
+    /** Frosted pills over the gallery and the viewer. Off by default. */
+    val liquidGlass: Boolean = false,
+    val seasonalLogo: Boolean = true,
     /** Tint the green "backed up" cloud badges with the palette accent instead of green. Off by default. */
     val tintCloudWithAccent: Boolean = false,
     /** Animate GIFs in the timeline, album, and device-folder grids. Off shows a still first frame. */
@@ -133,9 +138,12 @@ data class SettingsUiState(
      *  say so and the feature stays off. */
     val semanticModelDownloadFailed: Boolean = false,
     /** Running byte count of the semantic-search model download in flight, measured against
-     *  [eu.akoos.photos.data.semantic.SemanticModelAssets.TOTAL_DOWNLOAD_BYTES], so the row shows a real
-     *  bar rather than an open-ended spinner. Reset to 0 whenever a download starts or ends. */
+     *  [semanticModelDownloadBytes], so the row shows a real bar rather than an open-ended spinner. Reset
+     *  to 0 whenever a download starts or ends. */
     val semanticModelDownloadProgress: Long = 0L,
+    /** What the semantic-search model download has to fetch: only the models not yet on the device, so
+     *  the drawer and the bar leave out a text model that content search already brought. */
+    val semanticModelDownloadBytes: Long = eu.akoos.photos.data.semantic.SemanticModelAssets.TOTAL_DOWNLOAD_BYTES,
     /** Whether Wi-Fi was connected when the semantic-search model download drawer was raised. Off means
      *  the drawer states the download will use mobile data, so a large fetch is never pulled silently over
      *  a metered link. */
@@ -176,11 +184,16 @@ data class SettingsUiState(
      *  confirmation waits on it, so the number it names is the settled one rather than a zero that
      *  changes a moment after the user has read it. */
     val vaultedCountSettled: Boolean = false,
+    /** Whether the automatic Drive backup is on, so a sign-out says the faces come back rather than that they are gone. */
+    val sharedBackupOn: Boolean = false,
     /** Numbers-only picture of the vault for the shared diagnostics: index, blobs on disk, the two
      *  directions those can disagree in, pairings, pending hides, folders and size. Refreshed when the
      *  diagnostics chooser opens, since the vault classes are injected singletons the screen itself
      *  cannot reach. Blank until then, which leaves the section out of the bundle. */
     val vaultDiagnostics: String = "",
+    /** The signed-in account's cloud photo and map place counts for the shared diagnostics, refreshed with
+     *  [vaultDiagnostics]. Blank for a guest or before the chooser opens, which leaves the section out. */
+    val mapDiagnostics: String = "",
     val language: String = "system",
     // Metadata stripping. Defaults match the engine readers (which use `?: false`) so the toggles
     // never render ON for a frame while the upload pipeline actually treats them as OFF.
@@ -192,11 +205,16 @@ data class SettingsUiState(
      *  Drive. Separate opt-in from [compressOnUpload]. The on-device original is never modified. Off
      *  by default. */
     val compressVideosOnUpload: Boolean = false,
+    /** When true, Ultra HDR photos are compressed too, which drops their HDR. See [compressOnUpload]. */
+    val compressHdrPhotos: Boolean = false,
     /** Which quality tier the PHOTO upload compression uses when [compressOnUpload] is on. */
     val compressTier: UploadCompressionTier = UploadCompressionTier.BALANCED,
     /** Which quality tier the VIDEO upload compression uses when [compressVideosOnUpload] is on, the
      *  video-only counterpart of [compressTier]. Reuses the same [labelRes] / [descRes] mapping. */
     val compressTierVideo: UploadCompressionTier = UploadCompressionTier.BALANCED,
+    val videoCodec: VideoCodecChoice = VideoCodecChoice.AVC,
+    /** This device's video encoders, for the codec chips; null until the one-off scan finishes. */
+    val encoderCapabilities: EncoderCapabilities? = null,
     val mirrorStripToLocal: Boolean = false,
     /** When true, the lighter re-encode also overwrites the on-device original (all-files access
      *  required), so the local file matches the compressed upload. Persisted only for now. */
@@ -219,6 +237,8 @@ data class SettingsUiState(
     val stripShareAuthorship: Boolean = false,
     // App lock
     val appLockEnabled: Boolean = false,
+    /** Whether the optional vault password is set. */
+    val vaultPasswordSet: Boolean = false,
     /** Lock-on-return timeout in seconds. 0 = immediate; common picks: 5 / 10 / 30 / 60 / 300. */
     val appLockTimeoutSeconds: Int = 0,
     /** Privacy opt-in: wipe `cacheDir/fullres/` on every process backgrounding. Off by
@@ -260,6 +280,10 @@ data class SettingsUiState(
     val uploadDoneCount: Int = 0,
     /** Total files in the current batch (0 when idle). */
     val uploadTotalCount: Int = 0,
+    /** Files of the current batch that failed. They count toward [uploadDoneCount] too. */
+    val uploadFailedCount: Int = 0,
+    /** The batch's done share over every phase of every file, weighted by size; null when no batch reported one. */
+    val uploadBatchFraction: Float? = null,
     /** Per-file status feed for the expandable list. Most recent activity last. */
     val uploadEvents: List<UploadEvent> = emptyList(),
     /** Running bytes-per-second for the current batch. Null when no batch is active
@@ -288,9 +312,25 @@ data class UploadEvent(
     /** Live plaintext bytes processed for THIS file's current phase (encrypt or upload); 0
      *  outside those phases. Drives the per-photo progress bar in the Activity monitor. */
     val doneBytes: Long = 0L,
+    /** [UploadEventStatus.Compressing] only: see [eu.akoos.photos.domain.usecase.UploadProgress]. */
+    val compressFraction: Float = 0f,
+    val compressCodecMime: String? = null,
+    val compressSpeedX: Float? = null,
 )
 
-enum class UploadEventStatus { Uploading, Queued, Encrypting, Done, Failed }
+enum class UploadEventStatus {
+    Uploading, Queued, Compressing, Encrypting, Done, Failed;
+
+    /** Being compressed, encrypted or uploaded right now. */
+    val inFlight: Boolean get() = this == Uploading || this == Compressing || this == Encrypting
+}
+
+/** The bar's share: the batch's own weighted share while it runs, else the finished files. */
+internal fun uploadBatchFraction(done: Int, total: Int, batchFraction: Float?): Float {
+    if (total <= 0) return 0f
+    if (done >= total) return 1f
+    return (batchFraction ?: (done.toFloat() / total)).coerceIn(0f, 1f)
+}
 
 /**
  * Which Copy text model drawer the AI settings panel is showing, if any. [Download] asks to fetch the
@@ -350,14 +390,13 @@ enum class ThemePalette(val storageKey: String, val labelRes: Int) {
 
 /**
  * Top-level gallery tab the app opens on at start. [index] matches the pager page
- * (0 = Photos, 1 = Albums, 2 = Shared) so it maps straight to the saved [SettingsKeys.LANDING_TAB]
+ * (0 = Photos, 1 = Albums) so it maps straight to the saved [SettingsKeys.LANDING_TAB]
  * int and the [androidx.compose.foundation.pager.PagerState] without a lookup table. Labels reuse
  * the existing gallery tab strings.
  */
 enum class LandingTab(val index: Int, val labelRes: Int) {
     Photos(0, eu.akoos.photos.R.string.gallery_tab_photos),
-    Albums(1, eu.akoos.photos.R.string.gallery_tab_albums),
-    Shared(2, eu.akoos.photos.R.string.gallery_tab_shared);
+    Albums(1, eu.akoos.photos.R.string.gallery_tab_albums);
 
     companion object {
         fun fromIndex(index: Int?): LandingTab = entries.firstOrNull { it.index == index } ?: Photos
@@ -369,9 +408,9 @@ enum class LandingTab(val index: Int, val labelRes: Int) {
 @get:StringRes
 val UploadCompressionTier.labelRes: Int
     get() = when (this) {
-        UploadCompressionTier.LIGHT -> eu.akoos.photos.R.string.settings_compress_tier_light
-        UploadCompressionTier.BALANCED -> eu.akoos.photos.R.string.settings_compress_tier_balanced
-        UploadCompressionTier.SPACE_SAVER -> eu.akoos.photos.R.string.settings_compress_tier_space_saver
+        UploadCompressionTier.LIGHT -> eu.akoos.photos.R.string.compression_preset_high
+        UploadCompressionTier.BALANCED -> eu.akoos.photos.R.string.compression_preset_balanced
+        UploadCompressionTier.SPACE_SAVER -> eu.akoos.photos.R.string.compression_preset_small
     }
 
 /** One-line tradeoff description shown under an [UploadCompressionTier]'s picker label. */
@@ -381,6 +420,15 @@ val UploadCompressionTier.descRes: Int
         UploadCompressionTier.LIGHT -> eu.akoos.photos.R.string.settings_compress_tier_light_desc
         UploadCompressionTier.BALANCED -> eu.akoos.photos.R.string.settings_compress_tier_balanced_desc
         UploadCompressionTier.SPACE_SAVER -> eu.akoos.photos.R.string.settings_compress_tier_space_saver_desc
+    }
+
+/** The video counterpart of [descRes], which also names the resolution and frame-rate caps. */
+@get:StringRes
+val UploadCompressionTier.videoDescRes: Int
+    get() = when (this) {
+        UploadCompressionTier.LIGHT -> eu.akoos.photos.R.string.compression_preset_high_desc
+        UploadCompressionTier.BALANCED -> eu.akoos.photos.R.string.compression_preset_balanced_desc
+        UploadCompressionTier.SPACE_SAVER -> eu.akoos.photos.R.string.compression_preset_small_desc
     }
 
 /**

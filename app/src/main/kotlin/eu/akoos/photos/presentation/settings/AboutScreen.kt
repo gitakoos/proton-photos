@@ -54,15 +54,21 @@ import androidx.core.net.toUri
 import androidx.hilt.navigation.compose.hiltViewModel
 import eu.akoos.photos.BuildConfig
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.common.AppLogo
 import eu.akoos.photos.presentation.whatsnew.ThankYouViewModel
+import eu.akoos.photos.presentation.settings.components.NavRow
 import eu.akoos.photos.presentation.settings.components.RowDivider
 import eu.akoos.photos.presentation.settings.components.SectionLabel
+import eu.akoos.photos.presentation.settings.components.SettingsCard
 import eu.akoos.photos.presentation.settings.components.SettingsSubPageScaffold
 import eu.akoos.photos.presentation.theme.AppColors
 
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    onWhatsNewClick: () -> Unit = {},
+    onFaqClick: () -> Unit = {},
+    onCheckForUpdatesClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val colors = AppColors.current
@@ -86,6 +92,8 @@ fun AboutScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            AppLogo(plateSize = 56.dp)
+            Spacer(Modifier.height(12.dp))
             // Quoted "Proton" mirrors the sign-in screen — visual cue that this
             // is a third-party client even when seen out of context (e.g. a screenshot).
             Text(
@@ -117,6 +125,25 @@ fun AboutScreen(
                 color = colors.fgDim,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SettingsCard {
+            NavRow(
+                label = stringResource(R.string.whats_new_title),
+                onClick = onWhatsNewClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.faq_settings_entry),
+                onClick = onFaqClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.update_check_settings_row),
+                onClick = onCheckForUpdatesClick,
             )
         }
 
@@ -215,6 +242,13 @@ fun AboutScreen(
                 title = "Room",
                 subtitle = stringResource(R.string.about_lib_room),
                 onClick = { openUrl("https://developer.android.com/training/data-storage/room") },
+            )
+            RowDivider()
+            LinkRow(
+                colors = colors,
+                title = "SQLCipher",
+                subtitle = stringResource(R.string.about_lib_sqlcipher),
+                onClick = { openUrl("https://github.com/sqlcipher/sqlcipher-android") },
             )
             RowDivider()
             LinkRow(

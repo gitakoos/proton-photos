@@ -30,17 +30,21 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.datastore.preferences.core.edit
+import eu.akoos.photos.domain.usecase.UploadStatus
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -49,13 +53,14 @@ import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.albumMirrorFolders
+import eu.akoos.photos.data.preferences.putAlbumMirrorFolders
 import eu.akoos.photos.data.hidden.HiddenCloudPhotos
 import eu.akoos.photos.data.hidden.HiddenFolderProgress
 import eu.akoos.photos.data.hidden.HiddenFolderRecords
 import eu.akoos.photos.data.hidden.HiddenVaultDecisions
 import eu.akoos.photos.data.hidden.HiddenVaultDiagnostics
 import eu.akoos.photos.data.hidden.HiddenVaultJournal
-import eu.akoos.photos.data.hidden.HiddenVaultRecords
 import eu.akoos.photos.data.hidden.HiddenVaultRestorer
 import eu.akoos.photos.presentation.util.formatBytes
 import eu.akoos.photos.util.FolderCoverMap
@@ -64,16 +69,24 @@ import eu.akoos.photos.util.ProtonPhotosStorage
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.StripResult
 import eu.akoos.photos.util.stripForShareOrOriginal
+import eu.akoos.photos.presentation.albums.AlbumPhotoGrouping
 import eu.akoos.photos.presentation.albums.AlbumPhotoSortMode
+import eu.akoos.photos.presentation.albums.PhotoViewChoiceStore
+import eu.akoos.photos.presentation.albums.PhotoViewChoices
 import eu.akoos.photos.presentation.common.FavoriteActionState
+import eu.akoos.photos.presentation.common.AddToAlbumOutcome
 import eu.akoos.photos.presentation.common.addToAlbumOutcome
 import eu.akoos.photos.presentation.common.MoveToFolderController
 import eu.akoos.photos.presentation.common.MultiStripState
 import eu.akoos.photos.presentation.common.PhotoSortOrder
+import eu.akoos.photos.presentation.common.ArrangeSession
+import eu.akoos.photos.data.albumorder.AlbumOrderRepository
+import eu.akoos.photos.domain.usecase.PhotoArrangement
 import eu.akoos.photos.presentation.common.favoriteTurnsOn
 import eu.akoos.photos.presentation.common.StripOutcome
 import eu.akoos.photos.presentation.common.message
 import eu.akoos.photos.presentation.common.stripOutcome
+import eu.akoos.photos.presentation.common.shareOutcome
 import android.provider.MediaStore
 import android.os.Build
 import kotlinx.coroutines.withContext
@@ -92,6 +105,7 @@ import eu.akoos.photos.presentation.common.SelectionState
 import eu.akoos.photos.presentation.common.UndoController
 import eu.akoos.photos.presentation.common.buildDeleteUndoAction
 import eu.akoos.photos.presentation.common.buildHideUndoAction
+import eu.akoos.photos.presentation.common.toZipShareItem
 import eu.akoos.photos.presentation.common.withFavoriteSettled
 import eu.akoos.photos.presentation.viewer.PublicLinkState
 import eu.akoos.photos.R
@@ -116,9 +130,14 @@ class DeviceFolderDetailViewModel @Inject constructor(
     private val driveRepo: DrivePhotoRepository,
     private val publicLink: eu.akoos.photos.presentation.common.PublicLinkController,
     private val upload: eu.akoos.photos.domain.usecase.UploadPendingUseCase,
+    private val folderAlbumBackfill: eu.akoos.photos.domain.usecase.FolderAlbumBackfill,
     private val undoController: UndoController,
     private val favoriteWriter: eu.akoos.photos.presentation.common.FavoriteWriter,
     private val moveController: MoveToFolderController,
+    private val folderDelete: DeviceFolderDeleteController,
+    private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
+    private val albumOrder: AlbumOrderRepository,
+    private val vaultDriveCopies: eu.akoos.photos.data.hidden.HiddenVaultDriveCopies,
 ) : ViewModel() {
 
     private val _items = MutableStateFlow<List<GalleryItem>>(emptyList())
@@ -228,6 +247,9 @@ class DeviceFolderDetailViewModel @Inject constructor(
     /** The folder this screen is showing, as a flow so the per-folder preference states can key on it. */
     private val bucketName = MutableStateFlow("")
 
+    /** The folder's name as it is now: the one it was opened with until a rename moves it. */
+    val folderName: StateFlow<String> = bucketName.asStateFlow()
+
     /**
      * True where this screen was opened from the vault's card for the folder rather than from the
      * Albums grid's, which is what decides everything the two sides disagree on: the photo list, and
@@ -239,7 +261,9 @@ class DeviceFolderDetailViewModel @Inject constructor(
     private val openedFromVault = MutableStateFlow(false)
 
     /** True while this folder's photos also join a matching Drive album as they upload. */
-    val isMirroredAsAlbum: StateFlow<Boolean> = folderFlag(SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES)
+    val isMirroredAsAlbum: StateFlow<Boolean> = combine(context.settingsDataStore.data, bucketName) { prefs, name ->
+        name.isNotEmpty() && name in prefs.albumMirrorFolders()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** True while this folder is carved out of "Back up everything". */
     val isExcludedFromBackup: StateFlow<Boolean> = folderFlag(SettingsKeys.EXCLUDED_FOLDER_NAMES)
@@ -259,18 +283,93 @@ class DeviceFolderDetailViewModel @Inject constructor(
     /** Direction this folder lists its photos in, read straight from preferences so a change lands
      *  on the grid without a reload. Shares the album's type: the choice is the same two directions
      *  over the same capture time, and a second enum would fork the labels and icons with it. */
-    private val sortModeFlow = context.settingsDataStore.data
-        .map { AlbumPhotoSortMode.fromOrdinal(it[SettingsKeys.DEVICE_FOLDER_PHOTO_SORT_MODE]) }
+    private val sortModeFlow = combine(context.settingsDataStore.data, bucketName) { prefs, name ->
+        PhotoViewChoices.from(prefs).sortOfFolder(name)
+    }.distinctUntilChanged()
 
     /** The same value for the actions sheet, which only has to say which direction is ticked. */
     val sortMode: StateFlow<AlbumPhotoSortMode> = sortModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumPhotoSortMode.Default)
 
-    /** Persist a direction. Every folder shares the one choice, matching how the album stores its. */
+    /** Persist a direction for this folder alone. */
     fun setSortMode(mode: AlbumPhotoSortMode) {
-        viewModelScope.launch {
-            context.settingsDataStore.edit { it[SettingsKeys.DEVICE_FOLDER_PHOTO_SORT_MODE] = mode.ordinal }
+        val name = bucketName.value
+        viewModelScope.launch { PhotoViewChoiceStore.setFolderSort(context, name, mode) }
+    }
+
+    /** This folder's hand-made order, kept on this device only under the local user, whoever is signed in. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val arrangementFlow = bucketName
+        .flatMapLatest { name ->
+            albumOrder.observe(AlbumOrderRepository.LOCAL_USER, AlbumOrderRepository.folderKey(name))
+                .map { it.arrangement }
+                .catch { emit(emptyList()) }
         }
+        .distinctUntilChanged()
+
+    /** True once this folder has a hand-made order, so picking Custom shows it instead of opening arrange mode. */
+    val hasArrangement: StateFlow<Boolean> = arrangementFlow.map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _arrange = MutableStateFlow<ArrangeSession?>(null)
+    val arrange: StateFlow<ArrangeSession?> = _arrange.asStateFlow()
+
+    private val _arrangeSaved = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    val arrangeSaved: SharedFlow<Unit> = _arrangeSaved.asSharedFlow()
+
+    /** Opens arrange mode on the photos as they are shown now. */
+    fun startArrange() {
+        val shown = _items.value
+        if (shown.isEmpty()) return
+        clearSelection()
+        _arrange.value = ArrangeSession(shown.map(::arrangeKeyOf))
+    }
+
+    fun arrangeToggle(key: String) = _arrange.update { it?.toggled(key) }
+
+    fun arrangeReorder(order: List<String>) = _arrange.update { it?.reordered(order) }
+
+    fun arrangeMoveToStart() = _arrange.update { it?.movedToStart() }
+
+    fun arrangeMoveToEnd() = _arrange.update { it?.movedToEnd() }
+
+    fun arrangeMoveNextTo(target: String, after: Boolean) = _arrange.update { it?.movedNextTo(target, after) }
+
+    fun cancelArrange() {
+        _arrange.value = null
+    }
+
+    /** Keeps the arranged order for this folder and switches it to that order. */
+    fun finishArrange() {
+        val session = _arrange.value ?: return
+        val name = bucketName.value
+        _arrange.value = null
+        viewModelScope.launch {
+            val key = AlbumOrderRepository.folderKey(name)
+            val saved = runCatching {
+                val stored = albumOrder.arrangement(AlbumOrderRepository.LOCAL_USER, key)
+                val next = PhotoArrangement.forSave(stored, session.order)
+                albumOrder.saveCustom(AlbumOrderRepository.LOCAL_USER, key, next)
+                PhotoViewChoiceStore.setFolderSort(context, name, AlbumPhotoSortMode.Custom)
+            }.isSuccess
+            if (saved) _arrangeSaved.tryEmit(Unit)
+        }
+    }
+
+    /** The span of dates each header on this screen gathers. Held here rather than read by the
+     *  screen: back from the viewer, the grid restores its scroll as an item index, so from the first
+     *  frame the headers have to be the ones it was saved under. This value outlives that trip, where
+     *  a screen-level read would start again from the default. */
+    val grouping: StateFlow<AlbumPhotoGrouping> =
+        combine(context.settingsDataStore.data, bucketName) { prefs, name ->
+            PhotoViewChoices.from(prefs).groupingOfFolder(name)
+        }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumPhotoGrouping.Default)
+
+    /** Persist a grouping for this folder alone, the same way as [setSortMode]. */
+    fun setGrouping(grouping: AlbumPhotoGrouping) {
+        val name = bucketName.value
+        viewModelScope.launch { PhotoViewChoiceStore.setFolderGrouping(context, name, grouping) }
     }
 
     /** The photo this folder's cover is pinned to, or null while it follows the first photo of the
@@ -330,7 +429,14 @@ class DeviceFolderDetailViewModel @Inject constructor(
 
     /** Opt this folder in or out of also surfacing as a Drive album. */
     fun toggleMirrorAsAlbum() {
-        viewModelScope.launch { setFolderFlag(SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES, enable = null) }
+        val name = bucketName.value
+        if (name.isEmpty()) return
+        viewModelScope.launch {
+            val updated = context.settingsDataStore.edit { prefs ->
+                prefs.putAlbumMirrorFolders(prefs.albumMirrorFolders().flipped(name))
+            }
+            if (name in updated.albumMirrorFolders()) folderAlbumBackfill.onAlbumTurnedOn(name)
+        }
     }
 
     /** Carve this folder out of "Back up everything", or put it back in. */
@@ -424,6 +530,12 @@ class DeviceFolderDetailViewModel @Inject constructor(
     /** One-shot system-share intents emitted to the screen, which launches the chooser. */
     private val _shareIntent = MutableSharedFlow<android.content.Intent>(extraBufferCapacity = 1)
     val shareIntent: SharedFlow<android.content.Intent> = _shareIntent.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _favoriteFailure.tryEmit(it) },
+        onStarted = { selection.clear() },
+    )
 
     /** Why a hide refused to start, for the screen's snackbar. A hide that cannot fit on the volume,
      *  or cannot record what it is about to delete, has to say so rather than end in silence. */
@@ -460,7 +572,86 @@ class DeviceFolderDetailViewModel @Inject constructor(
         BackupProgress(done = done, total = target.size)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** The pending clearing of [_backupTarget]: armed when a back-up is asked for, replaced once the pipeline idles. */
+    private val backupTargetEnd = BackupTargetEnd(viewModelScope, _backupTarget)
+
+    val publicLinkState: StateFlow<PublicLinkState> = publicLink.state
+
+    /** One-shot system trash/delete consent intent for the screen's IntentSender launcher. */
+    private val _pendingDeleteIntent = MutableStateFlow<android.app.PendingIntent?>(null)
+    val pendingDeleteIntent: StateFlow<android.app.PendingIntent?> = _pendingDeleteIntent.asStateFlow()
+
+    /** True while a multi-select delete runs, so the screen can block the UI behind a progress drawer. */
+    private val _isDeleting = MutableStateFlow(false)
+    val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
+
+    /** Deferred cloud-delete work, held while the system trash dialog is up. */
+    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
+
+    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
+     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
+    private var pendingHidePrivateUris: List<String> = emptyList()
+
+    /** Existing device folders offered as move targets, kept warm for the picker. */
+    val moveTargetFolders = moveController.targetFolders(viewModelScope)
+
+    /** One-shot system write-consent request a foreign-file move needs; the screen's launcher drives it. */
+    val pendingMoveIntent = moveController.pendingMoveIntent
+
+    /** Destination folder of a completed move, for the host's snackbar. */
+    val moveConfirmation = moveController.moveConfirmation
+
+    /** Until when (elapsed realtime) an empty listing right after a rename keeps the photos already shown. */
+    @Volatile private var renameHoldUntil = 0L
+
+    /** One-shot confirmation for a completed folder rename, carrying the new name for the snackbar. */
+    private val _folderRenameConfirmation = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 1)
+    val folderRenameConfirmation: SharedFlow<String> = _folderRenameConfirmation.asSharedFlow()
+
+    /** The delete of this whole folder awaiting confirmation, or null when none is. */
+    val folderDeleteRequest: StateFlow<DeviceFolderDeleteRequest?> = folderDelete.request
+
+    /** True once a delete of this whole folder has landed, so the screen leaves a folder that is no
+     *  longer on the device rather than showing it empty. */
+    private val _folderDeleted = MutableStateFlow(false)
+    val folderDeleted: StateFlow<Boolean> = _folderDeleted.asStateFlow()
+
+    /** Whether the delete waiting on the system dialog is the whole folder's rather than a selection's. */
+    private var pendingFolderDelete = false
+
+    /** The client-side half of an in-flight hide, held so the Undo offered once the delete confirms
+     *  reverses the whole hide rather than only the photos that were vaulted. */
+    private var pendingHideCloudLinkIds: List<String> = emptyList()
+
+    /** How many device files that hide could not copy into the vault. Carried to whichever commit
+     *  path lands so the count is reported once the hide is actually done. */
+    private var pendingHideFailures = 0
+
+    /** The folder a running hide flagged as hidden, cleared once that hide has landed. Null when no
+     *  folder hide is in flight, which is every selection hide. */
+    private var pendingHideFolderName: String? = null
+
+    private val _multiStripState = MutableStateFlow<MultiStripState>(MultiStripState.Idle)
+    val multiStripState: StateFlow<MultiStripState> = _multiStripState.asStateFlow()
+
+    private val _pendingStripIntent = MutableStateFlow<android.app.PendingIntent?>(null)
+    val pendingStripIntent: StateFlow<android.app.PendingIntent?> = _pendingStripIntent.asStateFlow()
+
+    private var pendingStripConfig: MetadataStripConfig? = null
+    private var pendingStripUris: List<String> = emptyList()
+    private var pendingStripStripped = 0
+    private var pendingStripSkipped = 0
+    private var pendingStripFailed = 0
+
     init {
+        // The back-up can end without every queued photo reaching Synced (stopped from the notification or the
+        // Activity screen, a failed photo, a full Drive, no Wi-Fi), so the target is also cleared once the
+        // pipeline has been idle for a moment; a photo starting in between keeps it. A target set just now is
+        // left a longer while for the worker to start: the progress replays the idle event of the last run to a
+        // screen that has only just opened, and that must not count against a back-up asked for after it.
+        viewModelScope.launch {
+            upload.progress.collect { evt -> backupTargetEnd.onStatus(evt.status) }
+        }
         viewModelScope.launch { accountManager.getPrimaryUserId().collect { primaryUserId = it } }
         // Drop the progress bar once every queued photo has uploaded.
         viewModelScope.launch {
@@ -468,15 +659,6 @@ class DeviceFolderDetailViewModel @Inject constructor(
                 if (p != null && p.total > 0 && p.done >= p.total) _backupTarget.value = emptySet()
             }
         }
-    }
-
-    /** Stop an in-flight folder back-up and clear this screen's progress, while leaving scheduled
-     *  auto-backup armed. Cooperative: the photo in transit finishes and backs up, remaining queued
-     *  items are not started and stay pending for a later trigger. Never cancels the worker, so the
-     *  in-flight native crypto is never interrupted. */
-    fun cancelBackup() {
-        upload.requestStop()
-        _backupTarget.value = emptySet()
     }
 
     /**
@@ -492,15 +674,17 @@ class DeviceFolderDetailViewModel @Inject constructor(
             // The current bucket name rides the records so the filter below follows it: a rename
             // relocates the photos and repoints [bucketName], and this combine re-emits with the new
             // name so the same photos stay listed rather than the screen emptying under the old one.
-            val vaultFlow = combine(context.settingsDataStore.data, bucketName) { prefs, name ->
+            val vaultFlow = combine(
+                context.settingsDataStore.data,
+                bucketName,
+                vaultDriveCopies.observeConfirmedUris(),
+            ) { prefs, name, confirmedUris ->
                     VaultRecords(
                         bucketName = name,
                         vaultedUris = prefs[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet(),
                         sourceFolders = prefs[SettingsKeys.HIDDEN_URI_SOURCE_FOLDER_MAP] ?: emptySet(),
                         originalNames = prefs[SettingsKeys.HIDDEN_URI_ORIGINAL_NAME_MAP] ?: emptySet(),
-                        pairedUris = HiddenVaultRecords.pairedUris(
-                            prefs[SettingsKeys.HIDDEN_URI_CLOUD_ID_MAP] ?: emptySet(),
-                        ),
+                        pairedUris = confirmedUris,
                         isFolderHidden = name in (prefs[SettingsKeys.HIDDEN_FOLDER_NAMES] ?: emptySet()),
                     )
                 }
@@ -511,11 +695,14 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val itemsFlow = accountManager.getPrimaryUserId().flatMapLatest { userId ->
                 if (userId != null) getGalleryItems.invoke(userId) else getGalleryItems.invokeLocalOnly()
             }
+            // The folder is picked out of the whole library and sorted on every change to it, so that
+            // runs off the main thread; only the finished lists are set on it.
             combine(
                 itemsFlow,
                 vaultFlow,
                 sortModeFlow,
-            ) { all, vault, sort ->
+                arrangementFlow,
+            ) { all, vault, sort, arrangement ->
                 val visible = all.mapNotNull { item ->
                     val (uri, bucket) = when (item) {
                         is GalleryItem.LocalOnly -> item.local.uri to item.local.bucketName
@@ -529,19 +716,26 @@ class DeviceFolderDetailViewModel @Inject constructor(
                 // lookup per record for photos the screen does not list.
                 val showsVault = fromVault && vault.isFolderHidden
                 val vaulted = if (showsVault) vaultedItemsOf(vault.bucketName, vault) else emptyList()
-                // Ordered on captureTimeMs, the value the screen's month headers and the scrubber
+                // Ordered on captureTimeMs, the value the screen's date headers and the scrubber
                 // read. A synced photo's device DATE_TAKEN can differ from its Drive capture time —
                 // a downloaded file is dated at download — so ordering on the raw device date would
                 // file such a photo under a heading it sorts nowhere near.
-                val ordered = PhotoSortOrder.ordered(
-                    HiddenFolderRecords.folderPhotos(visible, vaulted, showsVault),
-                    newestFirst = sort == AlbumPhotoSortMode.NewestFirst,
-                )
+                val listed = HiddenFolderRecords.folderPhotos(visible, vaulted, showsVault)
+                val ordered = if (sort == AlbumPhotoSortMode.Custom) {
+                    PhotoArrangement.ordered(listed, arrangement, ::arrangeKeyOf) { it.captureTimeMs }
+                } else {
+                    PhotoSortOrder.ordered(listed, newestFirst = sort == AlbumPhotoSortMode.NewestFirst)
+                }
                 val vaultedUris = vaulted.mapTo(mutableSetOf()) { it.local.uri }
                 // Narrowed to what this screen lists, so the badge set stays the size of one folder
                 // rather than of the whole vault.
                 Triple(ordered, vaultedUris, vaultedUris intersect vault.pairedUris)
-            }.collect { (ordered, vaultedUris, pairedUris) ->
+            }.flowOn(Dispatchers.Default).collect { (ordered, vaultedUris, pairedUris) ->
+                // Right after a rename the device list still files the moved photos under the old name for a
+                // few seconds; the photos already shown stay until the new folder lists them.
+                val renaming = android.os.SystemClock.elapsedRealtime() < renameHoldUntil
+                if (ordered.isEmpty() && renaming && _items.value.isNotEmpty()) return@collect
+                if (ordered.isNotEmpty()) renameHoldUntil = 0L
                 _vaultedUris.value = vaultedUris
                 _pairedVaultUris.value = pairedUris
                 _items.value = ordered
@@ -599,11 +793,13 @@ class DeviceFolderDetailViewModel @Inject constructor(
     /** Replace the whole selection — used by the drag-select sweep, which sets the swept range each frame. */
     fun setSelectedUris(uris: Set<String>) = selection.set(uris)
 
-    /** Seed [albums] from the local album cache so the "Add to album" picker has options. */
+    /** Keep [albums] on the cached album rows, so the "Add to album" picker has options without a
+     *  network round-trip and follows an album made or refreshed anywhere in the app. */
     private fun loadAlbums() {
         viewModelScope.launch {
-            runCatching { driveRepo.loadAlbumsCached() }
-                .onSuccess { _albums.value = it }
+            driveRepo.observeAlbumsCached()
+                .catch { }
+                .collect { _albums.value = it }
         }
     }
 
@@ -614,14 +810,15 @@ class DeviceFolderDetailViewModel @Inject constructor(
      * A selection with nothing to add — every photo in it is in the vault, so none has a file to
      * upload — still reports, as (0, 0). The caller asked a question and gets an answer either way.
      */
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) {
-        val userId = primaryUserId ?: return onResult(0, 0)
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) {
+        val userId = primaryUserId ?: return onResult(0, 0, 0)
         val items = selectedGalleryItems()
-        if (items.isEmpty()) return onResult(0, 0)
+        if (items.isEmpty()) return onResult(0, 0, 0)
         viewModelScope.launch {
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
+            if (joined > 0) albumListEvents.notifyChanged()
             selection.clear()
-            onResult(joined, queued)
+            onResult(joined, queued, already)
         }
     }
 
@@ -632,34 +829,40 @@ class DeviceFolderDetailViewModel @Inject constructor(
      */
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) {
         val trimmed = ProtonPhotosStorage.sanitize(name)
-        if (trimmed.isEmpty()) return onResult(0, 0, context.getString(R.string.albums_name_empty))
-        val userId = primaryUserId ?: return onResult(0, 0, context.getString(R.string.viewer_not_signed_in))
+        if (trimmed.isEmpty()) return onResult(0, 0, 0, context.getString(R.string.albums_name_empty))
+        val userId = primaryUserId ?: return onResult(0, 0, 0, context.getString(R.string.viewer_not_signed_in))
         val items = selectedGalleryItems()
-        if (items.isEmpty()) return onResult(0, 0, null)
-        viewModelScope.launch {
+        if (items.isEmpty()) return onResult(0, 0, 0, null)
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val albumLinkId = try {
                 driveRepo.createDriveAlbum(userId, trimmed).linkId
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                onResult(0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
+                onResult(0, 0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
                 return@launch
             }
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
             selection.clear()
-            onResult(joined, queued, null)
+            onResult(joined, queued, already, null)
+            // Refreshing writes the new album into the cached list the picker and the Albums page
+            // read; the notice makes an open Albums page reload as well.
+            runCatching { driveRepo.loadAlbums(userId) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            albumListEvents.notifyChanged()
         }
     }
 
     /** The one add body both album routes share: cloud-backed photos join now, device-only ones are
-     *  queued to upload and join after. Returns (joined now, queued for after). */
+     *  queued to upload and join after. Returns (joined now, queued for after, already in the album). */
     private suspend fun addItemsToAlbum(
         userId: UserId,
         albumLinkId: String,
         items: List<GalleryItem>,
-    ): Pair<Int, Int> {
+    ): Triple<Int, Int, Int> {
         val cloudLinkIds = items.mapNotNull { item ->
             when (item) {
                 is GalleryItem.Synced    -> item.cloud.linkId
@@ -669,10 +872,13 @@ class DeviceFolderDetailViewModel @Inject constructor(
         }
         val localUris = items.mapNotNull { (it as? GalleryItem.LocalOnly)?.local?.uri }
 
-        val joined = if (cloudLinkIds.isNotEmpty()) {
+        val cloud = if (cloudLinkIds.isNotEmpty()) {
             val outcome = try {
                 val result = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                addToAlbumOutcome(cloudLinkIds.size, result.succeededLinkIds.size, result.failedLinkIds.size, threw = false)
+                addToAlbumOutcome(
+                    cloudLinkIds.size, result.newlyAdded, result.failedLinkIds.size, threw = false,
+                    already = result.alreadyLinkIds.size,
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -683,12 +889,12 @@ class DeviceFolderDetailViewModel @Inject constructor(
                     context.resources.getQuantityString(R.plurals.viewer_add_photos_failed, outcome.failed, outcome.failed),
                 )
             }
-            outcome.added
-        } else 0
+            outcome
+        } else AddToAlbumOutcome(added = 0, failed = 0)
         val queued = if (localUris.isNotEmpty()) {
             forceUploadLocalUris.queueForAlbum(userId, albumLinkId, localUris)
         } else 0
-        return joined to queued
+        return Triple(cloud.added, queued, cloud.already)
     }
 
     /** Outcome of an upload action, so the screen can word its snackbar. */
@@ -708,7 +914,10 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val toUpload = selected.filter { it !in syncedUris }
             val alreadyBackedUp = selected.size - toUpload.size
 
-            if (toUpload.isNotEmpty()) _backupTarget.value = toUpload.toSet()
+            if (toUpload.isNotEmpty()) {
+                _backupTarget.value = toUpload.toSet()
+                backupTargetEnd.arm(BACKUP_TARGET_START_MS)
+            }
             val queued = if (toUpload.isNotEmpty()) {
                 forceUploadLocalUris.forceUpload(userId, toUpload)
             } else 0
@@ -732,6 +941,13 @@ class DeviceFolderDetailViewModel @Inject constructor(
         selection.clear()
     }
 
+    /** Opens the Send as ZIP choice for the selected device photos; vaulted ones stay out, as they do for Send to another app. */
+    fun shareSelectedAsZip() {
+        val uriSet = selectedDeviceUris().toSet()
+        val items = _items.value.filter { localUriOf(it) in uriSet }
+        zipShare.offer(items.map { item -> item.toZipShareItem { error("no device copy") } })
+    }
+
     /** Share specific device photos (by local uri) to other apps — used by the per-cell long-press menu. */
     fun shareUris(uris: List<String>) {
         if (uris.isEmpty()) return
@@ -744,18 +960,22 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val parsed = items.mapNotNull { item ->
                 val local = localUriOf(item) ?: return@mapNotNull null
                 val (mime, name) = eu.akoos.photos.util.ShareIntentBuilder.shareMimeAndName(item)
-                stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig)
+                runCatching { stripForShareOrOriginal(context, android.net.Uri.parse(local), mime, name, stripConfig) }
+                    .onFailure { android.util.Log.w("DeviceFolderVM", "share resolve failed: ${it.message}") }
+                    .getOrNull()
             }
-            if (parsed.isEmpty()) return@launch
-            val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
-            _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            if (parsed.isNotEmpty()) {
+                val mime = eu.akoos.photos.util.ShareIntentBuilder.shareableMime(items)
+                _shareIntent.tryEmit(eu.akoos.photos.util.ShareIntentBuilder.buildSendIntent(context, parsed, mime))
+            }
+            shareOutcome(shared = parsed.size, failed = items.size - parsed.size).message()
+                ?.let { _favoriteFailure.tryEmit(it.resolve(context)) }
         }
     }
 
     // ── Public link for the single selected (local) photo — delegated to the shared
     // [PublicLinkController]. Device-folder photos are always local, so the manage sheet starts at
     // the "upload & create" step. ──────────────────────────────────────────────────────────────────
-    val publicLinkState: StateFlow<PublicLinkState> = publicLink.state
 
     fun singleSelectedLocalUri(): String? = selection.value.takeIf { it.size == 1 }?.first()
 
@@ -769,6 +989,8 @@ class DeviceFolderDetailViewModel @Inject constructor(
 
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
 
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
+
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 
     /**
@@ -778,7 +1000,10 @@ class DeviceFolderDetailViewModel @Inject constructor(
     fun backUpAll(asMirror: Boolean, onResult: (UploadOutcome) -> Unit) {
         val userId = primaryUserId ?: return
         viewModelScope.launch {
-            if (asMirror) setFolderFlag(SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES, enable = true)
+            if (asMirror) {
+                setFolderFlag(SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES, enable = true)
+                folderAlbumBackfill.onAlbumTurnedOn(bucketName.value)
+            }
             val syncedUris = _items.value
                 .filterIsInstance<GalleryItem.Synced>()
                 .map { it.local.uri }
@@ -787,26 +1012,14 @@ class DeviceFolderDetailViewModel @Inject constructor(
             val allLocal = _items.value.mapNotNull { localUriOf(it) } - _vaultedUris.value
             val toUpload = allLocal.filter { it !in syncedUris }
             val alreadyBackedUp = allLocal.size - toUpload.size
-            if (toUpload.isNotEmpty()) _backupTarget.value = toUpload.toSet()
+            if (toUpload.isNotEmpty()) {
+                _backupTarget.value = toUpload.toSet()
+                backupTargetEnd.arm(BACKUP_TARGET_START_MS)
+            }
             val queued = if (toUpload.isNotEmpty()) forceUploadLocalUris.forceUpload(userId, toUpload) else 0
             onResult(UploadOutcome(queued = queued, alreadyBackedUp = alreadyBackedUp))
         }
     }
-
-    /** One-shot system trash/delete consent intent for the screen's IntentSender launcher. */
-    private val _pendingDeleteIntent = MutableStateFlow<android.app.PendingIntent?>(null)
-    val pendingDeleteIntent: StateFlow<android.app.PendingIntent?> = _pendingDeleteIntent.asStateFlow()
-
-    /** True while a multi-select delete runs, so the screen can block the UI behind a progress drawer. */
-    private val _isDeleting = MutableStateFlow(false)
-    val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
-
-    /** Deferred cloud-delete work, held while the system trash dialog is up. */
-    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
-
-    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
-     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
-    private var pendingHidePrivateUris: List<String> = emptyList()
 
     /** The selected photos that still have a device file. A vaulted one is a copy in app-private
      *  storage with no MediaStore row, so there is nothing for a delete, a hide, an album add or a
@@ -824,15 +1037,6 @@ class DeviceFolderDetailViewModel @Inject constructor(
     // ── Move to a device folder / rename this folder (logged-out, device data only) ──────────────
     // Delegated to the shared [MoveToFolderController], the same relocation the timeline offers, so a
     // folder detail can send its selection into another DCIM folder or rename itself in place.
-
-    /** Existing device folders offered as move targets, kept warm for the picker. */
-    val moveTargetFolders = moveController.targetFolders(viewModelScope)
-
-    /** One-shot system write-consent request a foreign-file move needs; the screen's launcher drives it. */
-    val pendingMoveIntent = moveController.pendingMoveIntent
-
-    /** Destination folder of a completed move, for the host's snackbar. */
-    val moveConfirmation = moveController.moveConfirmation
 
     /** Move every selected device photo (device-only + synced, vaulted skipped) into [folderName]. */
     fun moveSelectedToFolder(folderName: String) {
@@ -852,14 +1056,11 @@ class DeviceFolderDetailViewModel @Inject constructor(
 
     fun clearPendingMove() = moveController.clearPending()
 
-    /** One-shot confirmation for a completed folder rename, carrying the new name for the snackbar. */
-    private val _folderRenameConfirmation = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 1)
-    val folderRenameConfirmation: SharedFlow<String> = _folderRenameConfirmation.asSharedFlow()
-
     /** Rename this folder by relocating its photos into [newName] under DCIM/. Repointing [bucketName]
      *  keeps the screen on the same photos as they follow into the renamed folder, with no nav-pop. */
     fun renameFolder(newName: String) {
         moveController.rename(viewModelScope, bucketName.value, newName) { renamed ->
+            renameHoldUntil = android.os.SystemClock.elapsedRealtime() + RENAME_HOLD_MS
             bucketName.value = renamed
             _folderRenameConfirmation.tryEmit(renamed)
         }
@@ -891,7 +1092,40 @@ class DeviceFolderDetailViewModel @Inject constructor(
      * Drive copy. On Android 11+ the local delete routes through the system trash dialog and defers the cloud delete.
      */
     fun deleteSelected(freeUpSpace: Boolean, deleteFromCloud: Boolean) {
-        val items = selectedGalleryItems()
+        deleteItems(selectedGalleryItems(), freeUpSpace, deleteFromCloud, wholeFolder = false)
+    }
+
+    /**
+     * Ask about deleting this folder with everything it holds on the device. The device side alone
+     * offers it: the vault's side of a folder has no device file to delete. Held off while a folder
+     * hide or restore runs, whose own delete would share the one system dialog this one waits on.
+     */
+    fun requestDeleteFolder() {
+        if (openedFromVault.value || folderVaultJob?.isActive == true) return
+        folderDelete.ask(viewModelScope, bucketName.value)
+    }
+
+    /** Drop the question. The folder is untouched. */
+    fun dismissDeleteFolderRequest() = folderDelete.dismiss()
+
+    /** Delete the photos the confirmation named, through the same body as a selection delete. Only
+     *  the device copies go: a backed-up photo keeps its Drive copy and becomes cloud-only. */
+    fun confirmDeleteFolder() {
+        val items = folderDelete.take() ?: return
+        deleteItems(items, freeUpSpace = true, deleteFromCloud = false, wholeFolder = true)
+    }
+
+    /**
+     * The one delete body the selection and the whole folder share, so both raise the same blocking
+     * sheet and the same system trash dialog and report a failure the same way. [wholeFolder] marks a
+     * delete of the folder itself, reported through [folderDeleted] once it lands.
+     */
+    private fun deleteItems(
+        items: List<GalleryItem>,
+        freeUpSpace: Boolean,
+        deleteFromCloud: Boolean,
+        wholeFolder: Boolean,
+    ) {
         if (items.isEmpty()) return
         viewModelScope.launch {
             // A local (device) delete needs no account; the use case only requires a signed-in user
@@ -903,15 +1137,28 @@ class DeviceFolderDetailViewModel @Inject constructor(
                     is DeletePhotoUseCase.Result.Success -> {
                         // No system-trash dialog was needed, so device copies were untouched or removed
                         // permanently (pre-R): only a cloud trash is reversible, localRecoverable = false.
-                        buildDeleteUndoAction(items, freeUpSpace, deleteFromCloud, hide = false, localRecoverable = false)
+                        buildDeleteUndoAction(
+                            result.landed(items), result.ranFreeUpSpace ?: freeUpSpace, result.ranDeleteFromCloud ?: deleteFromCloud,
+                            hide = false, localRecoverable = false,
+                        )
                             ?.let { undoController.offer(it) }
                         selection.clear()
+                        // A file Android 10 refused stays, and so does the folder that holds it.
+                        if (result.keptOnDevice.isNotEmpty()) {
+                            _hideFailure.tryEmit(context.getString(R.string.album_delete_photos_failed))
+                        } else if (wholeFolder) {
+                            _folderDeleted.value = true
+                        }
                     }
                     is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
                         pendingPermissionResult = result
+                        pendingFolderDelete = wholeFolder
                         _pendingDeleteIntent.value = result.pendingIntent
                     }
-                    is DeletePhotoUseCase.Result.CloudDeleteFailed -> Unit
+                    // Nothing was deleted: the request could not be built, or Drive refused before the
+                    // device was touched. Said the way the confirmed path below says it.
+                    is DeletePhotoUseCase.Result.CloudDeleteFailed ->
+                        _hideFailure.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
                 }
             } finally {
                 _isDeleting.value = false
@@ -1025,10 +1272,13 @@ class DeviceFolderDetailViewModel @Inject constructor(
         if (reportProgress) _folderVault.value = HiddenFolderProgress(0, vaultable.size, restoring = false)
         for (target in vaultable) {
             if (reportProgress && stopFolderVault.get()) break
+            // A sign-out refuses the journal below, so every further copy would only be dropped again.
+            if (hiddenVaultJournal.signingOut()) break
             val local = target.local
             val sourceFolder = hiddenStorage.sourceFolderFor(local.uri, local.bucketName)
             val privateUri = hiddenStorage.store(
                 local.uri, local.displayName, local.mimeType, captureTimeMs = target.captureTimeMs,
+                sourceFolder = sourceFolder, cloudLinkId = target.cloudLinkId,
             )
             if (privateUri != null) {
                 collected += HiddenVaultJournal.Entry(
@@ -1105,14 +1355,6 @@ class DeviceFolderDetailViewModel @Inject constructor(
         hiddenVaultJournal.confirm(uris)
     }
 
-    /** The client-side half of an in-flight hide, held so the Undo offered once the delete confirms
-     *  reverses the whole hide rather than only the photos that were vaulted. */
-    private var pendingHideCloudLinkIds: List<String> = emptyList()
-
-    /** How many device files that hide could not copy into the vault. Carried to whichever commit
-     *  path lands so the count is reported once the hide is actually done. */
-    private var pendingHideFailures = 0
-
     /** Say how many photos a landed hide left behind, and only then: a photo whose copy failed is
      *  still on the device, so a hide that reported plain success would contradict the grid. */
     private fun reportHideFailures() {
@@ -1128,10 +1370,6 @@ class DeviceFolderDetailViewModel @Inject constructor(
      *  everything journalled for them, and put the cloud-only half back in every listing. Those ids
      *  are written before the device half is even attempted, so leaving them set is what made a
      *  refused hide still take photos away. The originals are untouched. */
-    /** The folder a running hide flagged as hidden, cleared once that hide has landed. Null when no
-     *  folder hide is in flight, which is every selection hide. */
-    private var pendingHideFolderName: String? = null
-
     private fun rollbackPendingHide() {
         val uris = pendingHidePrivateUris
         val cloudIds = pendingHideCloudLinkIds
@@ -1156,72 +1394,94 @@ class DeviceFolderDetailViewModel @Inject constructor(
         val pending = pendingPermissionResult
         pendingPermissionResult = null
         _pendingDeleteIntent.value = null
+        val wholeFolder = pendingFolderDelete
+        pendingFolderDelete = false
         viewModelScope.launch {
-            if (pending != null) {
-                // A local (device) delete/hide finishes without an account; the use case guards its
-                // own cloud branch. run {} instead of an if-null so a guest's confirmed action commits.
-                val userId = accountManager.getPrimaryUserId().first()
-                run {
-                    // The refusal comes back as an answer rather than an exception, so it was
-                    // being dropped: the device file had gone, the Drive copy had not, and the
-                    // screen said nothing at all. The timeline surface already reports this.
-                    val cloudResult = deletePhotoUseCase.completeAfterPermissionGranted(
-                        userId = userId,
-                        cloudLinkIds = pending.cloudLinkIds,
-                        items = pending.itemsBeingDeleted,
-                        freeUpSpace = pending.freeUpSpace,
-                        hide = pending.hide,
-                    )
-                    if (cloudResult is DeletePhotoUseCase.Result.CloudDeleteFailed) {
-                        _hideFailure.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
-                    }
-                    if (pending.hide) {
-                        // Snapshot both halves before commitPendingHide() clears them, then offer Undo.
-                        val hideUris = pendingHidePrivateUris
-                        val hideCloudIds = pendingHideCloudLinkIds
-                        pendingHideCloudLinkIds = emptyList()
-                        commitPendingHide()
-                        buildHideUndoAction(hideUris, hideCloudIds)?.let { undoController.offer(it) }
-                        reportHideFailures()
-                    } else {
-                        // The system trash keeps the local files for ~30 days, so a confirmed delete is
-                        // reversible: localRecoverable = true.
-                        buildDeleteUndoAction(
-                            pending.itemsBeingDeleted,
-                            pending.freeUpSpace,
-                            deleteFromCloud = pending.cloudLinkIds.isNotEmpty(),
-                            hide = false,
-                            localRecoverable = true,
-                        )?.let { undoController.offer(it) }
+            if (pending == null) {
+                selection.clear()
+                if (wholeFolder) _folderDeleted.value = true
+                return@launch
+            }
+            // A local (device) delete/hide finishes without an account; the use case guards its
+            // own cloud branch, so a guest's confirmed action commits.
+            val userId = accountManager.getPrimaryUserId().first()
+            // The refusal comes back as an answer rather than an exception, so it was
+            // being dropped: the device file had gone, the Drive copy had not, and the
+            // screen said nothing at all. The timeline surface already reports this.
+            val result = deletePhotoUseCase.completeAfterPermissionGranted(userId, pending)
+            if (result is DeletePhotoUseCase.Result.NeedsMediaWritePermission) {
+                // The next chunk of a delete too large for one request, launched like the first.
+                pendingPermissionResult = result
+                pendingFolderDelete = wholeFolder
+                _pendingDeleteIntent.value = result.pendingIntent
+                return@launch
+            }
+            if (result is DeletePhotoUseCase.Result.CloudDeleteFailed) {
+                _hideFailure.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
+            }
+            val leftOnDevice = when (result) {
+                is DeletePhotoUseCase.Result.Success -> result.keptOnDevice.also {
+                    if (it.isNotEmpty() && !pending.hide) {
+                        _hideFailure.tryEmit(context.getString(R.string.album_delete_photos_failed))
                     }
                 }
+                // A failed Drive half ends the delete, so any later chunk was never asked about.
+                else -> pending.remaining
             }
-            selection.clear()
+            // The device copies went with the confirmed dialog, whatever Drive answered after it.
+            finishConfirmedDelete(pending, pending.confirmedItems, folderGone = wholeFolder && leftOnDevice.isEmpty())
         }
     }
 
+    /** Settle a delete or hide whose system dialog was confirmed, for the [carriedOut] items it took. */
+    private suspend fun finishConfirmedDelete(
+        pending: DeletePhotoUseCase.Result.NeedsMediaWritePermission,
+        carriedOut: List<GalleryItem>,
+        folderGone: Boolean,
+    ) {
+        if (pending.hide) {
+            // Snapshot both halves before commitPendingHide() clears them, then offer Undo. The
+            // commit returns any photo whose original is still on the device to view.
+            val hideUris = pendingHidePrivateUris
+            val hideCloudIds = pendingHideCloudLinkIds
+            pendingHideCloudLinkIds = emptyList()
+            commitPendingHide()
+            buildHideUndoAction(hideUris, hideCloudIds)?.let { undoController.offer(it) }
+            reportHideFailures()
+        } else {
+            // The system trash keeps the local files for ~30 days, so a confirmed delete is
+            // reversible: localRecoverable = true.
+            buildDeleteUndoAction(
+                carriedOut,
+                pending.freeUpSpace,
+                deleteFromCloud = pending.deleteFromCloud,
+                hide = false,
+                localRecoverable = true,
+            )?.let { undoController.offer(it) }
+        }
+        selection.clear()
+        if (folderGone) _folderDeleted.value = true
+    }
+
     /** User cancelled the system trash dialog — drop the deferred cloud work and any pending vault
-     *  copies. The originals are untouched, so the photos stay where the user already sees them. */
+     *  copies. The originals are untouched, so the photos stay where the user already sees them.
+     *  A later chunk of a large delete declined leaves the chunks before it carried out, so those
+     *  finish as a landed delete while the folder keeps the rest. */
     fun clearPendingDeleteIntent() {
+        val pending = pendingPermissionResult
         pendingPermissionResult = null
+        pendingFolderDelete = false
         _pendingDeleteIntent.value = null
+        if (pending != null && pending.done.isNotEmpty()) {
+            viewModelScope.launch { finishConfirmedDelete(pending, pending.done, folderGone = false) }
+            return
+        }
         rollbackPendingHide()
     }
 
     // ── Batch EXIF strip (+ Android 11+ write-permission handshake) ─────────────────────────────
     // Every folder item is a device file, so the whole selection is strippable (no cloud-only skip),
     // mirroring the timeline's More -> Strip metadata so the two look and behave the same.
-    private val _multiStripState = MutableStateFlow<MultiStripState>(MultiStripState.Idle)
-    val multiStripState: StateFlow<MultiStripState> = _multiStripState.asStateFlow()
-
-    private val _pendingStripIntent = MutableStateFlow<android.app.PendingIntent?>(null)
-    val pendingStripIntent: StateFlow<android.app.PendingIntent?> = _pendingStripIntent.asStateFlow()
-
-    private var pendingStripConfig: MetadataStripConfig? = null
-    private var pendingStripUris: List<String> = emptyList()
-    private var pendingStripStripped = 0
-    private var pendingStripSkipped = 0
-    private var pendingStripFailed = 0
 
     fun stripMetadataSelected(config: MetadataStripConfig) {
         val uris = selectedDeviceUris()
@@ -1319,4 +1579,59 @@ class DeviceFolderDetailViewModel @Inject constructor(
     fun resetMultiStripState() {
         _multiStripState.value = MultiStripState.Idle
     }
+}
+
+/** How long the pipeline must stay idle before a folder's back-up target is dropped. */
+internal const val BACKUP_TARGET_HOLD_MS = 12_000L
+
+/** How long a back-up just asked for may take to show its first photo before its target is dropped. */
+internal const val BACKUP_TARGET_START_MS = 90_000L
+
+/**
+ * Clears a folder page's back-up [target] once the back-up is over. The back-up can end without every queued
+ * photo reaching Synced (stopped from the notification or the Activity screen, a failed photo, a full Drive, no
+ * Wi-Fi), so the target is also cleared once the pipeline has been idle for [BACKUP_TARGET_HOLD_MS]; a photo
+ * starting in between keeps it. A target set just now is [arm]ed for longer, and an idle report does not cut
+ * that short: the progress replays the idle event of the last run to a screen that has only just opened.
+ */
+internal class BackupTargetEnd(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val target: MutableStateFlow<Set<String>>,
+) {
+    private var job: Job? = null
+
+    /** Clears the target after [afterMs] unless a photo starting cancels it first. */
+    fun arm(afterMs: Long) {
+        job?.cancel()
+        job = scope.launch {
+            delay(afterMs)
+            job = null
+            target.value = emptySet()
+        }
+    }
+
+    fun onStatus(status: UploadStatus) {
+        when (status) {
+            UploadStatus.Queued, UploadStatus.Compressing, UploadStatus.Encrypting,
+            UploadStatus.Uploading, UploadStatus.PreparingBackup -> {
+                job?.cancel()
+                job = null
+            }
+            UploadStatus.Idle, UploadStatus.StorageFull, UploadStatus.Failed, UploadStatus.WaitingForWifi,
+            UploadStatus.Cancelled -> {
+                if (job == null && target.value.isNotEmpty()) arm(BACKUP_TARGET_HOLD_MS)
+            }
+            UploadStatus.Done -> Unit
+        }
+    }
+}
+
+/** How long the folder screen holds its photos after a rename while the device list catches up. */
+private const val RENAME_HOLD_MS = 10_000L
+
+/** The key a folder photo holds its slot in a hand-made order by: its device file, or its link id for a cloud-only one. */
+internal fun arrangeKeyOf(item: GalleryItem): String = when (item) {
+    is GalleryItem.LocalOnly -> item.local.uri
+    is GalleryItem.Synced -> item.local.uri
+    is GalleryItem.CloudOnly -> item.cloud.linkId
 }

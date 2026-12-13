@@ -74,12 +74,96 @@ class FaceDataKeyingDbTest {
         )
         rekey = RekeyPhotoFacesUseCase(
             db.faceDao(), db.faceScanDao(), db.personCoverDao(),
-            db.personManualPhotoDao(), db.notPersonDao(), db,
+            db.personManualPhotoDao(), db.notPersonDao(), db.personDao(), db.clusterSummaryDao(), db,
         )
     }
 
     @After
     fun tearDown() = db.close()
+
+    @Test
+    fun `the device photos holding faces are listed for the backed-up re-key`() = runTest {
+        for (key in listOf("content://media/1", "content://media/2", "linkA")) {
+            db.faceDao().upsert(
+                FaceEntity(
+                    id = "$key#0", userId = "acct", photoKey = key,
+                    left = 0f, top = 0f, right = 1f, bottom = 1f, landmarks = "",
+                    embedding = ByteArray(0), personId = null, score = 0.9f,
+                ),
+            )
+        }
+        db.faceDao().upsert(
+            FaceEntity(
+                id = "content://media/9#0", userId = "other", photoKey = "content://media/9",
+                left = 0f, top = 0f, right = 1f, bottom = 1f, landmarks = "",
+                embedding = ByteArray(0), personId = null, score = 0.9f,
+            ),
+        )
+
+        assertEquals(setOf("content://media/1", "content://media/2"), db.faceDao().devicePhotoKeys("acct").toSet())
+    }
+
+    @Test
+    fun `a backed-up device photo pairs with its listed Drive key, a hidden, unsent or unlisted one does not`() {
+        fun row(uri: String, user: String, cloud: String?, status: eu.akoos.photos.domain.entity.SyncStatus) =
+            eu.akoos.photos.data.db.entity.SyncStateEntity(
+                localUri = uri, userId = user, cloudFileId = cloud, localHash = "", cloudHash = null, status = status,
+                lastSyncAttemptMs = 0, lastSyncSuccessMs = null, backedUpAtMs = null, sizeBytes = 0,
+            )
+        val synced = eu.akoos.photos.domain.entity.SyncStatus.SYNCED
+        val rows = listOf(
+            row("content://media/1", "acct", "linkA", synced),
+            row("content://media/2", "acct", null, eu.akoos.photos.domain.entity.SyncStatus.LOCAL_ONLY),
+            row("content://media/3", "acct", "linkC", eu.akoos.photos.domain.entity.SyncStatus.HIDDEN),
+            row("content://media/4", "other", "linkD", synced),
+            row("content://media/5", "acct", "", synced),
+            row("content://media/6", "acct", "linkF", synced),
+            row("content://media/7", "acct", "content://media/7", synced),
+            row("content://media/8", "acct", "linkH", eu.akoos.photos.domain.entity.SyncStatus.LOCAL_MODIFIED),
+        )
+        val listed = setOf("linkA", "linkC", "linkD", "content://media/7", "linkH")
+
+        assertEquals(listOf("content://media/1" to "linkA"), syncStateRekeyPairs("acct", rows, listed))
+    }
+
+    @Test
+    fun `a skipped marker keeps its flag through a re-key and still counts as scanned`() = runTest {
+        db.faceScanDao().upsert(listOf(FaceScanEntity("acct", "content://media/3", skipped = true)))
+
+        assertTrue(rekey.invoke("acct", "content://media/3", "linkC"))
+
+        assertEquals(listOf("linkC"), db.faceScanDao().scannedKeysForUser("acct"))
+        assertTrue(db.faceScanDao().markersAfter("acct", "", 10).single().skipped)
+
+        db.faceScanDao().clearForUser("acct")
+        assertTrue(db.faceScanDao().scannedKeysForUser("acct").isEmpty())
+    }
+
+    @Test
+    fun `the pairs are empty when nothing is listed, and a second run over the moved keys finds nothing`() {
+        fun row(uri: String, cloud: String) =
+            eu.akoos.photos.data.db.entity.SyncStateEntity(
+                localUri = uri, userId = "acct", cloudFileId = cloud, localHash = "", cloudHash = null,
+                status = eu.akoos.photos.domain.entity.SyncStatus.SYNCED, lastSyncAttemptMs = 0, lastSyncSuccessMs = null, backedUpAtMs = null, sizeBytes = 0,
+            )
+        val rows = listOf(row("content://media/1", "linkA"))
+
+        assertTrue(syncStateRekeyPairs("acct", rows, emptySet()).isEmpty())
+        val first = syncStateRekeyPairs("acct", rows, setOf("linkA"))
+        assertEquals(1, first.size)
+        val deviceKeysAfterMove = setOf<String>()
+        assertTrue(syncStateRekeyPairs("acct", rows.filter { it.localUri in deviceKeysAfterMove }, setOf("linkA")).isEmpty())
+    }
+
+    @Test
+    fun `the listing query names the listed links among those asked`() = runTest {
+        fun listing(id: String, user: String) = eu.akoos.photos.data.db.entity.PhotoListingEntity(
+            linkId = id, userId = user, shareId = "s", volumeId = "v", captureTime = 1L, displayName = "$id.jpg",
+            mimeType = "image/jpeg", sizeBytes = 1L, revisionId = "r",
+        )
+        db.photoListingDao().upsertAll(listOf(listing("linkA", "acct"), listing("linkB", "other")))
+        assertEquals(listOf("linkA"), db.photoListingDao().listedLinkIds("acct", listOf("linkA", "linkB", "linkC")))
+    }
 
     private suspend fun seedPerson(user: String, id: Long, name: String, photoKey: String) {
         db.personDao().upsert(PersonEntity(id = id, userId = user, displayName = name, faceCount = 1))
@@ -146,14 +230,41 @@ class FaceDataKeyingDbTest {
     }
 
     @Test
-    fun `backup re-key is a no-op when the cloud copy was already scanned`() = runTest {
+    fun `backup re-key merges into the cloud copy when it was already scanned`() = runTest {
         seedPerson("acct", 7L, "Bob", "content://media/2")
+        // The cloud copy holds its own face at the same place, scanned (a restored snapshot).
+        db.faceDao().upsert(
+            FaceEntity(
+                id = "linkB#0", userId = "acct", photoKey = "linkB",
+                left = 0f, top = 0f, right = 1f, bottom = 1f, landmarks = "",
+                embedding = ByteArray(0), personId = 7L, score = 0.8f, manualName = "Bob",
+            ),
+        )
         db.faceScanDao().upsert(listOf(FaceScanEntity("acct", "linkB")))
 
-        val moved = rekey.invoke("acct", "content://media/2", "linkB")
+        val merged = rekey.invoke("acct", "content://media/2", "linkB")
+
+        assertTrue(merged)
+        // One face is left for the photo, the cloud one, and nothing stays on the device key.
+        val faces = db.faceDao().observeFacesForUser("acct").first()
+        assertEquals(listOf("linkB#0"), faces.map { it.id })
+        assertEquals(7L, faces.single().personId)
+        assertEquals(listOf("linkB"), db.faceScanDao().scannedKeysForUser("acct"))
+        // The device face's "not Bob" mark never lands on a face confirmed as Bob.
+        assertTrue(db.notPersonDao().allForUser("acct").isEmpty())
+        assertEquals("linkB", db.personManualPhotoDao().allForUser("acct").single().photoKey)
+        assertEquals("linkB", db.personCoverDao().photoKeyForName("acct", "Bob"))
+        assertEquals("one photo, counted once", 1, db.personDao().personById(7L)!!.faceCount)
+    }
+
+    @Test
+    fun `backup re-key writes nothing when the fence refuses`() = runTest {
+        seedPerson("acct", 7L, "Bob", "content://media/2")
+
+        val moved = rekey.invoke("acct", "content://media/2", "linkB") { false }
 
         assertFalse(moved)
-        // The device face is left untouched (no collision onto the cloud copy).
-        assertEquals("content://media/2#0", db.faceDao().observeFacesForUser("acct").first().single { it.photoKey == "content://media/2" }.id)
+        assertEquals("content://media/2#0", db.faceDao().observeFacesForUser("acct").first().single().id)
+        assertEquals(listOf("content://media/2"), db.faceScanDao().scannedKeysForUser("acct"))
     }
 }

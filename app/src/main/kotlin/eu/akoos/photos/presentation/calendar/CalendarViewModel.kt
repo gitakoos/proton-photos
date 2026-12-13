@@ -25,6 +25,7 @@
 package eu.akoos.photos.presentation.calendar
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,9 +37,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import me.proton.core.accountmanager.domain.AccountManager
 import eu.akoos.photos.data.db.dao.DayMetaDao
 import eu.akoos.photos.data.db.entity.DayMetaEntity
@@ -85,10 +90,25 @@ class CalendarViewModel @Inject constructor(
      *  photos. Same DataStore key the gallery uses. */
     private val hiddenUrisFlow = context.settingsDataStore.data.map {
         it[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()
-    }
+    }.distinctUntilChanged()
 
     private val _uiState = MutableStateFlow(CalendarUiState())
     val uiState: StateFlow<CalendarUiState> = _uiState.asStateFlow()
+
+    /** The chosen layout, null until the stored choice has been read so the screen never opens on the wrong one. */
+    val layout: StateFlow<CalendarLayout?> = context.settingsDataStore.data
+        .map { CalendarLayout.fromStored(it[SettingsKeys.CALENDAR_LAYOUT]) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** The month looked at, kept across a layout switch, a rotation and a visit to a day; null opens each layout on its default. */
+    var focusedMonth: CalendarMonth? = null
+
+    fun setLayout(layout: CalendarLayout) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.CALENDAR_LAYOUT] = layout.stored }
+        }
+    }
 
     // Tracks the resolved primary userId so search queries don't have to re-await it.
     @Volatile private var primaryUserId: String? = null
@@ -133,6 +153,9 @@ class CalendarViewModel @Inject constructor(
                     // decrypt that lands after the grid built fills the tile. This is a cheap copy
                     // per day, not a rebuild of the grid.
                     .combine(thumbnailUrlStore.urls) { months, urls -> overlayCovers(months, urls) }
+                    // The month walk formats a date per photo, and the cover overlay runs on every
+                    // thumbnail that lands: both off the main thread, so a large library cannot stall it.
+                    .flowOn(Dispatchers.Default)
                     .collect { months ->
                         _uiState.update { it.copy(
                             isLoading = false,
@@ -216,7 +239,7 @@ class CalendarViewModel @Inject constructor(
 
     /**
      * Computes the flat list of [DayBucket]s matching [query] across:
-     *  - day-meta description text (case-insensitive contains),
+     *  - day-meta description text (case- and accent-insensitive contains),
      *  - the day's ISO date (e.g. "2024-05" or "2024-05-03"),
      *  - the day's localized month + year string (e.g. "may 2024", "march 5").
      *
@@ -227,8 +250,7 @@ class CalendarViewModel @Inject constructor(
         months: List<MonthBucket>,
         query: String,
     ): List<DayBucket> {
-        val needle = query.lowercase(Locale.getDefault())
-        val terms = needle.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val terms = calendarSearchTerms(query)
         if (terms.isEmpty()) return emptyList()
 
         // Pull EVERY DayMeta row so each annotated day's description is in the haystack below.
@@ -250,22 +272,19 @@ class CalendarViewModel @Inject constructor(
         for (month in months) {
             // Cheap per-month label that all of its day buckets can reuse.
             cal.set(month.year, month.month - 1, 1, 0, 0, 0)
-            val monthLabel = monthLabelFmt.format(cal.time).lowercase(Locale.getDefault())
+            val monthLabel = monthLabelFmt.format(cal.time)
 
             for ((dayNum, dayBucket) in month.days) {
                 cal.set(month.year, month.month - 1, dayNum, 0, 0, 0)
-                val dayLabel = dayLabelFmt.format(cal.time).lowercase(Locale.getDefault())
+                val dayLabel = dayLabelFmt.format(cal.time)
                 val meta = metaByDate[dayBucket.date]
-                val haystack = buildString {
-                    append(dayBucket.date.lowercase(Locale.getDefault()))
-                    append(' ')
-                    append(monthLabel)
-                    append(' ')
-                    append(dayLabel)
-                    append(' ')
-                    append(month.year.toString())
-                    meta?.description?.let { append(' '); append(it.lowercase(Locale.getDefault())) }
-                }
+                val haystack = calendarSearchHaystack(
+                    date = dayBucket.date,
+                    monthLabel = monthLabel,
+                    dayLabel = dayLabel,
+                    year = month.year,
+                    description = meta?.description,
+                )
                 if (terms.all { haystack.contains(it) }) {
                     results += dayBucket
                 }
@@ -289,86 +308,31 @@ class CalendarViewModel @Inject constructor(
         }
 
         val metaByDate = metas.associateBy { it.date }
-        val cal = Calendar.getInstance()
-
-        // Group items by yyyy-MM-dd, then find the oldest capture so the month walk below knows how
-        // far back to render, covering months between two with photos that contain none themselves.
         val itemsByDate = groupItemsByDay(
             items,
             captureTimeMs = { it.captureTimeMs },
-            isoDate = { ISO_DATE.get().format(Date(it)) },
+            isoDate = { ISO_DATE.get()!!.format(Date(it)) },
         )
-
-        var minMillis = Long.MAX_VALUE
-        for (item in items) {
-            val ms = item.captureTimeMs
-            if (ms <= 0L) continue
-            if (ms < minMillis) minMillis = ms
-        }
-
-        if (minMillis == Long.MAX_VALUE) {
-            val curYear = Calendar.getInstance().get(Calendar.YEAR)
-            val curMonth = Calendar.getInstance().get(Calendar.MONTH) + 1
-            return listOf(MonthBucket(curYear, curMonth, emptyMap()))
-        }
-
-        // Walk every month between min and max — descending so the most recent shows up
-        // at the TOP of the Calendar. The upper bound is the CURRENT month so the user's
-        // most-recent-photo month is the first entry they see, not the December of that
-        // year filled with empty grids. The lower bound rounds to January of the oldest
-        // year so months without photos still appear in the listing in between (a year
-        // with one photo in March still renders Jan/Feb/Apr…/Dec as empty grids). This
-        // keeps the calendar continuous rather than a jagged "only months with content"
-        // list.
-        val months = mutableListOf<MonthBucket>()
-        cal.timeInMillis = System.currentTimeMillis()
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-
-        val minCal = Calendar.getInstance().apply {
-            timeInMillis = minMillis
-            set(Calendar.MONTH, Calendar.JANUARY)
-            set(Calendar.DAY_OF_MONTH, 1)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        // Hard cap on months (~10 years) so a single misdated photo from 1970 doesn't
-        // make us render 700 empty grids and OOM the screen.
-        val MAX_MONTHS = 240
-        var safety = 0
-        while (cal.timeInMillis >= minCal.timeInMillis && safety++ < MAX_MONTHS) {
-            val year = cal.get(Calendar.YEAR)
-            val month = cal.get(Calendar.MONTH) + 1
-            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-
+        val now = Calendar.getInstance()
+        val thisMonth = CalendarMonth(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1)
+        // Every month from this one back to January of the oldest year with photos, so months
+        // without photos in between still show as empty grids.
+        val oldestYear = itemsByDate.keys.minOrNull()?.take(4)?.toIntOrNull()
+        val datesByMonth = itemsByDate.keys.groupBy { it.take(7) }
+        return calendarMonths(thisMonth, oldestYear).map { m ->
             val days = mutableMapOf<Int, DayBucket>()
-            for (day in 1..daysInMonth) {
-                val date = formatDate(year, month, day)
-                val dayItems = itemsByDate[date]
-                if (dayItems.isNullOrEmpty()) continue
-                val sorted = dayItems.sortedBy { it.captureTimeMs }
+            for (date in datesByMonth[formatDate(m.year, m.month, 1).take(7)].orEmpty()) {
+                val sorted = itemsByDate.getValue(date).sortedBy { it.captureTimeMs }
                 val meta = metaByDate[date]
-                val coverItem = resolveCover(sorted, meta?.coverPhotoUri)
-                days[day] = DayBucket(
+                days[date.substring(8, 10).toInt()] = DayBucket(
                     date = date,
                     items = sorted,
-                    coverItem = coverItem,
+                    coverItem = resolveCover(sorted, meta?.coverPhotoUri),
                     locationText = meta?.locationText,
                 )
             }
-            months += MonthBucket(year = year, month = month, days = days)
-
-            // Step one calendar month back.
-            cal.add(Calendar.MONTH, -1)
+            MonthBucket(year = m.year, month = m.month, days = days)
         }
-
-        return months
     }
 
     private fun resolveCover(

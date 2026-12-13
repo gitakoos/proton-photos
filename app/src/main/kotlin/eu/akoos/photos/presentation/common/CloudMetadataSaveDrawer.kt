@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -72,7 +71,7 @@ fun CloudMetadataSaveDrawer(
 ) {
     if (ui == null) return
     val appColors = AppColors.current
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SheetBg,
@@ -150,6 +149,12 @@ fun CloudMetadataSaveDrawer(
                             ),
                         color = appColors.fgDim, fontSize = 14.sp,
                     )
+                    if (ui.notHidden > 0) {
+                        Text(
+                            stringResource(R.string.hidden_copy_not_kept_hidden),
+                            color = appColors.fgDim, fontSize = 14.sp,
+                        )
+                    }
                     PrimaryButton(
                         stringResource(R.string.metadata_editor_done),
                         onDismiss,

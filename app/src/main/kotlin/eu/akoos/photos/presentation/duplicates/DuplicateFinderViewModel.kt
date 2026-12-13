@@ -31,8 +31,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -54,6 +57,7 @@ import eu.akoos.photos.domain.usecase.DeletePhotoUseCase
 import eu.akoos.photos.domain.usecase.FindDuplicatesUseCase
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
 import eu.akoos.photos.util.PdqHash
+import eu.akoos.photos.util.forEachSqlChunk
 import eu.akoos.photos.util.retryOnDbTear
 import javax.inject.Inject
 
@@ -82,6 +86,44 @@ private data class Prepared(
     val srcItems: List<GalleryItem>,
     val srcDeleted: Set<String>,
     val srcLocalHashes: Map<String, String>,
+)
+
+/** The groups without the copies in [ids], matched by member id; a group left with one copy is dropped,
+ *  an untouched one is returned as it is. */
+internal fun List<FindDuplicatesUseCase.DuplicateGroup>.withoutIds(
+    ids: Set<String>,
+): List<FindDuplicatesUseCase.DuplicateGroup> =
+    if (ids.isEmpty()) this
+    else mapNotNull { g ->
+        if (g.items.none { it.stableId in ids }) g
+        else g.items.filter { it.stableId !in ids }.takeIf { it.size > 1 }?.let { g.copy(items = it) }
+    }
+
+/** A fresh identical grouping less [deleted]: a regroup that started before a delete still holds those copies. */
+internal fun DuplicateFinderViewModel.UiState.withIdenticalGroups(
+    device: List<FindDuplicatesUseCase.DuplicateGroup>,
+    cloud: List<FindDuplicatesUseCase.DuplicateGroup>,
+    deleted: Set<String>,
+) = copy(isLoading = false, deviceGroups = device.withoutIds(deleted), cloudGroups = cloud.withoutIds(deleted))
+
+/** A fresh similar grouping less [deleted], for the same reason as [withIdenticalGroups]. */
+internal fun DuplicateFinderViewModel.UiState.withSimilarGroups(
+    device: List<FindDuplicatesUseCase.DuplicateGroup>,
+    cloud: List<FindDuplicatesUseCase.DuplicateGroup>,
+    deleted: Set<String>,
+    scanning: Boolean,
+) = copy(
+    similarDeviceGroups = device.withoutIds(deleted),
+    similarCloudGroups = cloud.withoutIds(deleted),
+    scanningSimilar = scanning,
+)
+
+/** Every listed group less [ids], matched by member id, since the background fill rebuilds the group objects. */
+internal fun DuplicateFinderViewModel.UiState.withoutDeleted(ids: Set<String>) = copy(
+    deviceGroups = deviceGroups.withoutIds(ids),
+    cloudGroups = cloudGroups.withoutIds(ids),
+    similarDeviceGroups = similarDeviceGroups.withoutIds(ids),
+    similarCloudGroups = similarCloudGroups.withoutIds(ids),
 )
 
 /**
@@ -113,6 +155,7 @@ class DuplicateFinderViewModel @Inject constructor(
     private val perceptualHashDao: PerceptualHashDao,
     private val perceptualHashScheduler: PerceptualHashScheduler,
     private val localContentHashFiller: LocalContentHashFiller,
+    private val ignoreStore: DuplicateIgnoreStore,
 ) : ViewModel() {
 
     data class UiState(
@@ -132,6 +175,23 @@ class DuplicateFinderViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /** The groups the user ignores, as [duplicateIgnoreKey]s, or null until the stored set has been read,
+     *  so the list never shows an ignored group for the beat before it is known to be one. */
+    val ignoredGroups: StateFlow<Set<String>?> = ignoreStore.keys
+        .map<Set<String>, Set<String>?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Leaves [group] out of the list until it is restored. */
+    fun ignoreGroup(group: FindDuplicatesUseCase.DuplicateGroup) {
+        viewModelScope.launch { ignoreStore.add(duplicateIgnoreKey(group)) }
+    }
+
+    /** Brings an ignored [group] back into the list. */
+    fun restoreGroup(group: FindDuplicatesUseCase.DuplicateGroup) {
+        val covering = IgnoredDuplicateGroups(ignoredGroups.value.orEmpty()).keysCovering(group)
+        viewModelScope.launch { ignoreStore.remove(covering) }
+    }
 
     private var primaryUserId: UserId? = null
 
@@ -177,6 +237,10 @@ class DuplicateFinderViewModel @Inject constructor(
      *  with no signed-in account and until the first resolve lands. */
     private val _albumNames = MutableStateFlow<Map<String, String>>(emptyMap())
     val albumNames: StateFlow<Map<String, String>> = _albumNames.asStateFlow()
+
+    private val _cloudFullRes = MutableStateFlow<Map<String, CloudFullRes>>(emptyMap())
+    val cloudFullRes: StateFlow<Map<String, CloudFullRes>> = _cloudFullRes.asStateFlow()
+    private val fullResInFlight = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     init {
         // Resolve each photo's cloud album once per account so a duplicate copy can show its album at a
@@ -224,25 +288,20 @@ class DuplicateFinderViewModel @Inject constructor(
                 // burst of writes collapses to a periodic regroup instead of one full pairwise pass
                 // per hashed row.
                 .sample(400L)
-                // Build the fingerprint lookup map AFTER the sample, off the main thread, so a 50k
-                // library rebuilds it a couple of times a second at most, not once per hash write
-                // (rebuilding it in the combine transform is what pinned the heap during the fill).
-                .map { s ->
-                    // Drop items deleted this session BEFORE grouping so a stale source re-emit
-                    // can't bring a just-deleted duplicate back into a group with a dead preview.
-                    val live = if (s.deleted.isEmpty()) s.items
-                        else s.items.filterNot { it.stableId in s.deleted }
-                    val freshHashes = HashMap<String, LeanHash>(s.hashRows.size)
-                    for (r in s.hashRows) freshHashes[r.key] =
-                        LeanHash(PdqHash.Fingerprint(longArrayOf(r.h0, r.h1, r.h2, r.h3), r.quality, r.color), r.freshness)
-                    Prepared(live, s.localHashes, freshHashes, s.items, s.deleted, s.localHashes)
-                }
                 .flowOn(Dispatchers.Default)
+                // Keep only the newest sources. Without this flowOn queues up to 64 passes while a slow
+                // regroup runs; the queued value is only references, and the fingerprint map is built
+                // in the collector below, so a very large library holds one map at a time.
+                .conflate()
                 // A delete evicts perceptual_hash rows while observeLite reads that table, which can
                 // fault a cursor window mid-read on a large library. Re-run the stream instead of
                 // letting that torn read force-close the screen.
                 .retryOnDbTear(TAG) { _uiState.update { it.copy(isLoading = false) } }
-                .collect { p ->
+                .collect { s ->
+                // Build the fingerprint lookup map AFTER the sample, off the main thread, so a 50k
+                // library rebuilds it a couple of times a second at most, not once per hash write
+                // (rebuilding it in the combine transform is what pinned the heap during the fill).
+                val p = withContext(Dispatchers.Default) { prepare(s) }
                 val items = p.liveItems
                 // Exact-duplicate grouping depends only on the items, the session-deleted set, and the
                 // local hashes, none of which the background fingerprint fill touches, so reuse the
@@ -269,11 +328,7 @@ class DuplicateFinderViewModel @Inject constructor(
                     .flatMapTo(HashSet<String>()) { g -> g.items.map { it.stableId } }
                 groupSimilarFromStored(items, p.freshHashes, exactIds)
                 _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        deviceGroups = result.deviceGroups,
-                        cloudGroups = result.cloudGroups,
-                    )
+                    it.withIdenticalGroups(result.deviceGroups, result.cloudGroups, recentlyDeleted.value)
                 }
                 if (items !== lastScheduledItems) {
                     lastScheduledItems = items
@@ -286,6 +341,18 @@ class DuplicateFinderViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** The items still live this session and the fresh fingerprints by key, from one sampled [s]. */
+    private fun prepare(s: Sources): Prepared {
+        // Drop items deleted this session BEFORE grouping so a stale source re-emit
+        // can't bring a just-deleted duplicate back into a group with a dead preview.
+        val live = if (s.deleted.isEmpty()) s.items
+            else s.items.filterNot { it.stableId in s.deleted }
+        val freshHashes = HashMap<String, LeanHash>(s.hashRows.size)
+        for (r in s.hashRows) freshHashes[r.key] =
+            LeanHash(PdqHash.Fingerprint(longArrayOf(r.h0, r.h1, r.h2, r.h3), r.quality, r.color), r.freshness)
+        return Prepared(live, s.localHashes, freshHashes, s.items, s.deleted, s.localHashes)
     }
 
     /**
@@ -377,11 +444,7 @@ class DuplicateFinderViewModel @Inject constructor(
         lastClusteredFingerprint = prepared.fingerprint
         lastSimilarExactIds = exactIds
         _uiState.update {
-            it.copy(
-                similarDeviceGroups = clustered.first,
-                similarCloudGroups = clustered.second,
-                scanningSimilar = prepared.anyMissing,
-            )
+            it.withSimilarGroups(clustered.first, clustered.second, recentlyDeleted.value, prepared.anyMissing)
         }
     }
 
@@ -455,10 +518,6 @@ class DuplicateFinderViewModel @Inject constructor(
      *  them on demand for the copy on screen. */
     data class CloudFullRes(val uri: String, val sizeBytes: Long, val width: Int, val height: Int)
 
-    private val _cloudFullRes = MutableStateFlow<Map<String, CloudFullRes>>(emptyMap())
-    val cloudFullRes: StateFlow<Map<String, CloudFullRes>> = _cloudFullRes.asStateFlow()
-    private val fullResInFlight = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
     /** Downloads and decrypts one cloud copy's full-resolution file, then publishes its uri, size and
      *  dimensions (bounds decoded without allocating the bitmap). Runs once per link and only for the
      *  copy the review is showing, so an unopened group is never fetched. */
@@ -477,8 +536,8 @@ class DuplicateFinderViewModel @Inject constructor(
             val info = runCatching {
                 val file = cloudRepo.downloadFullResPhoto(userId, photo)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.absolutePath, bounds)
-                CloudFullRes(Uri.fromFile(file).toString(), file.length(), bounds.outWidth, bounds.outHeight)
+                eu.akoos.photos.data.localcrypto.LocalFiles.decodeBitmap(null, file.storedFile, bounds)
+                CloudFullRes(file.fileUri.toString(), file.plainLength, bounds.outWidth, bounds.outHeight)
             }.getOrNull()
             if (info != null) _cloudFullRes.update { it + (linkId to info) }
             fullResInFlight.remove(linkId)
@@ -523,8 +582,9 @@ class DuplicateFinderViewModel @Inject constructor(
                 )
                 when (result) {
                     is DeletePhotoUseCase.Result.Success -> {
-                        removeFromGroup(group, toDelete.map { it.stableId }.toSet())
-                        markDeleted(toDelete)
+                        // A copy Android 10 refused to remove is still there, so it stays in its group.
+                        markDeleted(result.landed(toDelete))
+                        if (result.keptOnDevice.isNotEmpty()) _uiState.update { it.copy(errorMessage = "delete") }
                     }
                     is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
                         pendingPermissionResult = result
@@ -551,21 +611,28 @@ class DuplicateFinderViewModel @Inject constructor(
      * Batching matters for correctness as much as convenience: the device trash path carries a single
      * pending-permission slot, so deleting group by group would let two device groups clobber each
      * other's system dialog. One call means one dialog for every device copy at once.
+     *
+     * [wholeGroups] are groups the user chose to remove completely (the card's Delete group action);
+     * every copy of each goes, and a partial group whose keeper sits in one of them stands down.
      */
-    fun deleteExtrasBatch(selections: List<Pair<FindDuplicatesUseCase.DuplicateGroup, Set<String>>>) {
+    fun deleteExtrasBatch(
+        selections: List<Pair<FindDuplicatesUseCase.DuplicateGroup, Set<String>>>,
+        wholeGroups: List<FindDuplicatesUseCase.DuplicateGroup> = emptyList(),
+    ) {
         // Thread each group's deletions into the next group's guard, so two cards that show the same
         // pair with opposite keepers cannot each delete the copy the other kept. A single frozen
         // snapshot across every group is what lets that happen; batchDeletableExtras accumulates.
-        val perGroupIds = DuplicateDeletion.batchDeletableExtras(
-            groups = selections.map { (group, keepIds) -> group.items.map { it.stableId } to keepIds },
+        val (partialIds, wholeIds) = DuplicateDeletion.batchDeletableWithWholeGroups(
+            partialGroups = selections.map { (group, keepIds) -> group.items.map { it.stableId } to keepIds },
+            wholeGroups = wholeGroups.map { group -> group.items.map { it.stableId } },
             alreadyDeleted = recentlyDeleted.value,
         )
-        val perGroup = selections.zip(perGroupIds).mapNotNull { (selection, ids) ->
-            val (group, _) = selection
-            val idSet = ids.toSet()
-            val items = group.items.filter { it.stableId in idSet }
-            if (items.isEmpty()) null else group to items
-        }
+        val perGroup = (selections.map { it.first }.zip(partialIds) + wholeGroups.zip(wholeIds))
+            .mapNotNull { (group, ids) ->
+                val idSet = ids.toSet()
+                val items = group.items.filter { it.stableId in idSet }
+                if (items.isEmpty()) null else group to items
+            }
         val toDelete = perGroup.flatMap { it.second }
         if (toDelete.isEmpty()) return
 
@@ -584,10 +651,9 @@ class DuplicateFinderViewModel @Inject constructor(
                 )
                 when (result) {
                     is DeletePhotoUseCase.Result.Success -> {
-                        perGroup.forEach { (group, items) ->
-                            removeFromGroup(group, items.map { it.stableId }.toSet())
-                        }
-                        markDeleted(toDelete)
+                        // A copy Android 10 refused to remove is still there, so it stays in its group.
+                        markDeleted(result.landed(toDelete))
+                        if (result.keptOnDevice.isNotEmpty()) _uiState.update { it.copy(errorMessage = "delete") }
                     }
                     is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
                         pendingPermissionResult = result
@@ -620,14 +686,14 @@ class DuplicateFinderViewModel @Inject constructor(
                 // does, so ignoring the answer recorded the copies as gone while the Drive half was
                 // still there: the card left the screen, the quota did not move, and nothing said so.
                 // Mirrors the branches the pre-dialog path already takes.
-                val result = deletePhotoUseCase.completeAfterPermissionGranted(
-                    userId = userId,
-                    cloudLinkIds = pending.cloudLinkIds,
-                    items = pending.itemsBeingDeleted,
-                    freeUpSpace = pending.freeUpSpace,
-                )
+                // Each chunk of a delete too large for one request is recorded as it lands, so a
+                // later chunk declined leaves exactly the earlier ones marked.
+                val result = deletePhotoUseCase.completeAfterPermissionGranted(userId, pending)
                 when (result) {
-                    is DeletePhotoUseCase.Result.Success -> markDeleted(pending.itemsBeingDeleted)
+                    is DeletePhotoUseCase.Result.Success -> {
+                        markDeleted(pending.itemsBeingDeleted)
+                        if (result.keptOnDevice.isNotEmpty()) _uiState.update { it.copy(errorMessage = "delete") }
+                    }
                     is DeletePhotoUseCase.Result.CloudDeleteFailed -> {
                         // The system already carried out the device delete before handing back
                         // here, so this copy IS gone from the phone even though Drive kept its own.
@@ -637,8 +703,12 @@ class DuplicateFinderViewModel @Inject constructor(
                         markDeleted(pending.itemsBeingDeleted)
                         _uiState.update { it.copy(errorMessage = "drive") }
                     }
-                    is DeletePhotoUseCase.Result.NeedsMediaWritePermission ->
-                        _uiState.update { it.copy(errorMessage = "delete") }
+                    is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
+                        // The next chunk, launched like the first.
+                        markDeleted(pending.itemsBeingDeleted)
+                        pendingPermissionResult = result
+                        _uiState.update { it.copy(pendingDeleteIntent = result.pendingIntent) }
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -665,31 +735,15 @@ class DuplicateFinderViewModel @Inject constructor(
 
     fun consumeError() = _uiState.update { it.copy(errorMessage = null) }
 
-    /** Drop the just-deleted ids from the matching group; remove the group if ≤ 1 copy remains. */
-    private fun removeFromGroup(group: FindDuplicatesUseCase.DuplicateGroup, deletedIds: Set<String>) {
-        fun List<FindDuplicatesUseCase.DuplicateGroup>.prune() = mapNotNull { g ->
-            if (g !== group) g
-            else {
-                val remaining = g.items.filter { it.stableId !in deletedIds }
-                if (remaining.size > 1) g.copy(items = remaining) else null
-            }
-        }
-        _uiState.update {
-            it.copy(
-                deviceGroups = it.deviceGroups.prune(),
-                cloudGroups = it.cloudGroups.prune(),
-                similarDeviceGroups = it.similarDeviceGroups.prune(),
-                similarCloudGroups = it.similarCloudGroups.prune(),
-            )
-        }
-    }
-
     /** Record [items] as deleted this session: keeps them out of future groups (via [recentlyDeleted])
      *  and evicts their perceptual-hash rows so a stale fingerprint can't cluster them back into a
      *  similar group. Synced/LocalOnly hash under the local uri, CloudOnly under the linkId. */
     private suspend fun markDeleted(items: List<GalleryItem>) {
         if (items.isEmpty()) return
-        recentlyDeleted.update { set -> set + items.map { it.stableId } }
+        val ids = items.mapTo(HashSet(items.size)) { it.stableId }
+        // Recorded before the prune, so a regroup still running drops the same copies when it lands.
+        recentlyDeleted.update { set -> set + ids }
+        _uiState.update { it.withoutDeleted(ids) }
         val keys = items.map { item ->
             when (item) {
                 is GalleryItem.LocalOnly -> item.local.uri
@@ -697,7 +751,7 @@ class DuplicateFinderViewModel @Inject constructor(
                 is GalleryItem.CloudOnly -> item.cloud.linkId
             }
         }
-        runCatching { perceptualHashDao.deleteByKeys(keys) }
+        runCatching { keys.forEachSqlChunk { perceptualHashDao.deleteByKeys(it) } }
             .onFailure { Log.w(TAG, "perceptual-hash evict failed: ${it.message}") }
     }
 }

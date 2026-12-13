@@ -5,12 +5,11 @@
     <!-- Onboarding wizard (first-launch, post-sign-in) -->
     <string name="onboarding_back">Wstecz</string>
     <string name="onboarding_continue">Dalej</string>
-    <string name="onboarding_skip">Pomiń na razie</string>
+    <string name="onboarding_not_now">Nie teraz</string>
+    <string name="onboarding_get_started">Rozpocznij</string>
     <string name="onboarding_allow">Zezwól</string>
     <string name="onboarding_open_settings">Otwórz ustawienia</string>
-    <string name="onboarding_permission_granted">Przyznano</string>
     <string name="onboarding_finish">Otwórz moją galerię</string>
-    <string name="onboarding_recommended">Zalecane</string>
 
     <string name="onboarding_welcome_title">Witamy w Photos for Proton</string>
     <string name="onboarding_welcome_subtitle">Twoje zdjęcia i filmy, szyfrowane od końca do końca w Proton Drive. Skonfiguruj kilka ustawień, aby aplikacja działała tak, jak chcesz.</string>
@@ -18,9 +17,9 @@
     <string name="onboarding_backup_title">Wybierz, co kopiować</string>
     <string name="onboarding_backup_subtitle">Możesz to zmienić w każdej chwili w Ustawieniach.</string>
     <string name="onboarding_backup_everything">Kopiuj wszystko</string>
-    <string name="onboarding_backup_everything_desc">Wszystkie zdjęcia i filmy na urządzeniu, pomniejszone o foldery, które później wykluczysz.</string>
+    <string name="onboarding_backup_everything_desc">Wszystkie zdjęcia i filmy na tym urządzeniu. Na następnym ekranie możesz wykluczyć foldery.</string>
     <string name="onboarding_backup_folders">Wybierz określone foldery</string>
-    <string name="onboarding_backup_folders_desc">Wybierz foldery do kopiowania w Ustawieniach. Nic nie zostanie wysłane, dopóki nie wybierzesz.</string>
+    <string name="onboarding_backup_folders_desc">Tylko foldery wybrane na następnym ekranie.</string>
     <string name="onboarding_backup_nothing">Na razie nic</string>
     <string name="onboarding_backup_nothing_desc">Przeglądaj zdjęcia, które już są w Proton Drive, bez kopiowania nowych.</string>
 
@@ -40,7 +39,7 @@
     <string name="onboarding_photos_subtitle">Potrzebny jest dostęp do odczytu Twoich zdjęć i filmów, aby je zaszyfrować i skopiować do Drive.</string>
 
     <string name="onboarding_manage_media_title">Zarządzaj multimediami</string>
-    <string name="onboarding_manage_media_subtitle">Zdecydowanie zalecane. Pozwala aplikacji edytować, usuwać i zmieniać nazwy zdjęć oraz filmów na urządzeniu bez systemowego okna potwierdzenia za każdym razem. Używane do edycji w aplikacji, zapisu na urządzenie, kosza i usuwania po kopii. Dotknij, aby otworzyć ustawienia systemu.</string>
+    <string name="onboarding_manage_media_subtitle">Zdecydowanie zalecane. Aplikacja może edytować, usuwać i zmieniać nazwy zdjęć na tym urządzeniu bez pytania o potwierdzenie za każdym razem.</string>
     <string name="onboarding_folders_include_title">Foldery do kopiowania</string>
     <string name="onboarding_folders_include_subtitle">Wybierz, które foldery mają być wysyłane do Drive. Elementy w innych folderach pozostaną tylko na tym urządzeniu.</string>
     <string name="onboarding_folders_exclude_title">Foldery do pominięcia</string>
@@ -53,7 +52,6 @@
 
     <string name="onboarding_about_title">Niezależny klient innej firmy</string>
     <string name="onboarding_about_subtitle">Stworzony przez jednego programistę. Niepowiązany z Proton AG. Kod źródłowy dostępny, na licencji GPL, bez własnej telemetrii.</string>
-    <string name="onboarding_about_author_subtitle">Osobista strona programisty.</string>
     <string name="onboarding_about_github_subtitle">Pełny kod źródłowy na GitHubie.</string>
 
     <string name="onboarding_appearance_title">Dostosuj do siebie</string>
@@ -66,7 +64,17 @@
     <string name="onboarding_lock_timeout_label">Zablokuj ponownie po</string>
 
     <string name="onboarding_done_title">Wszystko gotowe</string>
-    <string name="onboarding_done_subtitle">Twoje ustawienia zostały zapisane. Wszystko tutaj można później zmienić na stronie Ustawień.</string>
+    <string name="onboarding_done_subtitle">Oto co zostanie ustawione. Wszystko możesz później zmienić w Ustawieniach.</string>
+    <string name="onboarding_done_backup_everything">Kopia: wszystkie zdjęcia i filmy</string>
+    <plurals name="onboarding_done_backup_folders">
+        <item quantity="one">Kopia: %d folder</item>
+        <item quantity="few">Kopia: %d foldery</item>
+        <item quantity="many">Kopia: %d folderów</item>
+        <item quantity="other">Kopia: %d folderu</item>
+    </plurals>
+    <string name="onboarding_done_backup_nothing">Kopia: na razie wyłączona</string>
+    <string name="onboarding_done_ml">Pobieranie po konfiguracji: %s</string>
+    <string name="onboarding_done_lock">Blokada aplikacji: włączona</string>
 
     <!-- Auth / Sign-in landing -->
     <string name="sign_in_subtitle">Prywatna, szyfrowana od końca do końca kopia zdjęć.</string>
@@ -81,17 +89,18 @@
     <string name="gallery_tab_photos">Zdjęcia</string>
     <string name="gallery_tab_albums">Albumy</string>
     <string name="gallery_tab_shared">Udostępnione</string>
-    <!-- Selection counter variants split by media type. The toolbar uses these instead of
-         gallery_selected_count when the selection contains a non-trivial mix, so the user
-         sees at a glance how many photos vs videos they're about to act on. -->
-    <string name="selection_photos_only">%d zdjęć</string>
-    <string name="selection_videos_only">%d filmów</string>
-    <string name="selection_mixed">%1$d zdjęć, %2$d filmów</string>
 
     <!-- Photo editor error strings, previously hardcoded Hungarian in PhotoEditorViewModel.
          Surfaced via state.errorMessage on the editor screen. -->
     <string name="editor_error_load_local">Nie udało się wczytać obrazu</string>
-    <string name="editor_saved_as_copy">Zapisano kopię w Photos for Proton</string>
+    <string name="editor_saved_as_copy">Zapisano jako kopię</string>
+    <string name="editor_save_as_copy">Zapisz jako kopię</string>
+    <string name="editor_replace_original">Zastąp oryginał</string>
+    <string name="editor_replaced">Zastąpiono oryginał</string>
+    <string name="editor_replace_kept_title">Zachowano oryginał</string>
+    <string name="editor_replace_kept_original">Zapisano jako kopię. Oryginał zachowano, ponieważ kopii nie udało się dodać do wszystkich albumów.</string>
+    <string name="editor_replace_kept_not_replaced">Zapisano jako kopię. Oryginał zachowano, ponieważ nie udało się go zastąpić.</string>
+    <string name="editor_video_replace_coerced_to_copy">Tego formatu wideo nie można zastąpić. Edycję zapisano jako kopię MP4, a oryginał zachowano.</string>
     <string name="editor_external_load_error">Nie udało się otworzyć tego pliku</string>
     <string name="editor_saved_as_copy_toast">Oryginał jest tylko do odczytu, zapisano jako kopię w galerii</string>
     <string name="editor_overwrite_coerced_to_copy">Tego formatu pliku nie można nadpisać w miejscu. Oryginał został zachowany, a zmiany zapisano jako nową kopię JPEG.</string>
@@ -99,6 +108,8 @@
     <string name="editor_error_not_signed_in">Nie jesteś zalogowany</string>
     <string name="editor_error_download_failed">Nie udało się pobrać obrazu</string>
     <string name="editor_error_decode_failed">Nie udało się zdekodować obrazu</string>
+    <string name="editor_error_raw_unsupported">Zdjęć RAW z aparatu nie można edytować.</string>
+    <string name="viewer_full_size_unavailable">Nie można pokazać pełnego rozmiaru</string>
     <string name="editor_error_low_memory">Za mało pamięci, aby to przetworzyć. Zamknij inne aplikacje lub użyj mniejszego pliku.</string>
     <string name="editor_auto_fix">Autokorekta</string>
     <string name="editor_crop_free">Dowolny</string>
@@ -135,21 +146,8 @@
     <string name="editor_error_title_video">Błąd edytora wideo</string>
     <!-- Save sheet, shared between the photo and video editors where the copy matches. -->
     <string name="editor_save_edits">Zapisz zmiany</string>
-    <string name="editor_save_as_new_copy">Zapisz jako nową kopię</string>
-    <string name="editor_save_sheet_cloud">Wybierz, jak zapisać edytowane zdjęcie w Drive.</string>
-    <string name="editor_save_sheet_synced">Wybierz, jak zapisać edytowane zdjęcie. Skopiowane oryginały pozostają w Drive.</string>
-    <string name="editor_save_sheet_device">Wybierz, jak zapisać edytowane zdjęcie na urządzeniu.</string>
-    <string name="editor_save_sheet_cloud_video">Wybierz, jak edycja trafi z powrotem do Proton Drive.</string>
-    <string name="editor_save_sheet_synced_video">Wybierz, jak zapisać edytowany film. Skopiowane oryginały pozostają w Drive.</string>
-    <string name="editor_save_sheet_device_video">Wybierz, jak zapisać edytowany film na urządzeniu.</string>
-    <string name="editor_save_copy_subtitle_cloud">Wysyła jako nowe zdjęcie. Oryginał pozostaje w Drive.</string>
-    <string name="editor_save_copy_subtitle_cloud_video">Wysyła jako nowy plik w Proton Drive. Zachowuje oryginał.</string>
-    <string name="editor_save_copy_subtitle_synced">Tworzy nowy plik w galerii ORAZ wysyła powiązaną kopię do Drive.</string>
-    <string name="editor_save_copy_subtitle_device">Tworzy nowy plik w galerii.</string>
-    <string name="editor_save_overwrite">Zastąp oryginał</string>
-    <string name="editor_save_overwrite_subtitle_device">Zastępuje oryginał w galerii.</string>
     <string name="editor_saving">Zapisywanie…</string>
-    <string name="editor_please_wait">Proszę czekać…</string>
+    <string name="editor_please_wait">Poczekaj…</string>
     <!-- Editor save / load failure messages surfaced in the editor UI. -->
     <string name="editor_save_cancelled">Anulowano zapis</string>
     <string name="editor_no_permission">Brak uprawnień do zapisu</string>
@@ -168,6 +166,7 @@
         <item quantity="many">%1$d ukrytych zdjęć ma nadal pliki w galerii telefonu, gdzie widzą je inne aplikacje.</item>
         <item quantity="other">%1$d ukrytych zdjęć ma nadal pliki w galerii telefonu, gdzie widzą je inne aplikacje.</item>
     </plurals>
+    <string name="hidden_password_tip">Ustaw hasło, aby zdjęcia ukryte tylko na tym telefonie pozostały chronione, jeśli Proton cię wyloguje.</string>
     <string name="hidden_folders_section">Ukryte foldery</string>
     <string name="hidden_cloud_photos_section">Ukryte zdjęcia w chmurze</string>
     <string name="hidden_photos_auth_prompt">Uwierzytelnij się, aby zobaczyć ukryte zdjęcia</string>
@@ -221,12 +220,33 @@
     <string name="share_preparing">Przygotowywanie…</string>
     <string name="share_viewer_sheet_title">Udostępnij zdjęcie</string>
     <string name="share_send_to_app">Wyślij do innej aplikacji</string>
+    <string name="share_zip">Wyślij jako ZIP</string>
+    <string name="zip_plain">Bez hasła</string>
+    <string name="zip_plain_desc">Otwiera się w każdej aplikacji do ZIP.</string>
+    <string name="zip_locked">Z hasłem</string>
+    <string name="zip_locked_desc">Szyfrowanie AES-256. Otwiera się w 7-Zip lub innej aplikacji, która czyta pliki ZIP szyfrowane AES.</string>
+    <string name="zip_password">Hasło</string>
+    <string name="zip_repeat">Powtórz hasło</string>
+    <string name="zip_not_stored">Aplikacja nie zapamiętuje hasła. Bez niego pliku ZIP nie da się otworzyć.</string>
+    <string name="zip_empty">Wpisz hasło.</string>
+    <string name="zip_ascii">Używaj tylko liter bez znaków diakrytycznych, cyfr, spacji i popularnych symboli: z innym hasłem 7-Zip nie otworzy pliku ZIP.</string>
+    <string name="zip_mismatch">Hasła nie są takie same.</string>
+    <string name="zip_continue">Dalej</string>
+    <string name="zip_progress">Zapisywanie do ZIP %1$d/%2$d…</string>
+    <string name="zip_cancelled">Zatrzymano. Niedokończony plik ZIP został usunięty.</string>
+    <string name="zip_failed">Nie udało się utworzyć pliku ZIP. Sprawdź wolne miejsce.</string>
+    <string name="zip_no_space">Za mało wolnego miejsca na plik ZIP: potrzeba około %1$s, a wolne jest %2$s.</string>
+    <string name="zip_large">Plik ZIP będzie miał około %1$s. Niektóre aplikacje nie wyślą tak dużego pliku.</string>
+    <plurals name="zip_hidden_left_out">
+        <item quantity="one">Pominięte ukryte elementy: %d</item>
+        <item quantity="few">Pominięte ukryte elementy: %d</item>
+        <item quantity="many">Pominięte ukryte elementy: %d</item>
+        <item quantity="other">Pominięte ukryte elementy: %d</item>
+    </plurals>
     <string name="share_with_people">Udostępnij innym</string>
     <string name="share_with_people_desc">Dodaj do udostępnionego albumu</string>
     <string name="share_public_link">Link publiczny</string>
-    <string name="share_create_link">Utwórz link publiczny</string>
-    <string name="share_upload_create_link">Kopiuj &amp; utwórz link</string>
-    <string name="share_link_busy">Trwa praca…</string>
+    <string name="share_link_busy">Trwa…</string>
     <string name="share_copy_link">Kopiuj link</string>
     <string name="share_remove_link">Usuń link</string>
     <string name="share_link_copied">Skopiowano link</string>
@@ -234,16 +254,37 @@
     <string name="share_link_failed">Nie udało się utworzyć linku publicznego</string>
     <string name="share_public_link_desc">Każdy z linkiem może wyświetlić</string>
     <string name="share_manage_link_title">Link publiczny</string>
-    <string name="share_manage_link_explainer">Utwórz link, który każdy może otworzyć, aby wyświetlić to zdjęcie. W każdej chwili możesz dodać hasło lub usunąć link.</string>
-    <string name="share_require_password">Wymagaj hasła</string>
-    <string name="share_require_password_desc">Odbiorcy muszą je wpisać, aby otworzyć link</string>
-    <string name="share_password_hint">Wpisz hasło</string>
-    <string name="share_set_password">Ustaw hasło</string>
-    <string name="share_update_password">Aktualizuj</string>
     <string name="share_password_set">Zaktualizowano hasło</string>
     <string name="share_password_removed">Usunięto hasło</string>
     <string name="share_password_failed">Nie udało się zaktualizować hasła</string>
     <string name="share_retry">Spróbuj ponownie</string>
+    <string name="share_e2e">Udostępnianie jest szyfrowane end-to-end</string>
+    <string name="share_link_active">Aktywny</string>
+    <string name="share_link_inactive">Nieaktywny</string>
+    <string name="share_link_anyone">Każdy w internecie, kto ma link</string>
+    <string name="share_link_role_view">Może wyświetlać</string>
+    <string name="share_link_role_edit">Może edytować</string>
+    <string name="share_password_label">Hasło</string>
+    <string name="share_password_on">Wymagane do otwarcia</string>
+    <string name="share_password_none">Nie ustawiono</string>
+    <string name="share_password_placeholder">Nowe hasło</string>
+    <string name="share_password_too_long">Hasło może mieć najwyżej 50 znaków.</string>
+    <string name="share_expiry_label">Wygasa</string>
+    <string name="share_expiry_never">Nigdy</string>
+    <string name="share_expiry_range">Wybierz dzień od jutra do 90 dni naprzód.</string>
+    <string name="share_action_remove">Usuń</string>
+    <string name="share_action_change">Zmień</string>
+    <string name="share_action_add">Dodaj</string>
+    <string name="share_action_set">Ustaw</string>
+    <string name="share_action_save">Zapisz</string>
+    <string name="share_copied">Skopiowano</string>
+    <string name="share_link_update_failed">Nie udało się zmienić udostępniania</string>
+    <string name="share_album_invite_only">Albumy udostępnia się przez zaproszenie, a nie linkiem publicznym.</string>
+    <string name="share_remove_link_title">Usunąć link?</string>
+    <string name="share_remove_link_message">Link przestanie działać dla wszystkich, którzy go mają. Osoby zaproszone e-mailem zachowają dostęp.</string>
+    <string name="share_replace_link_title">Zastąpić link?</string>
+    <string name="share_replace_link_message">Ten link jest zbyt stary, aby go zmienić, więc zapisanie zastąpi go nowym pod innym adresem. Stary link przestanie działać dla wszystkich, którzy go mają, a jego hasło zostanie usunięte. Nowy link trafi do schowka.</string>
+    <string name="share_replace_link_confirm">Zastąp link</string>
     <string name="gallery_download_selected">Pobierz zaznaczone</string>
     <string name="gallery_download_done">Pobrano %1$d zdjęć</string>
     <string name="gallery_download_done_singular">Pobrano 1 zdjęcie</string>
@@ -325,12 +366,12 @@
     <string name="gallery_add_to_album_failed">Nie udało się dodać do albumu</string>
     <string name="gallery_select_photos_first">Najpierw wybierz zdjęcia</string>
     <string name="gallery_create_album_failed">Nie udało się utworzyć albumu: %1$s</string>
-    <string name="gallery_album_picker_count_drive">%1$s · Drive</string>
-    <string name="gallery_album_picker_count_shared">%1$s · Drive · Udostępniony</string>
     <string name="album_add_photos">Dodaj zdjęcia</string>
     <string name="album_picker_title">Dodaj do albumu</string>
     <string name="album_picker_selected">Wybrano: %1$d</string>
     <string name="album_add_count">Dodaj (%1$d)</string>
+    <string name="picker_done">Gotowe</string>
+    <string name="picker_nothing_selected">Nie wybrano zdjęć</string>
     <string name="picker_selection_limit">Możesz zaznaczyć maksymalnie %1$d naraz</string>
     <string name="album_picker_empty">Brak zdjęć do dodania.</string>
 
@@ -351,6 +392,7 @@
     <!-- Sync progress (Settings card) -->
     <string name="sync_progress_completed">Ukończono %1$d%%</string>
     <string name="sync_progress_x_of_n">%1$d z %2$d</string>
+    <string name="sync_progress_failed">Nieudane: %1$d</string>
     <string name="sync_progress_show_files">Pokaż pliki</string>
     <string name="sync_progress_hide_files">Ukryj pliki</string>
     <!-- Delete after backup consent notification -->
@@ -390,6 +432,10 @@
     <string name="model_download_progress">%1$s z %2$s</string>
     <string name="model_download_preparing">Przygotowywanie…</string>
     <string name="model_download_stop">Zatrzymaj</string>
+    <string name="ml_sync_channel_name">Dane twarzy i wyszukiwania</string>
+    <string name="ml_sync_channel_desc">Pokazuje postęp podczas zapisywania danych twarzy i wyszukiwania w Proton Drive lub ich przywracania.</string>
+    <string name="ml_sync_save_title">Zapisywanie danych twarzy i wyszukiwania w Drive…</string>
+    <string name="ml_sync_restore_title">Przywracanie danych twarzy i wyszukiwania z Drive…</string>
 
     <!-- Delete bottom sheet -->
     <string name="delete_album_container_warning">To usuwa album, ale zachowuje zdjęcia w Proton Drive.</string>
@@ -409,6 +455,8 @@
 
     <!-- Settings -->
     <string name="settings_title">Ustawienia</string>
+    <string name="settings_more_title">Więcej ustawień</string>
+    <string name="settings_more_desc">Uczenie maszynowe, prywatność, powiadomienia i pomoc</string>
     <string name="settings_search_hint">Szukaj w ustawieniach</string>
     <string name="settings_search_no_results">Brak pasujących ustawień</string>
     <string name="settings_sync_wifi_only">Synchronizuj tylko przez Wi‑Fi</string>
@@ -421,7 +469,7 @@
     <string name="settings_free_up_interval_1_month">1 miesiąc</string>
     <string name="settings_free_up_auto_section">Automatyczne zwalnianie</string>
     <string name="settings_free_up_auto">Automatycznie zwalniaj miejsce</string>
-    <string name="settings_free_up_auto_desc">Usuwa z urządzenia kopie zdjęć skopiowanych dawniej niż wybrany czas. Usuwane są tylko zdjęcia, które ta aplikacja wysłała i potwierdziła w Drive, a kopia w Drive pozostaje nienaruszona.</string>
+    <string name="settings_free_up_auto_desc">Usuwa z urządzenia kopie zdjęć skopiowanych dawniej niż wybrany czas. Usuwane są tylko zdjęcia, które ta aplikacja wysłała i potwierdziła w Drive. Przy włączonej kompresji wysyłanych plików w Drive zostaje tylko skompresowana kopia.</string>
     <string name="settings_free_up_interval">Przechowuj na urządzeniu przez</string>
     <string name="settings_free_up_interval_desc">Jak długo zdjęcie pozostaje na tym urządzeniu po skopiowaniu.</string>
     <string name="settings_account_section">Konto</string>
@@ -429,12 +477,41 @@
     <string name="settings_sign_out">Wyloguj się</string>
     <string name="settings_sign_out_desc">Zakończ tę sesję na tym urządzeniu.</string>
     <string name="sign_out_dialog_title">Wylogować się?</string>
-    <string name="sign_out_dialog_message">Wylogowanie usuwa te dane z tego urządzenia i nie są one przywracane po ponownym zalogowaniu (jeśli ich potrzebujesz, najpierw je wyeksportuj):</string>
+    <string name="sign_out_dialog_message">Wylogowanie usuwa te dane z tego urządzenia i nie są one przywracane po ponownym zalogowaniu:</string>
     <string name="sign_out_dialog_item_faces">Nazwane osoby i dane twarzy</string>
     <string name="sign_out_dialog_item_day_notes">Notatki w Kalendarzu</string>
     <string name="sign_out_dialog_item_vault">Ukryte zdjęcia</string>
     <string name="sign_out_dialog_confirm">Wyloguj się</string>
     <string name="sign_out_dialog_cancel">Anuluj</string>
+    <string name="sign_out_vault_heading">Ukryte zdjęcia bez kopii na Drive</string>
+    <string name="sign_out_vault_move">Przenieś do galerii</string>
+    <string name="sign_out_vault_move_desc">Trafią do folderu %1$s i zostaną na tym telefonie.</string>
+    <string name="sign_out_vault_delete">Usuń</string>
+    <string name="sign_out_vault_delete_desc">Nie ma innej kopii, więc znikną na zawsze.</string>
+    <string name="settings_vault_password">Chroń ukryte zdjęcia przy wylogowaniu</string>
+    <string name="settings_vault_password_desc">Wyłączone. Jeśli zostaniesz wylogowany bez ostrzeżenia, ukryte zdjęcia bez kopii na Drive trafią do folderu %1$s w galerii. Ustaw hasło, aby zapisać je zamiast tego w chronionym archiwum zip.</string>
+    <string name="settings_vault_password_on_desc">Włączone. Jeśli zostaniesz wylogowany bez ostrzeżenia, ukryte zdjęcia bez kopii na Drive trafią do archiwum zip chronionego hasłem.</string>
+    <string name="vault_password_title">Hasło do ukrytych zdjęć</string>
+    <string name="vault_password_warning">Przy ustawionym haśle, jeśli zostaniesz wylogowany bez ostrzeżenia, ukryte zdjęcia bez kopii na Drive zostaną zapisane w archiwum zip chronionym hasłem w folderze Pobrane, a nie w galerii. Zgubionego hasła nie da się odzyskać.</string>
+    <string name="vault_password_field">Hasło</string>
+    <string name="vault_password_repeat">Powtórz hasło</string>
+    <string name="vault_password_too_short">Użyj co najmniej %1$d znaków.</string>
+    <string name="vault_password_mismatch">Hasła nie są takie same.</string>
+    <string name="vault_password_save">Zapisz</string>
+    <string name="vault_password_remove">Usuń hasło</string>
+    <string name="vault_password_change">Zmień hasło</string>
+    <string name="vault_password_current">Obecne hasło</string>
+    <string name="vault_password_wrong">To nie jest obecne hasło.</string>
+    <string name="vault_password_new">Nowe hasło</string>
+    <string name="vault_password_remove_title">Usunąć hasło?</string>
+    <string name="vault_password_remove_body">Nic nie zostanie usunięte. Jeśli zostaniesz wylogowany bez ostrzeżenia, ukryte zdjęcia bez kopii na Drive znów trafią do folderu %1$s w galerii. Archiwa zip, które już są w folderze Pobrane, zachowują swoje hasło.</string>
+    <string name="vault_password_forgot">Nie pamiętasz hasła?</string>
+    <string name="vault_password_toast_set">Hasło ustawione</string>
+    <string name="vault_password_toast_changed">Hasło zmienione</string>
+    <string name="vault_password_toast_removed">Hasło usunięte</string>
+    <string name="vault_rescue_zip_text">Ukryte zdjęcia bez kopii na Drive zostały zapisane w archiwum zip chronionym hasłem %1$s w folderze Pobrane, aby żadne nie zginęło.</string>
+    <string name="sign_out_vault_move_zip">Zapisz w chronionym archiwum zip</string>
+    <string name="sign_out_vault_move_zip_desc">Trafią do archiwum zip chronionego hasłem w folderze Pobrane i zostaną na tym telefonie.</string>
     <string name="settings_account_storage">Pamięć Drive</string>
     <string name="settings_account_links">Szybkie linki</string>
     <string name="settings_account_link_manage">Zarządzaj kontem</string>
@@ -443,29 +520,28 @@
     <string name="settings_account_link_drive_web_desc">Przeglądaj swoje zdjęcia i pliki na drive.proton.me.</string>
     <string name="cancel">Anuluj</string>
     <string name="settings_language_system">Domyślny systemu</string>
-    <string name="settings_sync_wifi_desc">Wstrzymaj synchronizację w sieci komórkowej</string>
     <string name="settings_fullres_wifi_only">Pełna rozdzielczość tylko przez Wi‑Fi</string>
     <string name="settings_fullres_wifi_only_desc">Pobieraj zdjęcia i filmy z chmury w pełnej rozdzielczości tylko przez Wi‑Fi. Miniatury wczytują się zawsze.</string>
     <string name="viewer_wifi_for_full_quality">Połącz z Wi‑Fi, aby uzyskać pełną jakość</string>
-    <string name="settings_sync_now_action">Synchronizuj →</string>
     <string name="settings_backup_folders">Foldery kopii</string>
     <string name="settings_backup_folders_desc">Wybierz, które foldery kopiować</string>
     <!-- Sync settings reorganisation (v1.3.2): two grouped sections. -->
     <string name="settings_what_backed_up_section">Co jest kopiowane</string>
     <string name="settings_network_section">Wykorzystanie sieci</string>
     <string name="settings_continuous_backup">Ciągła kopia</string>
-    <string name="settings_continuous_backup_desc">Zdjęcia i filmy są wysyłane w ciągu kilku sekund od wykonania.</string>
     <string name="settings_backup_everything">Kopiuj wszystko</string>
-    <string name="settings_backup_everything_desc">Automatycznie wysyłaj każde zdjęcie i film z tego urządzenia.</string>
     <!-- Excluded folders feature (paired with backup-everything mode). -->
     <string name="settings_excluded_folders">Wykluczone foldery</string>
     <string name="settings_excluded_folders_desc_none">Brak wykluczonych folderów</string>
     <string name="settings_excluded_folders_desc_singular">Wykluczono 1 folder</string>
     <string name="settings_excluded_folders_desc_count">Wykluczono %1$d folderów</string>
     <string name="settings_excluded_folders_title">Wykluczone foldery</string>
-    <string name="settings_excluded_folders_intro">Zdjęcia w tych folderach nie będą kopiowane, nawet gdy „Kopiuj wszystko” jest włączone. Już wysłane elementy pozostają w Drive.</string>
+    <string name="settings_excluded_folders_intro">Foldery są kopiowane, dopóki Kopia jest zaznaczona. Zaznacz Album, aby z folderu utworzyć też album na Drive. Elementy już na Drive tam zostają.</string>
     <string name="settings_excluded_folders_empty">Nie znaleziono folderów na tym urządzeniu</string>
+    <string name="settings_excluded_folders_section_backed_up">Kopiowane (%1$d)</string>
+    <string name="settings_excluded_folders_section_excluded">Wykluczone (%1$d)</string>
     <string name="settings_excluded_folders_count_label">Wykluczono %1$d z %2$d folderów</string>
+    <string name="settings_excluded_albums_count_label">%1$d z %2$d albumów wykluczono</string>
     <string name="settings_excluded_folders_select_all">Wyklucz wszystkie</string>
     <string name="settings_excluded_folders_deselect_all">Uwzględnij wszystkie</string>
     <!-- Album mirror -->
@@ -552,20 +628,19 @@
     <string name="settings_security">Bezpieczeństwo</string>
     <string name="settings_security_desc">Blokada aplikacji, Ukryte zdjęcia</string>
     <string name="settings_strip_metadata_upload">Usuwaj metadane przy wysyłaniu</string>
-    <string name="settings_strip_metadata_upload_desc">Usuwa lokalizację i dane aparatu z wysłanej kopii. Kopia na telefonie je zachowuje, chyba że włączone jest lokalne odzwierciedlanie poniżej. Pola aparatu, znacznika czasu i oprogramowania dodaj w sekcji Dostosuj.</string>
     <string name="settings_mirror_strip_local">Odzwierciedlaj zmiany w plikach lokalnych</string>
     <string name="settings_mirror_strip_local_desc">Usuwa te dane także z kopii na telefonie, aby kopia zapasowa i plik lokalny pozostały identyczne. Wymaga dostępu do wszystkich plików i zmienia Twoje oryginalne pliki.</string>
     <string name="settings_mirror_compress_local">Kompresuj także plik lokalny</string>
     <string name="settings_mirror_compress_local_desc">Zastępuje także kopię na telefonie lżejszą wersją. Wymaga dostępu do wszystkich plików; oryginalny plik w pełnej jakości zostaje nadpisany.</string>
+    <string name="settings_compress_original_note">Oryginał w pełnej jakości jest tylko na tym telefonie. Gdy zniknie z telefonu, przez zwolnienie miejsca lub usunięcie po kopii, w Drive zostanie tylko skompresowana kopia.</string>
     <string name="onboarding_mirror_title">Dopasuj lokalne kopie</string>
     <string name="onboarding_mirror_subtitle">Zastosuj te same zmiany do oryginałów na urządzeniu</string>
     <string name="onboarding_mirror_toggle">Odzwierciedlaj zmiany w plikach lokalnych</string>
     <string name="onboarding_mirror_toggle_desc">Podczas kopiowania zastosuj te same zmiany metadanych i nazwy pliku do oryginału na urządzeniu, aby lokalny plik i skopiowana kopia pozostały identyczne. To zmienia Twoje oryginalne pliki.</string>
     <string name="onboarding_mirror_grant">Zezwól na dostęp do wszystkich plików</string>
     <string name="settings_rename_on_upload">Zmieniaj nazwę na datę wykonania przy wysyłaniu</string>
-    <string name="settings_rename_on_upload_desc">Nazywa wysłaną kopię według daty i godziny wykonania z metadanych zdjęcia lub filmu. Pliki na telefonie zachowują swoje nazwy.</string>
     <string name="settings_delete_after_backup">Usuwaj plik z urządzenia po kopii</string>
-    <string name="settings_delete_after_backup_desc">Usuwa lokalną kopię z urządzenia po tym, jak Drive ma już wysłany plik. W Androidzie 11+ trafia ona najpierw do kosza urządzenia, skąd można ją przywrócić przez około miesiąc.</string>
+    <string name="settings_delete_after_backup_desc">Usuwa lokalną kopię z urządzenia po tym, jak Drive ma już wysłany plik. W Androidzie 11+ trafia ona najpierw do kosza urządzenia, skąd można ją przywrócić przez około miesiąc. Przy włączonej kompresji wysyłanych plików w Drive zostaje tylko skompresowana kopia.</string>
     <string name="settings_strip_gps">Usuwaj lokalizację GPS</string>
     <string name="settings_strip_gps_desc">Usuwaj współrzędne GPS i dane lokalizacji</string>
     <string name="settings_strip_camera">Usuwaj informacje o aparacie</string>
@@ -576,21 +651,23 @@
     <string name="settings_strip_software_desc">Usuwaj pola oprogramowania, komentarza, autora i praw autorskich</string>
     <string name="settings_strip_authorship">Usuwaj autora i prawa autorskie</string>
     <string name="settings_strip_share">Usuwaj metadane przy udostępnianiu</string>
-    <string name="settings_strip_share_title">Metadane przy udostępnianiu</string>
     <string name="settings_strip_share_desc">Usuwa wybrane pola tylko z udostępnianej kopii, nigdy z oryginału. W przypadku filmów usuwana jest tylko lokalizacja.</string>
+    <string name="settings_external_picker">Pozwól innym aplikacjom wybierać stąd zdjęcia</string>
+    <string name="settings_external_picker_desc">Pokazuje tę aplikację tam, gdzie inne aplikacje pozwalają wybrać zdjęcie. Przekazywane są tylko wybrane zdjęcia, nigdy ukryte, a blokada aplikacji i tak najpierw pyta.</string>
+    <string name="picker_title_one">Wybierz zdjęcie</string>
+    <string name="picker_title_many">Wybierz zdjęcia</string>
+    <string name="picker_prepare_failed">Nie udało się przygotować zdjęcia. Spróbuj ponownie.</string>
+    <string name="picker_only_photos">Ta aplikacja prosi tylko o zdjęcia.</string>
+    <string name="picker_only_videos">Ta aplikacja prosi tylko o filmy.</string>
+    <string name="picker_hidden_not_handed">Ukryte zdjęcia nie są przekazywane innym aplikacjom.</string>
     <string name="settings_strip_format_note">Niektóre formaty, takie jak HEIC, nie mogą przechowywać zmian metadanych. Gdy usuwanie metadanych jest włączone, wysłana kopia takiego zdjęcia jest konwertowana do formatu JPEG, aby wybrane dane zostały faktycznie usunięte. Zdjęcie na urządzeniu pozostaje bez zmian.</string>
-    <string name="settings_compress_upload_desc">Wysyła lżejszą wersję, aby oszczędzić miejsce. Kopia na telefonie pozostaje w pełnej jakości, chyba że włączone jest lokalne odzwierciedlanie poniżej.</string>
     <string name="settings_compress_photos">Kompresuj zdjęcia</string>
     <string name="settings_compress_videos">Kompresuj filmy</string>
-    <string name="settings_compress_videos_desc">Przekodowuje filmy do mniejszego rozmiaru przed wysłaniem. Oryginał na urządzeniu nigdy nie jest zmieniany.</string>
-    <string name="settings_compress_tier_light">Lekka</string>
+    <string name="settings_compress_hdr_photos">Kompresuj także zdjęcia HDR</string>
     <string name="settings_compress_tier_light_desc">Ledwo zauważalna utrata jakości, umiarkowana oszczędność miejsca</string>
-    <string name="settings_compress_tier_balanced">Zrównoważona</string>
     <string name="settings_compress_tier_balanced_desc">Dobra jakość i solidna oszczędność miejsca</string>
-    <string name="settings_compress_tier_space_saver">Oszczędność miejsca</string>
     <string name="settings_compress_tier_space_saver_desc">Najmniejsze pliki, bardziej widoczna utrata jakości</string>
     <string name="settings_app_lock">Blokada aplikacji</string>
-    <string name="settings_app_lock_desc">Wymagaj danych biometrycznych lub PIN-u przy otwieraniu aplikacji</string>
     <string name="settings_app_lock_timeout">Zablokuj po</string>
     <string name="settings_app_lock_timeout_desc">Zablokuj aplikację ponownie po tym czasie w tle</string>
     <string name="settings_app_lock_timeout_immediate">Natychmiast</string>
@@ -603,7 +680,6 @@
     <string name="settings_app_lock_timeout_15min">15 minut</string>
     <string name="settings_app_lock_timeout_1h">1 godzina</string>
     <string name="settings_clear_cache_on_close">Czyść pamięć podręczną przy zamknięciu</string>
-    <string name="settings_clear_cache_on_close_desc">Usuwaj obejrzane zdjęcia z chmury z pamięci podręcznej po zamknięciu aplikacji</string>
     <string name="settings_screenshot_overlay">Szybkie akcje zrzutu ekranu</string>
     <string name="settings_screenshot_overlay_desc">Pokazuje mały pasek akcji na nowym zrzucie ekranu, aby można było go edytować, udostępnić, przesłać do Drive lub utworzyć link. W niektórych telefonach wbudowanego paska zrzutów nie da się wyłączyć, więc mogą pojawić się oba.</string>
     <string name="screenshot_overlay_channel_desc">Powiadomienie wyświetlane, gdy działają szybkie akcje zrzutów ekranu.</string>
@@ -628,18 +704,11 @@
     <string name="settings_timeline_section_layout">Układ</string>
     <string name="settings_timeline_section_display">Wyświetlanie</string>
     <string name="settings_show_scroll_date">Pokazuj datę podczas przewijania</string>
-    <string name="settings_show_scroll_date_desc">Podczas przewijania nad osią czasu pojawia się pływająca etykieta z miesiącem i rokiem, dzięki czemu zawsze masz punkt odniesienia w czasie.</string>
     <string name="settings_reverse_timeline">Odwróć kolejność osi czasu</string>
-    <string name="settings_reverse_timeline_desc">Pokazuj najstarsze zdjęcia na górze, a najnowsze na dole. Oś czasu otwiera się na najnowszych zdjęciach.</string>
     <string name="settings_mosaic_grid">Siatka mozaikowa</string>
-    <string name="settings_mosaic_grid_desc">Rozmieść oś czasu jako schodkową mozaikę, w której każde zdjęcie zachowuje swój kształt, dzięki czemu zdjęcia pionowe są wyższe.</string>
     <string name="settings_seamless_grid">Od krawędzi do krawędzi</string>
-    <string name="settings_seamless_grid_desc">Gęstsza siatka z kwadratowymi narożnikami i miniaturami sięgającymi krawędzi ekranu.</string>
-    <string name="timeline_filter_subtitle">Wybierz, co ukryć z głównej osi czasu zdjęć. Ukryte zdjęcia pozostają na urządzeniu i są nadal kopiowane.</string>
     <string name="timeline_filter_categories_header">Pasek kategorii</string>
     <string name="timeline_filter_layout_desc">Dotyczy wszystkich siatek zdjęć</string>
-    <string name="timeline_filter_reorder_hint">Użyj strzałek, aby ustawić kolejność paska kategorii wyświetlanego nad osią czasu zdjęć.</string>
-    <string name="timeline_filter_per_album_hint">Ukrywaj poszczególne albumy z osi czasu. Przełącznik powyżej ukrywa je wszystkie naraz.</string>
     <string name="timeline_filter_hidden_album">Ukryty album</string>
     <string name="timeline_filter_albums_header">Albumy Drive</string>
     <string name="timeline_filter_more_settings">Więcej ustawień</string>
@@ -648,11 +717,16 @@
     <string name="settings_telemetry_on">Włączona</string>
     <string name="settings_telemetry_off">Wyłączona</string>
     <string name="settings_telemetry_checking">Sprawdzanie…</string>
-    <string name="settings_privacy_map_tiles_note">Kafelki tła mapy pochodzą z OpenStreetMap, więc ich serwery widzą Twój adres IP i oglądany obszar mapy. Twoje zdjęcia i ich lokalizacje nigdy nie są wysyłane.</string>
     <string name="settings_hidden_photos">Ukryte zdjęcia</string>
     <string name="settings_hidden_photos_desc">Zdjęcia ukryte z głównej galerii, odblokowywane danymi biometrycznymi lub PIN-em urządzenia</string>
     <string name="settings_appearance">Wygląd i język</string>
-    <string name="settings_appearance_desc">Motyw, paleta, język aplikacji</string>
+    <string name="settings_appearance_desc">Motyw, język, oś czasu i albumy</string>
+    <string name="settings_section_look">Wygląd</string>
+    <string name="settings_section_library">Biblioteka</string>
+    <string name="settings_viewer">Przeglądarka zdjęć</string>
+    <string name="settings_viewer_long_press">Długie naciśnięcie w przeglądarce zdjęć</string>
+    <string name="settings_viewer_long_press_menu">Otwórz menu</string>
+    <string name="settings_viewer_long_press_menu_desc">To samo menu co trzy kropki w górnym rogu</string>
     <string name="settings_landing_tab">Karta startowa</string>
     <string name="settings_landing_tab_desc">Która karta otwiera się po uruchomieniu aplikacji</string>
     <string name="settings_strip_customize">Dostosuj, co jest usuwane</string>
@@ -661,13 +735,16 @@
     <string name="albums_empty_title">Brak albumów</string>
     <string name="albums_empty_subtitle">Albumy utworzone w Drive pojawią się tutaj</string>
     <string name="albums_empty_local">Brak folderów na tym urządzeniu</string>
+    <string name="cd_select_day">Zaznacz ten dzień</string>
     <string name="cd_select_month">Zaznacz ten miesiąc</string>
+    <string name="cd_select_year">Zaznacz ten rok</string>
     <string name="album_rename">Zmień nazwę albumu</string>
     <string name="albums_hide_album">Ukryj album</string>
     <string name="albums_reorder">Zmień kolejność albumów</string>
     <string name="album_rename_confirm">Zmień nazwę</string>
     <string name="album_remove_from_album">Usuń z albumu</string>
     <string name="album_move_to_album">Przenieś do albumu</string>
+    <string name="album_add_to_other_album">Dodaj do innego albumu</string>
     <string name="album_moved_to_album">Przeniesiono do \"%1$s\"</string>
     <string name="album_move_shared_copy_note">Zdjęcia dodane do udostępnionego albumu są kopiowane do właściciela albumu.</string>
     <string name="op_moving_to_album">Przenoszenie do albumu…</string>
@@ -708,13 +785,13 @@
     <string name="map_style_modern">Mapa świata</string>
     <string name="map_style_modern_summary">Nowoczesny globus, który możesz obracać do swoich miejsc.</string>
     <string name="settings_amoled_black">Czysta czerń (AMOLED)</string>
-    <string name="settings_amoled_black_summary">Używaj prawdziwie czarnego tła w trybie ciemnym, aby oszczędzać energię na ekranach OLED.</string>
+    <string name="settings_liquid_glass">Płynne szkło</string>
+    <string name="settings_liquid_glass_desc">Menu, nagłówki, panele i przyciski przeglądarki zdjęć rozmywają to, co jest pod nimi.</string>
+    <string name="settings_seasonal_logo">Logo sezonowe</string>
+    <string name="settings_seasonal_logo_desc">Pokazuje świąteczne logo w aplikacji w okresie świąt</string>
     <string name="settings_tint_cloud">Odznaki chmury w kolorze akcentu</string>
-    <string name="settings_tint_cloud_summary">Używaj koloru akcentu dla odznak zdjęć z kopią zapasową zamiast zieleni.</string>
     <string name="settings_gif_autoplay_grid">Odtwarzaj GIF-y w siatkach</string>
-    <string name="settings_gif_autoplay_grid_summary">Animuj GIF-y na osi czasu, w albumach i folderach urządzenia. Gdy wyłączone, pokazywana jest nieruchoma klatka.</string>
     <string name="settings_gif_autoplay_covers">Odtwarzaj okładki albumów GIF</string>
-    <string name="settings_gif_autoplay_covers_summary">Animuj okładkę albumu, gdy jest GIF-em, także w albumach w chmurze (okładka pobiera się raz).</string>
 
     <!-- Language -->
     <string name="language_en">English</string>
@@ -728,6 +805,7 @@
     <string name="language_sk">Slovak, Slovenčina</string>
     <string name="language_sl">Slovenian, Slovenščina</string>
     <string name="language_cs">Czech, Čeština</string>
+    <string name="language_tr">Turkish, Türkçe</string>
     <string name="language_section">Język wyświetlania</string>
 
     <!-- About -->
@@ -751,6 +829,7 @@
     <string name="about_lib_hilt">Wstrzykiwanie zależności</string>
     <string name="about_lib_coil">Biblioteka wczytywania obrazów</string>
     <string name="about_lib_room">Lokalna baza danych</string>
+    <string name="about_lib_sqlcipher">Szyfrowanie bazy danych, licencja BSD 3-clause</string>
     <string name="about_lib_gopenpgp">Implementacja OpenPGP</string>
     <string name="about_lib_geonames">Zbiór nazw miast, na licencji CC BY 4.0</string>
     <string name="about_lib_osmdroid">Widok mapy, na licencji Apache 2.0</string>
@@ -761,6 +840,12 @@
     <string name="albums_create_album">Utwórz album</string>
     <string name="albums_create_album_hint">Nazwa albumu</string>
     <string name="albums_no_photos">Brak zdjęć w tym albumie</string>
+    <plurals name="albums_photos_uploading">
+        <item quantity="one">Przesyłanie %1$d zdjęcia</item>
+        <item quantity="few">Przesyłanie %1$d zdjęć</item>
+        <item quantity="many">Przesyłanie %1$d zdjęć</item>
+        <item quantity="other">Przesyłanie %1$d zdjęcia</item>
+    </plurals>
     <string name="albums_download_all">Pobierz wszystko</string>
     <!-- Background album-download notification. -->
     <string name="album_download_channel_name">Pobieranie albumów</string>
@@ -774,7 +859,7 @@
     <string name="metadata_edit_notification_progress">%1$d z %2$d</string>
     <!-- Google Takeout import notification. -->
     <string name="import_channel_name">Import zdjęć</string>
-    <string name="import_channel_desc">Pokazuje postęp podczas importowania eksportu Google Takeout do Proton Drive.</string>
+    <string name="import_channel_desc">Pokazuje postęp podczas importowania zdjęć do Proton Drive.</string>
     <string name="import_notification_title">Importowanie zdjęć…</string>
     <string name="import_notification_progress">%1$d z %2$d</string>
     <string name="import_notification_done_title">Import zakończony</string>
@@ -784,16 +869,35 @@
     <string name="import_stage_progress">%1$d z %2$d</string>
     <!-- Google Takeout import screen. -->
     <string name="import_title">Importuj zdjęcia</string>
-    <string name="import_row_desc">Przenieś eksport Google Photos lub Ente do Proton Drive</string>
-    <string name="import_explainer">Zaimportuj eksport Google Takeout lub Ente jako plik .zip. Twoje zdjęcia zostaną przesłane do Proton Drive z oryginalną datą i lokalizacją.</string>
-    <string name="import_choose_zip">Wybierz plik .zip z Takeout</string>
+    <string name="import_row_desc">Przenieś eksport Google Photos lub Ente albo dowolny zip ze zdjęciami do Proton Drive</string>
+    <string name="import_explainer">Zaimportuj eksport Google Takeout lub Ente albo dowolny plik .zip lub folder ze zdjęciami, na przykład pobrany z Dropboxa. Twoje zdjęcia zostaną przesłane prosto do Proton Drive z oryginalną datą i lokalizacją, bez dodawania ich do galerii.</string>
+    <string name="import_choose_zip">Wybierz plik .zip</string>
+    <string name="import_choose_folder">Wybierz folder</string>
     <string name="import_scanning">Odczytywanie eksportu…</string>
     <string name="import_progress_count">%1$d / %2$d</string>
     <string name="import_done_title">Import zakończony</string>
     <string name="import_done_summary">%1$d zaimportowano, %2$d pominięto, %3$d nie udało się</string>
     <string name="import_done_button">Gotowe</string>
     <string name="import_failed_title">Import nie powiódł się</string>
-    <string name="import_failed_msg">Coś poszło nie tak podczas importu. Wybierz plik i spróbuj ponownie.</string>
+    <string name="import_failed_msg">Coś poszło nie tak podczas importu. Wybierz plik zip lub folder i spróbuj ponownie.</string>
+    <string name="import_reason_storage">Na urządzeniu zabrakło wolnego miejsca.</string>
+    <string name="import_reason_source">Nie udało się odczytać eksportu z miejsca, w którym jest zapisany.</string>
+    <string name="import_reason_archive">Eksport wygląda na uszkodzony lub niekompletny.</string>
+    <string name="import_reason_other">Coś poszło nie tak podczas odczytu eksportu.</string>
+    <string name="import_failed_hint_resume">Wybierz plik zip lub folder ponownie. Import wznowi się od miejsca, w którym się zatrzymał.</string>
+    <string name="import_failed_hint_archive">Spróbuj pobrać tę część eksportu ponownie.</string>
+    <string name="import_review_partial">%1$s Poniżej widać tylko część eksportu. Zaimportuj te zdjęcia, a potem wybierz plik zip lub folder ponownie, aby dodać resztę.</string>
+    <string name="import_review_cut_short">Ten plik zip jest niekompletny: brakuje jego końca, więc nie ma w nim wszystkich zdjęć. Pobierz go ponownie, aby uzyskać resztę.</string>
+    <plurals name="import_review_unreadable">
+        <item quantity="one">Nie udało się odczytać %1$d zdjęcia lub filmu z eksportu, więc zostało pominięte.</item>
+        <item quantity="few">Nie udało się odczytać %1$d zdjęć lub filmów z eksportu, więc zostały pominięte.</item>
+        <item quantity="many">Nie udało się odczytać %1$d zdjęć lub filmów z eksportu, więc zostały pominięte.</item>
+        <item quantity="other">Nie udało się odczytać %1$d zdjęcia lub filmu z eksportu, więc zostały pominięte.</item>
+    </plurals>
+    <string name="import_scan_bytes">Odczytywanie eksportu: %1$s z %2$s</string>
+    <string name="import_scan_notification">Odczytywanie eksportu: %1$d%%</string>
+    <string name="import_resuming">Wznawianie od miejsca zatrzymania</string>
+    <string name="import_catchup_bytes">Wznawianie od miejsca zatrzymania: %1$s z %2$s</string>
     <!-- Import review queue. -->
     <string name="import_staging_title">Przygotowywanie importu</string>
     <string name="import_uploading_title">Wysyłanie zdjęć</string>
@@ -813,7 +917,7 @@
     <string name="import_review_detail_description">Opis</string>
     <string name="import_review_detail_filename">Nazwa pliku</string>
     <string name="import_review_detail_source">Źródło</string>
-    <string name="import_review_source">Eksport Google Photos lub Ente</string>
+    <string name="import_review_source">Import z pliku .zip lub folderu</string>
     <!-- Recent imports history. -->
     <string name="import_history_title">Ostatnie importy</string>
     <string name="import_history_row">%1$d zaimportowano</string>
@@ -874,6 +978,45 @@
     <string name="albums_delete_would_lose_title">Część zdjęć jest tylko tutaj</string>
     <string name="albums_delete_would_lose_body">Osoby, którym udostępniono ten album, dodały zdjęcia, których nie ma w Twojej bibliotece. Usunięcie albumu usunie także te zdjęcia.</string>
     <string name="albums_delete_would_lose_action">Usuń mimo to</string>
+    <plurals name="albums_selected_count">
+        <item quantity="one">%d album</item>
+        <item quantity="few">%d albumy</item>
+        <item quantity="many">%d albumów</item>
+        <item quantity="other">%d albumu</item>
+    </plurals>
+    <plurals name="albums_bulk_delete_title">
+        <item quantity="one">Usunąć %d album?</item>
+        <item quantity="few">Usunąć %d albumy?</item>
+        <item quantity="many">Usunąć %d albumów?</item>
+        <item quantity="other">Usunąć %d albumu?</item>
+    </plurals>
+    <string name="albums_bulk_delete_message">Albumy zostaną usunięte i nie da się ich przywrócić. Zdjęcia na Twojej osi czasu zostają.</string>
+    <string name="albums_bulk_delete_message_one">Album zostanie usunięty i nie da się go przywrócić. Zdjęcia na Twojej osi czasu zostają.</string>
+    <plurals name="albums_bulk_deleted">
+        <item quantity="one">Usunięto %d album</item>
+        <item quantity="few">Usunięto %d albumy</item>
+        <item quantity="many">Usunięto %d albumów</item>
+        <item quantity="other">Usunięto %d albumu</item>
+    </plurals>
+    <string name="albums_bulk_delete_partial">Usunięto %1$d z %2$d albumów</string>
+    <plurals name="albums_bulk_hide_title">
+        <item quantity="one">Ukryć %d album?</item>
+        <item quantity="few">Ukryć %d albumy?</item>
+        <item quantity="many">Ukryć %d albumów?</item>
+        <item quantity="other">Ukryć %d albumu?</item>
+    </plurals>
+    <string name="albums_bulk_hide_message">Albumy i ich zdjęcia znikną z każdego innego widoku, a otworzysz je tylko w Ukrytych. W Proton Drive nic się nie zmienia.</string>
+    <string name="albums_bulk_hide_message_one">Album i jego zdjęcia znikną z każdego innego widoku, a otworzysz go tylko w Ukrytych. W Proton Drive nic się nie zmienia.</string>
+    <string name="albums_bulk_hide_label">Ukryj</string>
+    <plurals name="albums_bulk_hidden">
+        <item quantity="one">Ukryto %d album</item>
+        <item quantity="few">Ukryto %d albumy</item>
+        <item quantity="many">Ukryto %d albumów</item>
+        <item quantity="other">Ukryto %d albumu</item>
+    </plurals>
+    <string name="albums_bulk_partial">Gotowe: %1$d z %2$d albumów</string>
+    <string name="albums_bulk_stranded_title">Niektóre zdjęcia są tylko w tych albumach</string>
+    <string name="albums_bulk_stranded_body">Osoby, którym udostępniono te albumy, dodały zdjęcia, których nie ma w Twojej bibliotece. Usunięcie albumów usunie także te zdjęcia.</string>
     <string name="albums_renamed_to">Zmieniono nazwę na „%1$s”</string>
 
     <!-- Share -->
@@ -884,6 +1027,8 @@
     <string name="share_all">Wszystkie</string>
     <string name="share_shared_with_me">Udostępnione mnie</string>
     <string name="share_shared_by_me">Udostępnione przeze mnie</string>
+    <string name="share_scope_with_me">Ze mną</string>
+    <string name="share_scope_by_me">Przeze mnie</string>
     <string name="share_filter_account">Filtruj według konta</string>
 
     <!-- Share sheet, redesigned to mirror the Drive web dialog -->
@@ -943,6 +1088,8 @@
 
     <!-- Content filter sheet -->
     <string name="filter_title">Filtr</string>
+    <string name="filter_quick_dates">Szybkie daty</string>
+    <string name="filter_pick_date">Wybierz datę</string>
     <string name="filter_type_label">Typ</string>
     <string name="filter_type_videos">Filmy</string>
     <string name="filter_sync_label">Stan synchronizacji</string>
@@ -960,10 +1107,21 @@
 
     <!-- Search -->
     <string name="search_title">Szukaj</string>
-    <string name="search_placeholder">Szukaj według nazwy pliku</string>
-    <string name="search_placeholder_semantic">Szukaj zdjęć</string>
+    <string name="search_placeholder">Szukaj zdjęć</string>
     <string name="search_empty_idle">Wpisz nazwę, aby rozpocząć wyszukiwanie</string>
     <string name="search_empty_no_results">Brak dopasowań</string>
+    <string name="search_rel_today">dzisiaj|dziś</string>
+    <string name="search_rel_yesterday">wczoraj</string>
+    <string name="search_rel_this_month">ten miesiąc|w tym miesiącu</string>
+    <string name="search_rel_last_month">zeszły miesiąc|ostatni miesiąc|w zeszłym miesiącu|poprzedni miesiąc</string>
+    <string name="search_rel_this_year">ten rok|w tym roku</string>
+    <string name="search_rel_last_year">zeszły rok|ostatni rok|w zeszłym roku|poprzedni rok|rok temu</string>
+    <string name="search_rel_this_week">ten tydzień|w tym tygodniu</string>
+    <string name="search_rel_last_week">zeszły tydzień|ostatni tydzień|w zeszłym tygodniu|poprzedni tydzień</string>
+    <string name="search_ago_days"># dzień temu|# dni temu|dzień temu</string>
+    <string name="search_ago_weeks"># tydzień temu|# tygodnie temu|# tygodni temu|tydzień temu</string>
+    <string name="search_ago_months"># miesiąc temu|# miesiące temu|# miesięcy temu|miesiąc temu</string>
+    <string name="search_ago_years"># rok temu|# lata temu|# lat temu|rok temu</string>
     <string name="search_section_on_this_day">Tego dnia</string>
     <string name="search_section_on_this_day_years">%1$d rok temu</string>
     <string name="search_section_on_this_day_years_plural">%1$d lat temu</string>
@@ -973,9 +1131,6 @@
     <!-- Map -->
     <string name="map_title">Mapa</string>
     <string name="map_vector_title">Mapa świata</string>
-    <string name="map_card_title">Mapa</string>
-    <string name="map_card_subtitle_empty">Brak zlokalizowanych zdjęć</string>
-    <string name="map_card_calendar_subtitle">Widok kalendarza Twoich zdjęć</string>
     <string name="map_search_places">Szukaj miejsc</string>
     <string name="places_title">Miejsca</string>
     <string name="map_search_no_places">Brak miejsc</string>
@@ -988,6 +1143,8 @@
 
     <!-- Photo viewer slideshow controls -->
     <string name="viewer_play_slideshow">Odtwórz pokaz slajdów</string>
+    <string name="viewer_video_seek_seconds">%1$d s</string>
+    <string name="viewer_video_hold_speed">%1$s×</string>
     <string name="viewer_pause_slideshow">Wstrzymaj pokaz slajdów</string>
 
     <!-- Widget -->
@@ -1008,7 +1165,12 @@
     <string name="widget_mode_cloud">Zdjęcia z chmury</string>
     <string name="widget_mode_cloud_desc">Pokazuj zdjęcia z zaszyfrowanej pamięci podręcznej chmury, nie udostępniając ich innym aplikacjom</string>
     <string name="widget_section_choose_cloud_photos">Wybierz zdjęcia z chmury</string>
-    <string name="widget_cloud_photos_selected">Wybrano %d zdjęć z chmury</string>
+    <plurals name="widget_cloud_photos_selected">
+        <item quantity="one">Wybrano %d zdjęcie z chmury</item>
+        <item quantity="few">Wybrano %d zdjęcia z chmury</item>
+        <item quantity="many">Wybrano %d zdjęć z chmury</item>
+        <item quantity="other">Wybrano %d zdjęcia z chmury</item>
+    </plurals>
     <string name="widget_no_cloud_photos">Brak zdjęć z chmury</string>
     <string name="widget_no_cloud_albums">Brak albumów z chmury. Otwórz aplikację, aby zsynchronizować swoje albumy.</string>
     <string name="widget_interval_section">Zmieniaj zdjęcie co</string>
@@ -1018,7 +1180,12 @@
     <string name="widget_interval_8hr">8 godzin</string>
     <string name="widget_interval_1day">1 dzień</string>
     <string name="widget_add_button">Dodaj widżet</string>
-    <string name="widget_photos_selected">Wybrano %d zdjęć</string>
+    <plurals name="widget_photos_selected">
+        <item quantity="one">Wybrano %d zdjęcie</item>
+        <item quantity="few">Wybrano %d zdjęcia</item>
+        <item quantity="many">Wybrano %d zdjęć</item>
+        <item quantity="other">Wybrano %d zdjęcia</item>
+    </plurals>
     <string name="widget_no_photos">Nie znaleziono zdjęć</string>
 
     <plurals name="delete_title_plural">
@@ -1074,16 +1241,39 @@
     <!-- "On this day" memories card on the Photos tab. Shown above the grid when the user
          has photos taken on TODAY's calendar date (same month + day) in earlier years. -->
     <string name="gallery_on_this_day">Tego dnia</string>
+    <string name="settings_on_this_day_range">Dni przed i po</string>
+    <string name="settings_on_this_day_range_desc">0 pokazuje tylko sam dzień. Od 1 do 3 dodaje tyle dni przed i po nim.</string>
     <plurals name="count_years_ago_plural">
         <item quantity="one">%1$d rok temu</item>
         <item quantity="few">%1$d lata temu</item>
         <item quantity="many">%1$d lat temu</item>
-        <item quantity="other">%1$d lat temu</item>
+        <item quantity="other">%1$d roku temu</item>
     </plurals>
 
     <!-- Memories screen -->
     <string name="memories_title">Kolekcja</string>
     <string name="memories_seasons">Pory roku</string>
+    <string name="memories_themes">Tematy</string>
+    <string name="content_theme_food">Jedzenie</string>
+    <string name="content_theme_pets">Zwierzęta domowe</string>
+    <string name="content_theme_animals">Zwierzęta</string>
+    <string name="content_theme_beach">Plaża</string>
+    <string name="content_theme_mountains">Góry</string>
+    <string name="content_theme_nature">Przyroda</string>
+    <string name="content_theme_flowers">Kwiaty</string>
+    <string name="content_theme_city">Miasto</string>
+    <string name="content_theme_night">Noc</string>
+    <string name="content_theme_sunsets">Zachody słońca</string>
+    <string name="content_theme_sky">Niebo</string>
+    <string name="content_theme_snow">Śnieg</string>
+    <string name="content_theme_portraits">Portrety</string>
+    <string name="content_theme_group_photos">Zdjęcia grupowe</string>
+    <string name="content_theme_celebrations">Uroczystości</string>
+    <string name="content_theme_sports">Sport</string>
+    <string name="content_theme_cars">Samochody</string>
+    <string name="content_theme_documents">Dokumenty</string>
+    <string name="content_theme_screenshots">Zrzuty ekranu</string>
+    <string name="content_theme_drawings">Rysunki</string>
     <string name="season_winter">Zima</string>
     <string name="season_spring">Wiosna</string>
     <string name="season_summer">Lato</string>
@@ -1094,6 +1284,7 @@
     <!-- Viewer overflow menu -->
     <string name="viewer_menu_more">Więcej</string>
     <string name="viewer_menu_save_to_device">Zapisz na urządzeniu</string>
+    <string name="viewer_set_as">Ustaw jako</string>
     <string name="viewer_menu_details">Szczegóły</string>
     <string name="viewer_menu_delete">Usuń</string>
     <string name="hide_confirm_action">Ukryj</string>
@@ -1103,17 +1294,18 @@
     <string name="cd_motion_photo">Zdjęcie ruchome</string>
     <string name="cd_panorama">Panorama</string>
     <string name="cd_play_motion_photo">Odtwórz zdjęcie ruchome</string>
+    <string name="cd_video_play">Odtwórz</string>
+    <string name="cd_video_pause">Wstrzymaj</string>
     <string name="cd_stop_motion_photo">Zatrzymaj zdjęcie ruchome</string>
     <string name="cd_exit_panorama">Zamknij panoramę</string>
     <string name="viewer_view_panorama">Wyświetl panoramę</string>
     <string name="viewer_exit_panorama">Zamknij</string>
     <string name="motion_photo_play_failed">Nie udało się odtworzyć tego zdjęcia ruchomego.</string>
-    <string name="viewer_video_play_failed">Tego filmu nie można odtworzyć</string>
+    <string name="viewer_video_unplayable">Tego formatu wideo nie można tu odtworzyć. Pobierz plik i obejrzyj go w innym odtwarzaczu.</string>
 
     <!-- Video editor -->
     <string name="video_editor_trim">Przytnij</string>
     <string name="video_editor_rotate">Obróć</string>
-    <string name="video_editor_save_copy">Zapisz jako kopię</string>
     <string name="video_editor_crop">Kadruj</string>
     <string name="video_editor_audio">Muzyka</string>
     <string name="video_editor_add_music">Dodaj muzykę</string>
@@ -1133,6 +1325,10 @@
     <string name="calendar_title">Kalendarz</string>
     <string name="calendar_search_placeholder">Szukaj według miesiąca, roku lub opisu</string>
     <string name="calendar_search_cd">Przeszukaj kalendarz</string>
+    <string name="calendar_layout_month">Miesiąc po miesiącu</string>
+    <string name="calendar_layout_scroll">Wszystkie miesiące na jednej liście</string>
+    <string name="calendar_prev_month">Poprzedni miesiąc</string>
+    <string name="calendar_next_month">Następny miesiąc</string>
     <string name="day_detail_description_hint">Dodaj notatkę o tym dniu</string>
     <string name="day_detail_edit_description_title">Edytuj opis</string>
     <string name="day_detail_save">Zapisz</string>
@@ -1146,7 +1342,6 @@
     <string name="update_downloading">Pobieranie aktualizacji… %1$d%%</string>
     <string name="update_install_prompt">Pobieranie zakończone. Zainstalować teraz?</string>
     <string name="update_check_settings_row">Sprawdź aktualizacje</string>
-    <string name="update_check_settings_summary">Masz wersję %1$s</string>
     <string name="update_no_update">Masz najnowszą wersję.</string>
     <string name="update_check_failed">Nie udało się sprawdzić aktualizacji. Spróbuj ponownie później.</string>
     <string name="update_permission_required">Zezwól na instalowanie nieznanych aplikacji w ustawieniach systemu, aby zaktualizować.</string>
@@ -1157,7 +1352,6 @@
     <string name="cd_status_cloud_only">Tylko Proton Drive</string>
     <string name="cd_status_hidden_local">Ukryte na tym urządzeniu</string>
     <string name="cd_status_backed_up">Skopiowane</string>
-    <string name="cd_status_in_album">W tym albumie</string>
     <string name="cd_status_all_selected_in_album">Wszystkie zaznaczone zdjęcia są w tym albumie</string>
     <string name="cd_status_some_selected_in_album">%1$d z %2$d zaznaczonych zdjęć jest w tym albumie</string>
     <string name="cd_status_excluded">Wykluczone</string>
@@ -1169,6 +1363,7 @@
     <string name="cd_editor_reset">Resetuj</string>
     <string name="cd_viewer_edit">Edytuj</string>
     <string name="cd_viewer_metadata_edit">Edytuj pole</string>
+    <string name="cd_viewer_open_map">Pokaż na mapie</string>
     <string name="cd_clear_search">Wyczyść wyszukiwanie</string>
     <string name="cd_album_fully_backed_up">W pełni skopiowane</string>
     <string name="cd_album_partially_backed_up">Częściowo skopiowane</string>
@@ -1192,6 +1387,11 @@
     <string name="device_folders_section">Foldery na tym urządzeniu</string>
     <string name="device_folder_already_backed_up">Już skopiowane do Drive</string>
     <string name="backup_started">Kopiowanie do Drive</string>
+    <string name="share_backup_label">Kopia w Drive</string>
+    <string name="share_backup_sign_in">Zaloguj się, aby skopiować do Drive</string>
+    <string name="share_backup_unreadable">Z udostępnionych elementów nie udało się odczytać żadnego zdjęcia ani filmu</string>
+    <string name="share_backup_some_unreadable">Kopiowanie do Drive. Pominięto %1$d z %2$d, bo nie dało się ich odczytać</string>
+    <string name="share_backup_saved_to_phone">Zapisano na telefonie, kopiowanie do Drive</string>
     <string name="upload_confirm_title">Wysłać do Drive?</string>
     <string name="upload_confirm_message">Skopiować %1$d zaznaczonych do Proton Drive?</string>
     <string name="upload_action_short">Wyślij</string>
@@ -1208,6 +1408,15 @@
     <string name="device_folder_hide_card">Ukryj folder</string>
     <string name="device_folder_hide_card_sub">Usuwa folder z Albumów i przenosi jego zdjęcia do Ukrytych zdjęć, poza galerię urządzenia, więc inne aplikacje przestają je pokazywać. Kopie w Proton Drive pozostają dokładnie takie same.</string>
     <string name="device_folder_unhide">Odkryj folder</string>
+    <string name="device_folder_delete">Usuń folder</string>
+    <string name="device_folder_delete_confirm_title">Usunąć ten folder?</string>
+    <plurals name="device_folder_delete_confirm_body">
+        <item quantity="one">Cała zawartość folderu \"%2$s\", %1$d zdjęcie lub film, zostanie usunięta z tego urządzenia.</item>
+        <item quantity="few">Cała zawartość folderu \"%2$s\", %1$d zdjęcia i filmy, zostanie usunięta z tego urządzenia.</item>
+        <item quantity="many">Cała zawartość folderu \"%2$s\", %1$d zdjęć i filmów, zostanie usunięta z tego urządzenia.</item>
+        <item quantity="other">Cała zawartość folderu \"%2$s\", %1$d zdjęcia i filmy, zostanie usunięta z tego urządzenia.</item>
+    </plurals>
+    <string name="device_folder_delete_no_trash">Ta wersja Androida nie ma kosza, więc usunięcie z tego urządzenia jest trwałe.</string>
     <string name="sync_folders_add_dialog_title">Dodaj folder</string>
     <string name="sync_folders_add_row_title">Dodaj folder według nazwy</string>
     <string name="sync_folders_add_dialog_name_hint">Nazwa folderu</string>
@@ -1249,6 +1458,13 @@
         <item quantity="other">Usunąć kopie %1$d zdjęć z urządzenia i zwolnić %2$s? Pozostaną na Drive.</item>
     </plurals>
     <string name="settings_free_up_error">Nie udało się zwolnić miejsca: %1$s</string>
+    <string name="free_up_skipped_pre_r">Niektóre kopie na urządzeniu wymagają Androida 11 lub nowszego do usunięcia i zostały pominięte.</string>
+    <plurals name="free_up_kept_unchecked">
+        <item quantity="one">Zachowano %1$d zdjęcie, bo nie dało się go porównać z kopią zapasową.</item>
+        <item quantity="few">Zachowano %1$d zdjęcia, bo nie dało się ich porównać z kopią zapasową.</item>
+        <item quantity="many">Zachowano %1$d zdjęć, bo nie dało się ich porównać z kopią zapasową.</item>
+        <item quantity="other">Zachowano %1$d zdjęcia, bo nie dało się ich porównać z kopią zapasową.</item>
+    </plurals>
     <!-- Upload status labels (Sync progress panel) -->
     <string name="upload_status_uploading">Wysyłanie…</string>
     <string name="upload_status_encrypting">Szyfrowanie…</string>
@@ -1268,7 +1484,7 @@
     <string name="rename_sheet_option_local_subtitle">Aktualizuje plik w miejscu na Twoim urządzeniu.</string>
     <string name="rename_sheet_option_copy_title">Zapisz jako kopię</string>
     <string name="rename_sheet_option_copy_subtitle_cloud">Wysyła jako nowe zdjęcie. Oryginał pozostaje w Drive.</string>
-    <string name="rename_sheet_option_copy_subtitle_local">Tworzy nowy plik w Pictures.</string>
+    <string name="rename_sheet_option_copy_subtitle_local">Tworzy nowy plik w folderze aparatu.</string>
     <string name="rename_sheet_option_copy_subtitle_vault">Tworzy drugą kopię w Ukrytych zdjęciach.</string>
     <string name="save_to_library_confirm_title">Zapisz w mojej bibliotece</string>
     <string name="save_to_library_confirm_body_fmt">Kopiowanie %1$d elementów do Twojej biblioteki. Pojawią się w Zdjęciach, gdy tylko kopiowanie się zakończy.</string>
@@ -1289,18 +1505,24 @@
     <string name="force_update_body">Ta wersja nie jest już obsługiwana. Zaktualizuj, aby kontynuować.</string>
     <string name="force_update_action">Aktualizuj</string>
     <string name="notifications_title">Powiadomienia</string>
-    <string name="notifications_subtitle">Wybierz, które powiadomienia aplikacja może pokazywać. Domyślnie wszystko jest włączone.</string>
-    <string name="notifications_nav_desc">Wybierz, które powiadomienia widzisz</string>
     <string name="notifications_backup_status">Stałe powiadomienie o kopii</string>
     <string name="notifications_backup_status_desc">Pokazuj stałe powiadomienie, gdy aplikacja wyszukuje nowe zdjęcia. Kopia działa dalej, a powiadomienia o wysyłaniu nadal się pojawiają, gdy jest wyłączone; nowe zdjęcia mogą być po prostu wykrywane nieco mniej natychmiastowo.</string>
     <string name="notifications_album_download">Pobieranie albumów</string>
-    <string name="notifications_album_download_desc">Pokazuj postęp i podsumowanie, gdy pobierasz album na urządzenie.</string>
     <string name="notifications_delete_reminder">Przypomnienie o usuwaniu po kopii</string>
-    <string name="notifications_delete_reminder_desc">Po kopii przypominaj mi, które zdjęcia można bezpiecznie usunąć z tego urządzenia.</string>
     <string name="notifications_update_available">Dostępna nowa wersja</string>
-    <string name="notifications_update_available_desc">Szukaj nowszej wersji w tle i wyślij powiadomienie, gdy tylko się ukaże. Przez Wi-Fi aktualizacja pobiera się z wyprzedzeniem, więc instalacja jest natychmiastowa.</string>
     <string name="update_channel_name">Aktualizacje aplikacji</string>
     <string name="update_channel_desc">Informuje, gdy dostępna jest nowsza wersja aplikacji.</string>
+    <string name="vault_rescue_channel_name">Powiadomienia o wylogowaniu</string>
+    <string name="vault_rescue_channel_desc">Informuje, co stało się z ukrytymi zdjęciami po wylogowaniu.</string>
+    <string name="vault_rescue_title">Sesja została zakończona</string>
+    <string name="vault_rescue_text">Ukryte zdjęcia bez kopii na Drive zostały przeniesione z powrotem do galerii, do folderu %1$s, aby żadne nie zginęło.</string>
+    <string name="vault_rescue_kept_text">Nie udało się odczytać hasła do ukrytych zdjęć, więc ukryte zdjęcia bez kopii na Drive zostały w aplikacji, zamiast trafić bez ochrony do galerii. Otwórz Ukryte zdjęcia i wpisz hasło, aby je zobaczyć.</string>
+    <string name="vault_signout_kept_title">Ukryte zdjęcia zostały w aplikacji</string>
+    <string name="vault_signout_kept_text">Części ukrytych zdjęć bez kopii na Drive nie udało się przenieść do galerii, więc zostały w aplikacji. Otwórz Ukryte zdjęcia, aby je zobaczyć.</string>
+    <string name="vault_rescue_partial_text">Część ukrytych zdjęć bez kopii na Drive została przeniesiona z powrotem do galerii, do folderu %1$s. Pozostałych nie udało się przenieść, więc zostały w aplikacji. Otwórz Ukryte zdjęcia, aby je zobaczyć.</string>
+    <string name="vault_rescue_not_moved_text">Nie udało się przenieść ukrytych zdjęć bez kopii na Drive z powrotem do galerii, więc zostały w aplikacji. Otwórz Ukryte zdjęcia, aby je zobaczyć.</string>
+    <string name="vault_rescue_zip_failed_text">Nie udało się zapisać ukrytych zdjęć bez kopii na Drive w archiwum zip chronionym hasłem w folderze Pobrane, więc zostały w aplikacji. Otwórz Ukryte zdjęcia, aby je zobaczyć.</string>
+    <string name="vault_signout_kept_drive_text">Drive nie potwierdził, że nadal ma część ukrytych zdjęć, więc pozostały w aplikacji i nie zostały usunięte. Po zalogowaniu pojawią się ponownie w Ukrytych zdjęciach.</string>
     <string name="update_notification_text">Dotknij, aby zainstalować wersję %1$s.</string>
     <string name="settings_backup_how_section">Jak działa kopia</string>
     <string name="settings_theme_palette">Motyw i paleta</string>
@@ -1314,13 +1536,62 @@
     <string name="albums_filter_sheet_title">Filtr albumów</string>
     <string name="albums_filter_default_heading">Domyślnie przy otwieraniu</string>
     <string name="albums_filter_remember_last">Zapamiętaj ostatnio użyty filtr</string>
-    <string name="albums_filter_remember_last_summary">Otwieraj albumy z ostatnio wybranym filtrem</string>
+    <string name="albums_show_collection">Pokaż rząd skrótów</string>
+    <string name="albums_shortcuts_heading">Skróty</string>
+    <string name="albums_filter_excluded">Wykluczone</string>
+    <string name="albums_excluded_empty">Brak wykluczonych albumów ani folderów</string>
+    <string name="albums_exclude_from_albums">Wyklucz z Albumów</string>
+    <string name="albums_show_in_albums">Pokaż w Albumach</string>
     <string name="albums_sort_heading">Sortuj według</string>
     <string name="albums_cover_size_heading">Rozmiar okładki</string>
     <string name="albums_sort_custom">Własna kolejność</string>
     <string name="albums_sort_name">Nazwa (A-Z)</string>
     <string name="albums_sort_activity">Ostatnia aktywność</string>
     <string name="albums_sort_count">Liczba zdjęć</string>
+    <string name="albums_show_heading">Pokaż</string>
+    <string name="albums_view_heading">Widok</string>
+    <string name="albums_view_grid">Siatka</string>
+    <string name="albums_view_list">Lista</string>
+    <string name="people_display_settings">Wyświetlanie</string>
+    <string name="people_follow_albums">Tak jak karta Albumy</string>
+    <string name="people_follow_albums_desc">Pokazuje osoby w widoku i rozmiarze okładek karty Albumy</string>
+    <string name="drive_backup_section">Kopia na Proton Drive</string>
+    <string name="drive_backup_switch_title">Kopia zapasowa w Proton Drive</string>
+    <string name="drive_backup_switch_desc">Zapisuje twarze, wyszukiwanie, etykiety, ukryte elementy i ustawienia na Dysku i pobiera to, co zapisał twój komputer lub inne telefony, dzięki czemu rozpoznawanie twarzy lub wyszukiwanie wykonane na innym urządzeniu pojawia się także tutaj. Działa samo.</string>
+    <string name="drive_backup_sync_now">Synchronizuj teraz</string>
+    <string name="drive_backup_turn_on_title">Włączyć kopię zapasową w Proton Drive?</string>
+    <string name="drive_backup_turn_on_msg">Na innym telefonie potrzebny jest Photos for Proton 2.6.0 lub nowszy, a na komputerze Photos for Proton desktop 1.3.0 lub nowszy. Starsza wersja zostawia w spokoju to, co zapisuje ten telefon, i zachowuje własne dane bez zmian.</string>
+    <string name="drive_backup_turn_on">Włącz</string>
+    <string name="drive_backup_prompt_title">Włączyć kopię zapasową w Proton Drive?</string>
+    <string name="drive_backup_prompt_faces">Grupy twarzy i imiona</string>
+    <string name="drive_backup_prompt_search">Indeks wyszukiwania i tekst znaleziony na zdjęciach</string>
+    <string name="drive_backup_prompt_rest">Etykiety, ukryte elementy i ustawienia</string>
+    <string name="drive_backup_prompt_note">Zaszyfrowane i tylko na Twoim własnym Dysku. Możesz to wyłączyć w Ustawieniach.</string>
+    <string name="drive_backup_prompt_not_now">Nie teraz</string>
+    <string name="drive_copies_row">Kopie na Drive</string>
+    <string name="drive_copies_row_desc">Które urządzenie co zapisało i kiedy</string>
+    <string name="drive_copies_this_device">Ten telefon</string>
+    <string name="drive_copies_other_device">Inne urządzenie</string>
+    <string name="drive_copies_saved">Zapisano: %s</string>
+    <string name="drive_copies_stale">Nieaktualizowane od ponad 30 dni</string>
+    <string name="drive_copies_trash">Do kosza</string>
+    <string name="drive_copies_trash_title">Przenieść kopię tego urządzenia do kosza?</string>
+    <string name="drive_copies_trash_msg">%s: twarze, indeks wyszukiwania, etykiety i lista ukrytych na Proton Drive trafiają do kosza Drive, skąd można je przywrócić. Jeśli to urządzenie znów zrobi kopię, zapisze nową.</string>
+    <string name="drive_copies_loading">Odczytywanie kopii na Drive…</string>
+    <string name="drive_copies_failed">Nie udało się odczytać kopii na Drive</string>
+    <string name="drive_copies_empty">Na Drive nic jeszcze nie zapisano</string>
+    <string name="drive_copies_trash_failed">Nie udało się przenieść do kosza</string>
+    <string name="sign_out_dialog_drive_kept">Przy automatycznej kopii twarze, imiona, etykiety i ukryte elementy zostają na Proton Drive i wracają po ponownym zalogowaniu.</string>
+    <string name="shared_backup_syncing">Synchronizacja z Proton Drive</string>
+    <string name="shared_backup_last">Ostatnia synchronizacja: %1$s</string>
+    <string name="shared_backup_never">Jeszcze nie zsynchronizowano</string>
+    <string name="shared_backup_failed">Synchronizacja nie powiodła się, ponowna próba później</string>
+    <string name="albums_more_settings">Więcej ustawień</string>
+    <string name="album_options">Opcje albumu</string>
+    <string name="album_group_heading">Grupuj według</string>
+    <string name="album_group_day">Dzień</string>
+    <string name="album_group_month">Miesiąc</string>
+    <string name="album_group_year">Rok</string>
 
     <!-- Photo viewer details / metadata sheet -->
     <string name="viewer_meta_section_file_info">Informacje o pliku</string>
@@ -1332,6 +1603,8 @@
     <string name="viewer_meta_row_file">Plik</string>
     <string name="viewer_meta_row_date">Data</string>
     <string name="viewer_meta_row_size">Rozmiar</string>
+    <string name="viewer_meta_row_size_device">Rozmiar na urządzeniu</string>
+    <string name="viewer_meta_row_size_drive">Rozmiar w Proton Drive</string>
     <string name="viewer_meta_row_type">Typ</string>
     <string name="viewer_meta_row_resolution">Rozdzielczość</string>
     <string name="viewer_meta_row_duration">Czas trwania</string>
@@ -1362,7 +1635,6 @@
     <string name="viewer_meta_flash_none">Bez lampy</string>
     <string name="viewer_meta_wb_auto">Auto</string>
     <string name="viewer_meta_wb_manual">Ręczny</string>
-    <string name="viewer_meta_orientation_normal">Normalna</string>
     <string name="viewer_meta_orientation_180">Obrócono o 180°</string>
     <string name="viewer_meta_orientation_90_cw">Obrócono o 90° w prawo</string>
     <string name="viewer_meta_orientation_90_ccw">Obrócono o 90° w lewo</string>
@@ -1370,15 +1642,50 @@
     <string name="viewer_meta_source_backed_up">Proton Drive i urządzenie</string>
     <string name="viewer_meta_source_cloud">Tylko Proton Drive</string>
     <string name="viewer_meta_strip">Usuń</string>
-    <string name="viewer_meta_strip_all">Usuń wszystkie prywatne metadane</string>
-    <string name="viewer_meta_strip_all_desc">Usuwa z tego pliku GPS, informacje o aparacie oraz pola oprogramowania, autora i praw autorskich</string>
+    <string name="viewer_meta_all_details">Wszystkie szczegóły</string>
+    <string name="details_adjust">Dostosuj</string>
+    <string name="details_edit">Edytuj</string>
+    <string name="details_add">Dodaj</string>
+    <string name="details_albums_in">W tych albumach</string>
+    <string name="details_albums_pending">Trafi do albumu po kopii zapasowej</string>
+    <string name="details_add_location">Dodaj lokalizację</string>
+    <string name="details_time">Godzina</string>
+    <string name="details_remove_private">Usuń dane prywatne</string>
+    <string name="details_private_intro">To jest teraz w pliku. Wybierz, co usunąć.</string>
+    <string name="details_private_undo">Tej operacji nie można cofnąć.</string>
+    <string name="details_private_none">Ten plik nie zawiera danych prywatnych.</string>
+    <string name="details_private_dates">Znaczniki daty</string>
+    <string name="details_private_author">Autor</string>
+    <string name="details_place_hint">Przesuń mapę pod pinezkę</string>
+    <string name="cloud_compress_title">Kompresuj na Drive</string>
+    <string name="cloud_compress_confirm_title">Kompresować na Drive?</string>
+    <string name="cloud_compress_confirm">Kompresuj</string>
+    <string name="cloud_compress_started">Kompresowanie w tle</string>
+    <string name="cloud_compress_waiting_wifi">Czeka na Wi-Fi, bo kopia działa tylko przez Wi-Fi</string>
+    <string name="cloud_compress_confirm_stop">Możesz to zatrzymać w każdej chwili w powiadomieniu lub na stronie Aktywność.</string>
+    <string name="cloud_compress_progress">%1$d z %2$d</string>
+    <string name="cloud_compress_done">Skompresowano %1$d, zaoszczędzono %2$s.</string>
+    <string name="cloud_compress_done_left">Bez zmian: %1$d.</string>
+    <string name="cloud_compress_channel_desc">Postęp kompresji zdjęć, które już są na Drive</string>
+    <plurals name="cloud_compress_confirm_body">
+        <item quantity="one">%1$d zdjęcie lub film z Drive zostanie pobrane, skompresowane według ustawień kompresji przesyłania i przesłane ponownie. Oryginał trafi do kosza Drive, gdy mniejsza kopia znajdzie się w jego albumach. To, co nie byłoby mniejsze o co najmniej 10%%, zostaje bez zmian.</item>
+        <item quantity="few">%1$d zdjęcia i filmy z Drive zostaną pobrane, skompresowane według ustawień kompresji przesyłania i przesłane ponownie. Każdy oryginał trafi do kosza Drive, gdy mniejsza kopia znajdzie się w jego albumach. To, co nie byłoby mniejsze o co najmniej 10%%, zostaje bez zmian.</item>
+        <item quantity="many">%1$d zdjęć i filmów z Drive zostanie pobranych, skompresowanych według ustawień kompresji przesyłania i przesłanych ponownie. Każdy oryginał trafi do kosza Drive, gdy mniejsza kopia znajdzie się w jego albumach. To, co nie byłoby mniejsze o co najmniej 10%%, zostaje bez zmian.</item>
+        <item quantity="other">%1$d zdjęcia i filmu z Drive zostanie pobrane, skompresowane według ustawień kompresji przesyłania i przesłane ponownie. Każdy oryginał trafi do kosza Drive, gdy mniejsza kopia znajdzie się w jego albumach. To, co nie byłoby mniejsze o co najmniej 10%%, zostaje bez zmian.</item>
+    </plurals>
+    <plurals name="cloud_compress_confirm_left_out">
+        <item quantity="one">Pominięto %1$d element, który jest też na tym telefonie.</item>
+        <item quantity="few">Pominięto %1$d elementy, które są też na tym telefonie.</item>
+        <item quantity="many">Pominięto %1$d elementów, które są też na tym telefonie.</item>
+        <item quantity="other">Pominięto %1$d elementu, które są też na tym telefonie.</item>
+    </plurals>
+    <plurals name="details_private_remove">
+        <item quantity="one">Usuń %d element</item>
+        <item quantity="few">Usuń %d elementy</item>
+        <item quantity="many">Usuń %d elementów</item>
+        <item quantity="other">Usuń %d elementu</item>
+    </plurals>
     <string name="viewer_meta_strip_confirm_title">Usunąć metadane?</string>
-    <string name="viewer_meta_strip_confirm_message">Spowoduje to trwałe usunięcie %1$s z pliku na Twoim urządzeniu. Tej operacji nie można cofnąć.</string>
-    <string name="viewer_meta_strip_what_gps">lokalizacji GPS</string>
-    <string name="viewer_meta_strip_what_camera">informacji o aparacie</string>
-    <string name="viewer_meta_strip_what_timestamps">znaczników czasu</string>
-    <string name="viewer_meta_strip_what_software">informacji o oprogramowaniu</string>
-    <string name="viewer_meta_strip_what_authorship">autora i praw autorskich</string>
 
     <!-- Viewer delete sheet + add-to-album sheet -->
     <string name="viewer_delete_title_local">Usunąć zdjęcie?</string>
@@ -1386,10 +1693,6 @@
     <string name="viewer_delete_title_cloud">Usunąć z Proton Drive?</string>
     <string name="viewer_delete_vault_body">Usunięcie trwale kasuje ukrytą kopię z tego urządzenia. Kopia w Proton Drive, jeśli zdjęcie ją ma, pozostaje bez zmian.</string>
     <string name="viewer_delete_vault_failed">Nie udało się usunąć zdjęcia</string>
-    <string name="viewer_add_to_album_title">Dodaj do albumu</string>
-    <string name="viewer_add_to_album_empty">Brak albumów. Utwórz jeden w karcie Albumy.</string>
-    <string name="viewer_drive_albums_header">ALBUMY DRIVE</string>
-    <string name="viewer_tap_to_remove_from_album">Dotknij, aby usunąć z albumu</string>
 
     <!-- Viewer image/video states -->
     <string name="viewer_error_loading_photo">Błąd wczytywania zdjęcia</string>
@@ -1398,6 +1701,9 @@
     <string name="viewer_loading">Wczytywanie…</string>
     <string name="viewer_text_working">Odczytywanie tekstu…</string>
     <string name="viewer_text_selectable">Naciśnij i przytrzymaj, aby zaznaczyć tekst</string>
+    <string name="viewer_select_text">Zaznacz tekst</string>
+    <string name="viewer_recognize_text">Rozpoznaj tekst</string>
+    <string name="viewer_text_off">Odczyt tekstu jest wyłączony. Włącz Uczenie maszynowe i Kopiuj tekst w Ustawieniach.</string>
     <string name="viewer_text_none">Nie znaleziono tekstu na tym zdjęciu.</string>
     <string name="viewer_text_needs_full_size">Do odczytania tekstu potrzebne jest zdjęcie w pełnym rozmiarze. Najpierw je pobierz.</string>
     <string name="viewer_text_not_image">Tekst można odczytać tylko ze zdjęć.</string>
@@ -1446,24 +1752,48 @@
 
     <!-- Grid layout (Appearance) -->
     <string name="grid_remember_last">Zapamiętaj ostatnio użyty</string>
-    <string name="grid_remember_last_desc">Otwieraj zdjęcia na ostatnio używanym poziomie powiększenia</string>
     <string name="settings_keep_scroll_tabs">Zachowaj pozycję przy zmianie kart</string>
-    <string name="settings_keep_scroll_tabs_desc">Przy zmianie kart pozostajesz w miejscu zamiast przeskakiwać na górę.</string>
     <string name="grid_default_columns_section">Zdjęć w rzędzie</string>
     <!-- FAQ -->
     <string name="faq_title">Najczęstsze pytania</string>
     <string name="faq_settings_entry">Najczęstsze pytania</string>
-    <string name="faq_onboarding_intro">Kilka szybkich odpowiedzi na początek. Znajdziesz je później w Ustawieniach.</string>
     <string name="faq_q_cloud_icons">Co oznaczają ikony chmury?</string>
     <string name="faq_a_cloud_icons">Zielona chmura oznacza, że zdjęcie jest skopiowane do Proton Drive i nadal znajduje się na tym urządzeniu. Biała chmura oznacza, że jest tylko w Proton Drive, a nie na tym urządzeniu. Brak ikony oznacza, że jest tylko na tym urządzeniu i nie zostało jeszcze skopiowane.</string>
     <string name="faq_q_backup">Jak działa kopia?</string>
-    <string name="faq_a_backup">Nowe zdjęcia i filmy są kopiowane automatycznie, gdy kopia jest włączona. W Ustawieniach możesz ograniczyć kopię tylko do Wi-Fi, dzięki czemu wstrzyma się przy danych komórkowych.</string>
+    <string name="faq_a_backup">Nowe zdjęcia i filmy są kopiowane automatycznie, gdy kopia jest włączona. Stuknij okrągły przycisk w prawym górnym rogu karty „%3$s” i otwórz „%1$s”, aby to zmienić, na przykład opcją „%2$s”.</string>
     <string name="faq_q_albums">Czym są albumy i co robi odzwierciedlanie folderów?</string>
-    <string name="faq_a_albums">Albumy grupują zdjęcia w Proton Drive. Opcja \"Odzwierciedlaj foldery urządzenia jako albumy w Drive\" sprawia, że foldery z telefonu, takie jak Camera lub Screenshots, pojawiają się jako odpowiadające im albumy w Drive w miarę ich kopiowania.</string>
-    <string name="faq_q_mirror_local">Co robi opcja \"Odzwierciedlaj zmiany w plikach lokalnych\"?</string>
+    <string name="faq_a_albums">Albumy grupują zdjęcia na Proton Drive. W „%1$s”, w sekcji „%2$s”, każdy folder ma pole „%3$s”. Zaznacz je, a folder dostanie pasujący album na Drive w trakcie kopiowania.</string>
+    <string name="faq_q_mirror_local">Co robi opcja „%1$s”?</string>
     <string name="faq_a_mirror_local">Gdy aplikacja podczas kopiowania usuwa metadane lub zmienia nazwę zdjęcia, wprowadza te same zmiany również w oryginale na Twoim telefonie, dzięki czemu plik lokalny i skopiowana wersja pozostają identyczne. Dotyczy to tylko zdjęć kopiowanych przez tę aplikację, od teraz, i nie pobiera z powrotem na telefon zmian wprowadzonych w przeglądarkowej wersji Proton Drive.</string>
     <string name="faq_q_existing">Czy aplikacja zmienia moje istniejące zdjęcia?</string>
     <string name="faq_a_existing">Nie. Zmiany metadanych następują tylko wtedy, gdy aplikacja kopiuje zdjęcie, i tylko jeśli włączysz usuwanie metadanych lub odzwierciedlanie lokalne. Zdjęcia, które są już na Twoim telefonie, pozostają bez zmian, chyba że wybierzesz działanie dla konkretnego zdjęcia.</string>
+    <string name="faq_section_backup">Kopia zapasowa</string>
+    <string name="faq_section_albums">Albumy</string>
+    <string name="faq_section_where">Gdzie co znaleźć</string>
+    <string name="faq_q_folders">Jak wybrać, które foldery mają być kopiowane?</string>
+    <string name="faq_a_folders">Stuknij okrągły przycisk w prawym górnym rogu karty „%4$s” i otwórz „%1$s”. Włącz „%2$s” albo wybierz foldery pojedynczo w „%3$s”.</string>
+    <string name="faq_q_free_space">Jak zwolnić miejsce w telefonie?</string>
+    <string name="faq_a_free_space">Zdjęcia, które są już na Proton Drive, mogą zniknąć z telefonu. Włącz „%1$s” w „%2$s” albo zaznacz zdjęcia, stuknij usuń i wybierz „%3$s”. Kopia na Drive zostaje.</string>
+    <string name="faq_q_album_create">Jak utworzyć album i dodać zdjęcia?</string>
+    <string name="faq_a_album_create">Na karcie „%1$s” stuknij „%2$s” (folder z plusem). Aby dodać zdjęcia, zaznacz je na osi czasu i stuknij „%3$s” albo otwórz album i wybierz „%4$s” z jego menu.</string>
+    <string name="faq_q_album_share">Jak udostępnić album?</string>
+    <string name="faq_a_album_share">Otwórz album, stuknij jego menu i wybierz „%1$s”. Zaproś osoby e-mailem jako przeglądających lub edytujących. Osoba bez konta Proton dostaje zaproszenie e-mailem. Albumy udostępnione tobie są w „%2$s” na karcie „%3$s”.</string>
+    <string name="faq_q_album_contribute">Czy mogę dodać zdjęcia do albumu, który ktoś mi udostępnił?</string>
+    <string name="faq_a_album_contribute">Tak, jeśli możesz go edytować. Dodaj zdjęcia tak samo jak do własnego albumu. Album dostaje kopię, która liczy się do miejsca właściciela, a twój oryginał zostaje tam, gdzie był.</string>
+    <string name="faq_q_folders_albums">Czym różnią się foldery od albumów?</string>
+    <string name="faq_a_folders_albums">Albumy są na Proton Drive. Foldery to foldery w tym telefonie, np. Camera lub Screenshots, i mają oznaczenie „%1$s”. Filtr na karcie „%4$s” pokazuje tylko jeden rodzaj: „%2$s” lub „%3$s”.</string>
+    <string name="faq_q_album_delete">Co się dzieje, gdy usuwam zdjęcia z albumu lub je kasuję?</string>
+    <string name="faq_a_album_delete">„%1$s” tylko wyjmuje zdjęcia z albumu, zostają na osi czasu. Usunięte zdjęcie trafia do „%2$s”, skąd możesz je przywrócić. Po usunięciu albumu jego zdjęcia zostają na Proton Drive.</string>
+    <string name="faq_q_where_ml">Gdzie włączyć twarze, wyszukiwanie i Kopiowanie tekstu?</string>
+    <string name="faq_a_where_ml">Stuknij okrągły przycisk w prawym górnym rogu karty „%3$s”, potem „%1$s” > „%2$s”. Każda funkcja ma własny przełącznik i raz pobiera swój model. Wszystko działa na tym telefonie.</string>
+    <string name="faq_q_where_lock">Gdzie są blokada aplikacji i ukryte zdjęcia?</string>
+    <string name="faq_a_where_lock">W „%1$s” > „%2$s” znajdziesz „%3$s” i „%4$s”. Aby ukryć zdjęcia, zaznacz je i wybierz „%5$s”.</string>
+    <string name="faq_q_where_drive">Jak twarze, etykiety i ukryte elementy trafiają na moje inne urządzenia?</string>
+    <string name="faq_a_where_drive">Włącz „%3$s” w „%1$s”, w sekcji „%2$s”. Twarze i imiona, indeks wyszukiwania, etykiety i ukryte elementy są wtedy zapisywane na Proton Drive i pozostają takie same na innych urządzeniach, także w aplikacji na komputer. Motyw i kolory są wszędzie takie same, a pozostałe ustawienia są wspólne dla twoich telefonów i wracają po ponownej instalacji.</string>
+    <string name="faq_q_where_trash">Gdzie trafiają usunięte zdjęcia?</string>
+    <string name="faq_a_where_trash">Do „%1$s”. Otworzysz je okrągłym przyciskiem w prawym górnym rogu karty „%2$s”. Zdjęcia usunięte z telefonu i z Proton Drive czekają tam i można je przywrócić.</string>
+    <string name="faq_q_no_account">Czy mogę używać aplikacji bez konta Proton?</string>
+    <string name="faq_a_no_account">Tak. Na ekranie logowania wybierz „%1$s”. Przeglądanie, edycja, foldery, ukryte zdjęcia, twarze i wyszukiwanie działają na tym telefonie. Do kopii na Proton Drive potrzebne jest konto.</string>
     <string name="settings_copy_diagnostics">Udostępnij diagnostykę</string>
     <string name="settings_copy_diagnostics_desc">Informacje o awariach, synchronizacji i wydajności. Bez zdjęć, bez danych konta.</string>
     <string name="settings_diagnostics_copied">Skopiowano dziennik diagnostyczny</string>
@@ -1527,7 +1857,6 @@
     <string name="whats_new_albums_drag">Aby ustawić własną kolejność, przytrzymaj album, wybierz Zmień kolejność albumów i przeciągnij okładki tam, gdzie chcesz. Kolejność zostaje, dopóki jej nie zmienisz.</string>
     <string name="whats_new_crop_title">Kadrowanie w stałych proporcjach</string>
     <string name="whats_new_crop_body">Wybierz w edytorze 1:1, 4:3, 16:9 albo kształt samego zdjęcia, a ramka zachowa go przy zmniejszaniu.</string>
-    <string name="whats_new_history_desc">Przeczytaj nowości z tej i wcześniejszych aktualizacji</string>
     <string name="whats_new_version">Wersja %1$s</string>
     <string name="whats_new_more_241">Dodatkowo możesz przesunąć datę kilku zdjęć naraz, ukryć cały folder urządzenia, a aktualizacje instalują się bez pytania za każdym razem. Zdjęcia usunięte na innym urządzeniu znikają też tutaj, nawet przy dużej bibliotece, zmiana nazwy nie zostawia już kopii, a kopia zapasowa, ukrywanie, duplikaty i udostępnione albumy działają stabilniej.</string>
     <string name="whats_new_more_240">Do tego skopiowane linki pozostają ukryte w podglądzie schowka, rozmiary plików zgadzają się wszędzie tam, gdzie się pojawiają, automatyczne zwalnianie miejsca sprawdza w Drive przed usunięciem kopii z telefonu, a duże albumy i zaznaczenia działają stabilniej.</string>
@@ -1538,13 +1867,21 @@
     <string name="thanks_2_5_0_website">Strona internetowa</string>
     <string name="thanks_2_5_0_coffee">Postaw mi kawę</string>
     <string name="thanks_2_5_0_dismiss">Zamknij</string>
-    <string name="offline_card_subtitle">Zdjęcia zapisane do przeglądania offline</string>
     <string name="duplicates_filter_identical">Identyczne</string>
     <string name="duplicates_filter_similar">Podobne</string>
+    <string name="duplicates_ignore_group">Ignoruj</string>
+    <string name="duplicates_delete_group">Usuń grupę</string>
+    <string name="duplicates_confirm_title_whole">Usunąć wszystkie kopie?</string>
+    <string name="duplicates_confirm_message_whole">Usunięcie grupy kasuje każdą kopię w tej grupie, więc żadne z tych zdjęć nie zostaje. Zdjęcia spoza wybranych grup pozostają nietknięte.</string>
+    <string name="duplicates_unignore_group">Przestań ignorować</string>
+    <string name="duplicates_filter_ignored_label">Ignorowane grupy</string>
+    <string name="duplicates_filter_ignored">Pokaż ignorowane</string>
+    <string name="duplicates_ignored_hint">Te grupy są pominięte na liście. Stuknij Przestań ignorować, aby jedną przywrócić.</string>
+    <string name="duplicates_ignored_empty">Brak ignorowanych grup</string>
     <string name="duplicates_filter_match_label">Dopasowanie</string>
     <string name="duplicates_badge_cloud">Chmura</string>
     <string name="duplicates_badge_device">Urządzenie</string>
-    <string name="onboarding_all_files_subtitle">Zalecane. Pozwala aplikacji przywrócić odzyskane ukryte zdjęcia do ich pierwotnego folderu (na przykład do folderu multimediów aplikacji do czatu, nie tylko do Pictures) oraz zapisywać zmiany w plikach lokalnych w miejscu. Dotknij, aby otworzyć ustawienia systemu.</string>
+    <string name="onboarding_all_files_subtitle">Zalecane. Przywrócone ukryte zdjęcia wracają do swojego pierwotnego folderu, a aplikacja może aktualizować pliki lokalne na miejscu.</string>
     <string name="onboarding_all_files_title">Dostęp do wszystkich plików</string>
     <string name="permissions_action_allow">Zezwól</string>
     <string name="permissions_allfiles_title">Dostęp do wszystkich plików</string>
@@ -1580,6 +1917,18 @@
     <string name="album_remove_confirm_body">To usuwa z albumu tylko zaznaczenie. Twoje zdjęcia pozostają na osi czasu.</string>
     <string name="action_remove">Usuń</string>
     <string name="gallery_add_to_album_queued">Zdjęcia zostaną dodane po zakończeniu przesyłania</string>
+    <plurals name="gallery_add_to_album_some_queued">
+        <item quantity="one">Dodano do albumu. Jeszcze %1$d zdjęcie zostanie dodane po zakończeniu przesyłania</item>
+        <item quantity="few">Dodano do albumu. Jeszcze %1$d zdjęcia zostaną dodane po zakończeniu przesyłania</item>
+        <item quantity="many">Dodano do albumu. Jeszcze %1$d zdjęć zostanie dodanych po zakończeniu przesyłania</item>
+        <item quantity="other">Dodano do albumu. Jeszcze %1$d zdjęcia zostanie dodane po zakończeniu przesyłania</item>
+    </plurals>
+    <plurals name="album_already_in">
+        <item quantity="one">Już w albumie: %1$d</item>
+        <item quantity="few">Już w albumie: %1$d</item>
+        <item quantity="many">Już w albumie: %1$d</item>
+        <item quantity="other">Już w albumie: %1$d</item>
+    </plurals>
     <string name="share_role_can_view_desc">Może oglądać album i jego zdjęcia.</string>
     <string name="share_role_can_edit_desc">Może dodawać i usuwać zdjęcia.</string>
     <string name="sel_label_back_up">Kopiuj</string>
@@ -1590,6 +1939,13 @@
     <string name="sel_label_unhide">Przenieś z Ukrytych zdjęć</string>
     <string name="sel_show_actions">Pokaż akcje</string>
     <string name="sel_hide_actions">Ukryj akcje</string>
+    <plurals name="select_all_confirm_title">
+        <item quantity="one">Zaznaczyć %1$d zdjęcie?</item>
+        <item quantity="few">Zaznaczyć %1$d zdjęcia?</item>
+        <item quantity="many">Zaznaczyć %1$d zdjęć?</item>
+        <item quantity="other">Zaznaczyć %1$d zdjęcia?</item>
+    </plurals>
+    <string name="select_all_confirm_body">Praca na tak wielu zdjęciach naraz może chwilę potrwać.</string>
     <string name="picker_filter_all">Wszystko</string>
     <string name="picker_filter_cloud">Chmura</string>
     <string name="picker_filter_device">Urządzenie</string>
@@ -1614,6 +1970,8 @@
     <string name="activity_offline">Offline</string>
     <string name="activity_photos">Zdjęcia</string>
     <string name="activity_downloading_state">Pobieranie</string>
+    <string name="activity_cancel_upload_item">Anuluj to przesyłanie</string>
+    <string name="activity_cancel_download_item">Anuluj to pobieranie</string>
     <string name="activity_tab_uploads">Wysyłanie</string>
     <string name="activity_tab_downloads">Pobieranie</string>
     <string name="activity_tab_history">Historia</string>
@@ -1628,8 +1986,13 @@
 
     <!-- Metadata editor (#36): edit a photo's capture date and place. -->
     <string name="metadata_editor_title">Edytuj metadane</string>
+    <plurals name="metadata_editor_bulk_title">
+        <item quantity="one">Edytuj %d zdjęcie</item>
+        <item quantity="few">Edytuj %d zdjęcia</item>
+        <item quantity="many">Edytuj %d zdjęć</item>
+        <item quantity="other">Edytuj %d zdjęcia</item>
+    </plurals>
     <string name="metadata_editor_done">Gotowe</string>
-    <string name="metadata_editor_change">Zmień</string>
     <string name="metadata_editor_saved">Zapisano</string>
     <string name="metadata_editor_write_failed">Nie udało się zapisać zmiany</string>
     <string name="metadata_editor_saved_partial">Zapisano %1$d, nie udało się zapisać %2$d</string>
@@ -1638,12 +2001,9 @@
     <string name="metadata_editor_source_device">Z tego urządzenia</string>
     <string name="metadata_editor_source_cloud">Z Proton Drive</string>
     <string name="metadata_editor_next">Dalej</string>
-    <string name="metadata_editor_set">Ustaw</string>
     <string name="metadata_editor_place_label">Miejsce</string>
     <string name="metadata_editor_place_none">Brak lokalizacji</string>
-    <string name="metadata_editor_place_choose_country">Wybierz kraj</string>
-    <string name="metadata_editor_place_country_hint">Wybranie samego kraju umieszcza zdjęcie w jego centrum.</string>
-    <string name="metadata_editor_place_search_city">Szukaj miasta</string>
+    <string name="metadata_editor_place_search">Szukaj kraju lub miasta</string>
     <string name="metadata_editor_place_remove">Usuń lokalizację</string>
     <string name="metadata_editor_country_search">Szukaj krajów</string>
     <string name="metadata_editor_note_cloud">To zdjęcie zachowuje datę i miejsce, z którymi zostało przesłane do Proton Drive, więc nie można ich tutaj zmienić.</string>
@@ -1652,7 +2012,6 @@
     <string name="metadata_editor_note_place_format">Lokalizację można zapisać tylko w zdjęciach JPEG, PNG i WebP.</string>
     <string name="metadata_editor_note_date_format">Daty nie można zmienić w przypadku zdjęć w tym formacie.</string>
     <string name="metadata_editor_bulk_date_label">Ustaw datę dla tych zdjęć</string>
-    <string name="metadata_editor_bulk_place_label">Ustaw miejsce dla tych zdjęć</string>
     <string name="metadata_editor_bulk_apply_hint">Dotyczy każdego wybranego zdjęcia</string>
     <string name="metadata_editor_bulk_summary">Edytowanie %1$d zdjęć</string>
     <string name="metadata_editor_bulk_summary_skipped">Edytowanie %1$d, pominięto %2$d</string>
@@ -1668,8 +2027,6 @@
     <string name="metadata_editor_shift_label">Przesuń te zdjęcia w czasie</string>
     <string name="metadata_editor_shift_hint">Wybierz, kiedy naprawdę zrobiono najstarsze zdjęcie. Wszystkie pozostałe przesuną się o tyle samo, więc odstępy między nimi zostaną zachowane.</string>
     <string name="metadata_editor_shift_picker_title">Kiedy zrobiono najstarsze zdjęcie?</string>
-    <string name="metadata_editor_shift_range_current">Teraz: od %1$s do %2$s</string>
-    <string name="metadata_editor_shift_range_after">Po przesunięciu: od %1$s do %2$s</string>
     <string name="metadata_editor_shift_too_late">Najnowsze zdjęcie znalazłoby się wtedy w przyszłości. Wybierz wcześniejszą datę lub godzinę.</string>
     <plurals name="metadata_editor_shift_skipped">
         <item quantity="one">%1$d zdjęcie nie ma własnej daty, więc przesunięcie zostawia je na miejscu. Ta sama data dla wszystkich i tak do niego dociera.</item>
@@ -1679,9 +2036,8 @@
     </plurals>
     <string name="settings_section_about">Informacje</string>
     <string name="settings_ai_section">Uczenie maszynowe</string>
-    <string name="settings_ai_nav_desc">Kopiowanie tekstu, ukrywanie twarzy i więcej, na urządzeniu</string>
+    <string name="settings_ai_nav_desc">Rozpoznawanie twarzy, wyszukiwanie po tym, co widać na zdjęciu, i kopiowanie tekstu</string>
     <string name="settings_ai_enable">Włącz uczenie maszynowe</string>
-    <string name="settings_ai_enable_desc">Wszystko działa na Twoim telefonie. Po włączeniu aplikacja może pobrać potrzebne małe modele i korzystać z funkcji Kopiuj tekst oraz Ukryj twarze. Więcej funkcji już wkrótce.</string>
     <string name="settings_ai_ocr">Kopiuj tekst</string>
     <string name="settings_ai_ocr_desc">Rozpoznaje i kopiuje tekst widoczny na zdjęciu</string>
     <string name="settings_ai_ocr_downloading">Pobieranie…</string>
@@ -1693,7 +2049,12 @@
     <string name="settings_ai_ocr_remove_confirm">Usuń</string>
     <string name="settings_ai_ocr_remove_keep">Zachowaj</string>
     <string name="settings_ai_face_toggle">Rozpoznawanie twarzy</string>
-    <string name="settings_ai_face_desc">Grupuje zdjęcia według osób, które są na nich widoczne, na Twoim urządzeniu</string>
+    <string name="settings_ai_face_desc">Grupuje zdjęcia według osób, które są na nich widoczne, na tym telefonie</string>
+    <string name="settings_face_scan_here">Rozpoznawanie twarzy na tym telefonie</string>
+    <string name="settings_face_scan_here_desc">Przegląda zdjęcia na tym telefonie i grupuje je według osób, które są na nich widoczne</string>
+    <string name="settings_semantic_index_here">Wyszukiwanie według zawartości na tym telefonie</string>
+    <string name="settings_semantic_index_here_desc">Przegląda zdjęcia na tym telefonie, aby można je było wyszukiwać według tego, co przedstawiają</string>
+    <string name="settings_face_names_need_scan">Twoje drugie urządzenie używa innego modelu twarzy, więc przeniosły się tylko nazwiska. Włącz tutaj rozpoznawanie twarzy, aby je dopasować.</string>
     <string name="settings_ai_face_downloading">Pobieranie…</string>
     <string name="settings_ai_face_download_failed">Nie udało się pobrać modelu twarzy.</string>
     <string name="settings_ai_face_download_retry">Włącz przełącznik ponownie, aby spróbować jeszcze raz.</string>
@@ -1704,19 +2065,19 @@
     <string name="settings_ai_face_download_confirm">Pobierz</string>
     <string name="settings_ai_face_model_missing">Modelu twarzy nie ma na tym urządzeniu.</string>
     <string name="settings_ai_face_remove_title">Usunąć dane twarzy?</string>
-    <string name="settings_ai_face_remove_message">Rozpoznawanie twarzy jest wyłączone. Usunąć z tego urządzenia model twarzy oraz wszystkie wykryte twarze i imiona? Jeśli chcesz zachować kopię, najpierw wyeksportuj je na stronie Rozpoznane twarze.</string>
+    <string name="settings_ai_face_remove_message">Rozpoznawanie twarzy jest wyłączone. Usunąć z tego urządzenia model twarzy oraz wszystkie wykryte twarze i imiona?</string>
     <string name="settings_ai_face_remove_confirm">Usuń</string>
     <string name="settings_ai_face_remove_keep">Zachowaj</string>
     <string name="settings_ai_face_remove_confirm_title">Na pewno?</string>
-    <string name="settings_ai_face_remove_confirm_message">Spowoduje to trwałe usunięcie modelu twarzy oraz wszystkich rozpoznanych twarzy i imion. Tej operacji nie można cofnąć.</string>
-    <string name="settings_ai_semantic">Wyszukiwanie semantyczne</string>
+    <string name="settings_ai_face_remove_confirm_message">Spowoduje to usunięcie z tego urządzenia modelu twarzy oraz wszystkich rozpoznanych twarzy i imion. Kopia zapisana w Proton Drive zostaje zachowana.</string>
+    <string name="settings_ai_semantic">Szukaj według tego, co widać na zdjęciu</string>
     <string name="settings_ai_semantic_desc">Znajduj zdjęcia, opisując, co się na nich znajduje</string>
     <string name="settings_ai_semantic_downloading">Pobieranie…</string>
     <string name="settings_ai_semantic_download_failed">Nie udało się pobrać modeli wyszukiwania.</string>
     <string name="settings_ai_semantic_download_retry">Włącz przełącznik ponownie, aby spróbować jeszcze raz.</string>
     <string name="settings_ai_semantic_download_title">Pobrać modele wyszukiwania?</string>
-    <string name="settings_ai_semantic_download_message">Wyszukiwanie semantyczne wymaga pobrania modelu o rozmiarze %1$s. Działa przy każdym połączeniu, ale zalecane jest Wi-Fi.</string>
-    <string name="settings_ai_semantic_download_message_metered">Wyszukiwanie semantyczne wymaga pobrania modelu o rozmiarze %1$s. Wi-Fi nie jest połączone, więc to pobieranie użyje danych komórkowych.</string>
+    <string name="settings_ai_semantic_download_message">Wyszukiwanie zdjęć wymaga pobrania modelu o rozmiarze %1$s. Działa przy każdym połączeniu, ale zalecane jest Wi-Fi.</string>
+    <string name="settings_ai_semantic_download_message_metered">Wyszukiwanie zdjęć wymaga pobrania modelu o rozmiarze %1$s. Wi-Fi nie jest połączone, więc to pobieranie użyje danych komórkowych.</string>
     <string name="settings_ai_semantic_downloading_progress">%1$s / %2$s</string>
     <string name="settings_ai_semantic_download_confirm">Pobierz</string>
     <string name="settings_ai_semantic_remove_title">Usunąć pobrane modele?</string>
@@ -1726,31 +2087,69 @@
     <string name="settings_ai_semantic_indexing_waiting">Oczekiwanie na modele wyszukiwania</string>
     <string name="settings_ai_semantic_ready">Twoje zdjęcia można przeszukiwać</string>
     <string name="settings_ai_semantic_rescan">Przeskanuj ponownie wszystkie zdjęcia</string>
-    <string name="settings_ai_semantic_rescan_desc">Czyści indeks wyszukiwania i buduje go ponownie dla każdego zdjęcia.</string>
     <string name="settings_ai_semantic_rescan_confirm_title">Przeskanować ponownie wszystkie zdjęcia?</string>
     <string name="settings_ai_semantic_rescan_confirm_msg">Indeks wyszukiwania zostaje wyczyszczony, a następnie budowany ponownie dla każdego zdjęcia, co może chwilę potrwać.</string>
     <string name="settings_ai_semantic_not_indexed">Twoje zdjęcia nie są jeszcze zindeksowane</string>
     <string name="settings_ai_semantic_clear">Wyczyść dane wyszukiwania</string>
-    <string name="settings_ai_semantic_clear_desc">Usuwa indeks wyszukiwania każdego zdjęcia z tego telefonu.</string>
     <string name="settings_ai_semantic_clear_confirm_title">Wyczyścić dane wyszukiwania?</string>
     <string name="settings_ai_semantic_clear_confirm_msg">To usuwa indeks wyszukiwania każdego zdjęcia. Twoje zdjęcia nie zostaną naruszone.</string>
     <string name="settings_face_section">Rozpoznane twarze</string>
     <string name="settings_face_maintenance">Konserwacja</string>
-    <string name="settings_face_transfer">Transfer</string>
-    <string name="settings_face_rescan_desc">Ponownie wykrywa twarze, zachowując Twoje imiona i poprawki.</string>
-    <string name="settings_face_clear_desc">Usuwa wszystkie znalezione osoby i wszystkie dane twarzy z tego telefonu.</string>
-    <string name="settings_face_export_desc">Zapisuje prywatną kopię, której możesz użyć na innym urządzeniu.</string>
-    <string name="settings_face_import_desc">Wczytuje wcześniej zapisany indeks twarzy.</string>
-    <string name="settings_ai_import_confirm_title">Zaimportować indeks twarzy?</string>
-    <string name="settings_ai_import_confirm_msg">Dodaje twarze i osoby z pliku do tego telefonu i grupuje je ponownie. Twoje obecne twarze zostają zachowane.</string>
     <string name="settings_ai_indexing_running">Przeszukiwanie zdjęć</string>
+    <string name="settings_ai_grouping_running">Grupowanie twarzy</string>
     <string name="settings_ai_indexing_waiting">Oczekiwanie na model twarzy</string>
     <string name="settings_ai_indexing_waiting_other">Oczekiwanie na zakończenie innego zadania na urządzeniu</string>
     <string name="settings_ai_indexing_paused">Wstrzymano</string>
     <string name="settings_ai_indexing_paused_battery">Wstrzymano, niski poziom baterii</string>
     <string name="settings_ai_indexing_paused_warm">Wstrzymano, telefon jest ciepły</string>
     <string name="settings_ai_indexing_paused_power_save">Wstrzymano, oszczędzanie baterii jest włączone</string>
+    <string name="settings_ai_charging_only">Tylko podczas ładowania</string>
+    <string name="settings_ai_charging_only_desc">Rozpoznawanie twarzy i wyszukiwanie zdjęć czekają na ładowarkę.</string>
+    <string name="settings_time_format">Format czasu</string>
+    <string name="settings_time_format_auto">Automatycznie</string>
+    <string name="settings_time_format_auto_desc">Zgodnie z 12- lub 24-godzinnym ustawieniem telefonu</string>
+    <string name="settings_time_format_24h">24-godzinny</string>
+    <string name="settings_time_format_12h">12-godzinny</string>
+    <string name="settings_ai_indexing_paused_not_charging">Wstrzymano, czeka na ładowarkę</string>
+    <string name="settings_ai_indexing_paused_desc">Zdjęcia nie są przeszukiwane pod kątem twarzy, dopóki nie wznowisz.</string>
+    <string name="settings_ai_indexing_wifi_desc">Pozostałe zdjęcia są tylko na Drive i pobierają się przez Wi-Fi. Aby kontynuować na danych komórkowych, wyłącz „%1$s”.</string>
+    <string name="sdk_settings_title">Proton Drive SDK</string>
+    <string name="sdk_settings_row_desc">Części aplikacji działają przez Drive SDK od Proton</string>
+    <string name="sdk_settings_intro">Te przełączniki sprawiają, że części aplikacji działają przez Drive SDK od Proton zamiast przez własny kod aplikacji. Jeśli SDK zawiedzie, aplikacja zrobi to samo w zwykły sposób, więc nic nie zostanie utracone.</string>
+    <string name="sdk_info_title">Proton Drive SDK jest włączony</string>
+    <string name="sdk_info_on">Przesyłanie, pobieranie, albumy, miniatury i inne części aplikacji działają teraz przez oficjalny Drive SDK od Proton. Ta wersja włącza go za Ciebie.</string>
+    <string name="sdk_info_fallback">Jeśli SDK czegoś nie zrobi, aplikacja zrobi to po swojemu, więc nic nie zostanie utracone.</string>
+    <string name="sdk_info_turn_off">Każdą część możesz wyłączyć w „%1$s”.</string>
+    <string name="sdk_info_ok">OK</string>
+    <string name="sdk_route_tags">Tagi i ulubione</string>
+    <string name="sdk_route_tags_desc">Serduszka i kategorie na zdjęciach w Drive</string>
+    <string name="sdk_route_trash">Kosz i przywracanie</string>
+    <string name="sdk_route_trash_desc">Przenoszenie zdjęć z Drive do kosza i z powrotem oraz trwałe ich usuwanie</string>
+    <string name="sdk_route_download">Pobieranie w pełnej rozdzielczości</string>
+    <string name="sdk_route_download_desc">Otwieranie i zapisywanie zdjęć z Drive w pełnej rozdzielczości</string>
+    <string name="sdk_route_upload">Kopia zapasowa i przesyłanie</string>
+    <string name="sdk_route_upload_desc">Wysyłanie zdjęć do Drive, przy kopii zapasowej i każdym innym przesyłaniu</string>
+    <string name="sdk_route_albums">Albumy</string>
+    <string name="sdk_route_albums_desc">Tworzenie, zmiana nazwy i usuwanie albumów w Drive oraz dodawanie i usuwanie z nich zdjęć</string>
+    <string name="sdk_route_events">Śledzenie zmian</string>
+    <string name="sdk_route_events_desc">Aktualizowanie osi czasu o zmiany wprowadzone na innych urządzeniach i w przeglądarce</string>
+    <string name="sdk_route_shared">Albumy udostępnione Tobie</string>
+    <string name="sdk_route_shared_desc">Wyświetlanie i opuszczanie albumów udostępnionych przez innych, dodawanie do nich zdjęć i otwieranie ich zdjęć w pełnej rozdzielczości</string>
+    <string name="sdk_route_shared_by_me">Zdjęcia, które udostępniasz</string>
+    <string name="sdk_route_shared_by_me_desc">Wyświetlanie zdjęć udostępnionych przez Ciebie linkiem publicznym</string>
+    <string name="sdk_route_save_to_library">Zapisywanie udostępnionych zdjęć</string>
+    <string name="sdk_route_save_to_library_desc">Zapisywanie zdjęcia z albumu udostępnionego Tobie we własnej bibliotece</string>
+    <string name="sdk_route_timeline">Oś czasu zdjęć</string>
+    <string name="sdk_route_timeline_desc">Wyświetlanie zdjęć z Twojej osi czasu w Drive</string>
+    <string name="sdk_route_album_list">Lista albumów</string>
+    <string name="sdk_route_album_list_desc">Wyświetlanie Twoich własnych albumów w Drive</string>
+    <string name="sdk_route_album_photos">Zawartość albumów</string>
+    <string name="sdk_route_album_photos_desc">Wyświetlanie zdjęć w albumie, Twoim lub udostępnionym Tobie</string>
+    <string name="sdk_route_thumbnails">Miniatury</string>
+    <string name="sdk_route_thumbnails_desc">Pobieranie małych podglądów w siatce zdjęć i większych, z których korzysta rozpoznawanie twarzy</string>
+    <string name="sdk_route_activity">%1$s. W tej sesji: %2$d przez SDK, %3$d w zwykły sposób.</string>
     <string name="settings_ai_indexing_progress">%1$d z %2$d zdjęć</string>
+    <string name="settings_ai_grouping_progress">%1$d z %2$d twarzy</string>
     <plurals name="settings_ai_indexing_people">
         <item quantity="one">Znaleziono %1$d osobę</item>
         <item quantity="few">Znaleziono %1$d osoby</item>
@@ -1762,25 +2161,26 @@
     <string name="settings_ai_clear">Wyczyść dane twarzy</string>
     <string name="settings_ai_clear_confirm_title">Wyczyścić dane twarzy?</string>
     <string name="settings_ai_clear_confirm_msg">Usuwa to wszystkie znalezione osoby i wszystkie dane twarzy. Twoje zdjęcia pozostają nienaruszone. Twarze zostaną wykryte ponownie przy następnym indeksowaniu.</string>
+    <string name="settings_ai_clear_where_msg">Twoje dane twarzy mają też kopię na Proton Drive.\n\nTylko na tym telefonie: zostaną usunięte tutaj i od razu wrócą z Drive.\n\nWszędzie: zostaną usunięte tutaj, na Proton Drive i na innych twoich urządzeniach, a rozpoznawanie twarzy wyłączy się na każdym z nich. Twoje zdjęcia pozostaną nietknięte.</string>
+    <string name="settings_ai_clear_here">Tylko na tym telefonie</string>
+    <string name="settings_ai_clear_everywhere">Wszędzie</string>
     <string name="gallery_add_to_person">Dodaj do osoby</string>
     <string name="people_search_hint">Szukaj osób</string>
-    <string name="people_card_subtitle">Przeglądaj zdjęcia według osób</string>
     <string name="person_set_cover">Ustaw jako okładkę</string>
-    <string name="person_set_cover_confirm_title">Set as cover?</string>
-    <string name="person_set_cover_confirm_body">Use this photo as the cover for this person.</string>
+    <string name="person_set_cover_confirm_title">Ustawić jako okładkę?</string>
+    <string name="person_set_cover_confirm_body">Użyć tego zdjęcia jako okładki tej osoby.</string>
     <string name="person_cover_no_face">Na tym zdjęciu nie wykryto twarzy.</string>
     <string name="person_msg_moved">Przeniesiono do innej osoby</string>
     <string name="person_msg_removed">Usunięto z osoby</string>
-    <string name="person_msg_not_person">Oznaczono jako nie jest osobą</string>
+    <string name="person_msg_not_person">Oznaczono jako: to nie osoba</string>
     <string name="person_msg_added">Dodano do osoby</string>
     <string name="person_msg_merged">Osoby scalone</string>
     <string name="person_msg_renamed">Zmieniono nazwę</string>
-    <string name="person_msg_dismissed">Odrzucono</string>
     <string name="people_add_names">Dodaj imiona</string>
     <string name="people_none_named">Nie masz jeszcze nazwanych osób. Otwórz przegląd, aby nazwać, scalić i uporządkować osoby znalezione przez aplikację.</string>
+    <string name="people_all_named_hidden">Wszystkie nazwane osoby są ukryte. Otwórz przegląd, aby nazwać osoby znalezione przez aplikację, albo pokaż kogoś ponownie w sekcji Ukryte.</string>
     <string name="people_review_empty">Obecnie brak nienazwanych osób. W miarę skanowania Twoich zdjęć pojawią się tutaj grupy do nazwania i scalenia.</string>
     <string name="people_review_title">Osoby do nazwania</string>
-    <string name="person_add_needs_name">Najpierw nazwij tę osobę, a potem dodaj do niej zdjęcia.</string>
     <string name="person_add_photos">Dodaj zdjęcia</string>
     <string name="person_add_photos_title">Dodaj do tej osoby</string>
     <string name="person_merge">Scal osoby</string>
@@ -1793,6 +2193,8 @@
     <string name="find_more_title_named">Więcej zdjęć: %1$s</string>
     <string name="find_more_searching">Wyszukiwanie zdjęć %1$d z %2$d</string>
     <string name="find_more_empty">Nie znaleziono więcej zdjęć tej osoby.</string>
+    <string name="find_more_failed">Nie udało się dokończyć wyszukiwania. Spróbuj ponownie później.</string>
+    <string name="find_more_stopped">Wyszukiwanie zatrzymało się, zanim przejrzało wszystkie zdjęcia. Spróbuj ponownie później.</string>
     <string name="find_more_add">Dodaj %1$d</string>
     <string name="viewer_people_in_photo">Osoby na tym zdjęciu</string>
     <string name="viewer_face_none_found">Nie znaleziono twarzy na tym zdjęciu.</string>
@@ -1802,20 +2204,27 @@
     <string name="person_merge_confirm_title">Scalić osoby?</string>
     <string name="person_merge_empty">Nie ma innych osób do scalenia.</string>
     <string name="person_merge_name_title">Scal z osobą</string>
+    <string name="name_or_merge_title">Kto to jest?</string>
+    <string name="name_or_merge_see_photos">Zobacz zdjęcia</string>
+    <string name="name_or_merge_merge_body">Ta grupa zostanie dołączona do osoby %1$s i od teraz obie będą traktowane jako ta sama osoba. Nie można tego automatycznie rozdzielić z powrotem.</string>
+    <string name="name_or_merge_failed">Nie udało się zapisać zmiany</string>
+    <string name="add_to_person_choose_faces">Wybierz twarze</string>
+    <string name="add_to_person_no_face">Nie znaleziono twarzy</string>
+    <string name="add_to_person_find_faces">Znajdź twarze</string>
+    <string name="add_to_person_needs_face">Brak nazwanych osób. Wybierz twarz, aby utworzyć nową.</string>
     <string name="person_merge_pick_title">Wybierz osobę do scalenia</string>
-    <string name="person_not_a_person">To nie jest osoba</string>
+    <string name="person_not_a_person">To nie osoba</string>
     <string name="person_not_a_person_body">Wybrane twarze zostają usunięte z Osób i pomijane przy każdym przyszłym skanowaniu. Używaj tego do posągów, plakatów i pomyłek. Same zdjęcia nie są usuwane.</string>
-    <string name="person_not_a_person_confirm">Odrzuć</string>
-    <string name="person_not_a_person_confirm_body">Te twarze zostają odrzucone jako nie osoba, więc ta grupa zostaje usunięta z Osób, a jej twarze nie są ponownie grupowane. Same zdjęcia nie są usuwane.</string>
-    <string name="person_not_a_person_confirm_title">Odrzucić tę grupę?</string>
+    <string name="person_not_a_person_confirm">To nie osoba</string>
     <string name="person_not_a_person_title">To nie osoba?</string>
     <string name="person_picker_create">Utwórz \"%1$s\"</string>
     <string name="person_picker_empty">Brak nazwanych osób. Wpisz powyżej imię, aby utworzyć nową.</string>
+    <string name="person_picker_add_count">Dodaj (%1$d)</string>
     <string name="person_picker_search">Szukaj lub wpisz nowe imię</string>
-    <string name="person_remove_confirm">Usuń</string>
+    <string name="person_remove_confirm">To nie ta osoba</string>
     <string name="person_remove_confirm_body">Wybrane zdjęcia zostają usunięte z tej osoby, ale ich twarze pozostają w rozpoznawaniu twarzy, dzięki czemu można je później przypisać do właściwej osoby. Same zdjęcia nie są usuwane.</string>
-    <string name="person_remove_confirm_title">Usunąć z tej osoby?</string>
-    <string name="person_remove_from">Usuń z osoby</string>
+    <string name="person_remove_confirm_title">To nie ta osoba?</string>
+    <string name="person_remove_from">To nie ta osoba</string>
     <string name="person_move_to_title">Przenieś do innej osoby</string>
     <string name="person_suggestion_no">Nie</string>
     <string name="person_suggestion_question">Czy to %1$s?</string>
@@ -1826,22 +2235,75 @@
     <string name="person_suggestions_review_count">Przejrzyj sugestie (%1$d)</string>
     <string name="more_options">Więcej opcji</string>
     <string name="person_suggestions_title">Sugestie</string>
-    <string name="settings_ai_export">Eksportuj indeks twarzy</string>
-    <string name="settings_ai_export_done">Wyeksportowano indeks twarzy (%1$d twarzy).</string>
-    <string name="settings_ai_export_empty">Brak twarzy do wyeksportowania.</string>
-    <string name="settings_ai_export_warn_msg">Ten plik zawiera odciski twarzy obliczone z Twoich zdjęć. Każdy, kto go zdobędzie, mógłby odtworzyć model twarzy osób z Twojej biblioteki, więc zachowaj go prywatnie i udostępniaj tylko osobom, którym ufasz.</string>
-    <string name="settings_ai_export_warn_title">Eksportować indeks twarzy?</string>
-    <string name="settings_ai_export_share_title">Udostępnić indeks twarzy?</string>
-    <string name="settings_ai_export_share_msg">Wyślij wyeksportowany plik do innej aplikacji lub na pobliskie urządzenie.</string>
-    <string name="settings_ai_import">Importuj indeks twarzy</string>
-    <string name="settings_ai_import_done">Zaimportowano %1$d twarzy, %2$d osób.</string>
     <string name="settings_ai_rescan">Skanuj zdjęcia ponownie</string>
     <string name="settings_ai_rescan_confirm_msg">Każde zdjęcie jest ponownie skanowane w poszukiwaniu twarzy z większą szczegółowością, co pozwala znaleźć mniejsze i bardziej oddalone twarze. Twoje nazwy i poprawki zostają zachowane i przywrócone po ponownym wykryciu twarzy.</string>
     <string name="settings_ai_rescan_confirm_title">Przeskanować ponownie wszystkie zdjęcia?</string>
+    <string name="settings_ml_drive_restore">Przywróć z Drive</string>
+    <string name="settings_face_file_link">Wczytaj twarze zapisane w starszej wersji</string>
+    <string name="settings_face_file_title">Twarze ze starszej wersji</string>
+    <string name="settings_face_file_msg">Wersja 2.5.0 i starsze zapisywały twarze przyciskiem „Eksportuj indeks twarzy” do pliku o nazwie photosforproton-faces.ppfi. Jeśli masz ten plik, wybierz go tutaj, a jego twarze i nazwy wrócą. Twoje obecne twarze zostają zachowane. Nowsze zapisy są na Drive, w „Przywróć z Drive”.</string>
+    <string name="settings_ai_import_choose">Wybierz</string>
+    <string name="settings_ai_import_done">Zaimportowano %1$d twarzy, %2$d osób.</string>
+    <string name="settings_ai_import_reattach">Ten indeks użył innego modelu. Jego %1$d nazw wróci do Twoich zdjęć w miarę ich skanowania.</string>
+    <string name="settings_ai_import_wrong_account">Ten indeks twarzy należy do innego konta i nie można go tutaj otworzyć.</string>
     <string name="settings_ai_transfer_failed">Przesyłanie indeksu twarzy nie powiodło się.</string>
     <string name="settings_ai_transfer_working">Pracuję…</string>
-    <string name="settings_ai_import_wrong_account">Ten indeks twarzy należy do innego konta i nie można go tutaj otworzyć.</string>
-    <string name="settings_ai_import_reattach">Ten indeks użył innego modelu. Jego %1$d nazw wróci do Twoich zdjęć w miarę ich skanowania.</string>
+    <string name="settings_ml_drive_step_preparing">Przygotowywanie…</string>
+    <string name="settings_ml_drive_step_encrypting_faces">Szyfrowanie danych twarzy…</string>
+    <string name="settings_ml_drive_step_encrypting_search">Szyfrowanie danych wyszukiwania…</string>
+    <string name="settings_ml_drive_step_uploading_faces">Przesyłanie danych twarzy…</string>
+    <string name="settings_ml_drive_step_uploading_search">Przesyłanie danych wyszukiwania…</string>
+    <string name="settings_ml_drive_step_downloading_faces">Pobieranie danych twarzy…</string>
+    <string name="settings_ml_drive_step_downloading_search">Pobieranie danych wyszukiwania…</string>
+    <string name="settings_ml_drive_step_importing_faces">Importowanie danych twarzy…</string>
+    <string name="settings_ml_drive_step_importing_search">Importowanie danych wyszukiwania…</string>
+    <string name="settings_ml_drive_step_finishing">Kończenie…</string>
+    <string name="settings_ml_drive_restore_list_failed">Nie udało się połączyć z Twoim Drive. Spróbuj ponownie później.</string>
+    <string name="settings_ml_drive_this_device">To urządzenie</string>
+    <string name="settings_ml_drive_another_device">Inne urządzenie</string>
+    <string name="settings_ml_drive_holds_both">Dane twarzy i wyszukiwania</string>
+    <string name="settings_ml_drive_holds_faces">Dane twarzy</string>
+    <string name="settings_ml_drive_holds_search">Dane wyszukiwania</string>
+    <string name="settings_ml_drive_saved_at">Zapisano %1$s</string>
+    <string name="settings_ml_drive_restore_confirm">Przywróć</string>
+    <string name="settings_ml_drive_saved">Zapisano w Drive</string>
+    <string name="settings_ml_drive_restored">Przywrócono z Drive</string>
+    <string name="settings_ml_drive_saved_partly">Zapisano częściowo</string>
+    <string name="settings_ml_drive_restored_partly">Przywrócono częściowo</string>
+    <string name="settings_ml_drive_save_failed">Nie udało się zapisać w Drive</string>
+    <string name="settings_ml_drive_restore_failed">Nie udało się przywrócić z Drive</string>
+    <string name="settings_ml_drive_nothing_title">Nie ma jeszcze czego zapisać</string>
+    <string name="settings_ml_drive_nothing_message">To urządzenie nie ma jeszcze danych twarzy ani wyszukiwania. Najpierw pozwól rozpoznawaniu twarzy lub wyszukiwaniu zdjęć przeskanować Twoje zdjęcia.</string>
+    <string name="settings_ml_drive_not_capable">Niedostępne na tym urządzeniu</string>
+    <string name="settings_ml_drive_faces_not_saved">Nie udało się zapisać danych twarzy.</string>
+    <string name="settings_ml_drive_search_not_saved">Nie udało się zapisać danych wyszukiwania.</string>
+    <string name="settings_ml_drive_faces_not_restored">Nie udało się przywrócić danych twarzy.</string>
+    <string name="settings_ml_drive_search_not_restored">Nie udało się przywrócić danych wyszukiwania.</string>
+    <string name="settings_ml_drive_try_later">Spróbuj ponownie później.</string>
+    <string name="settings_ml_drive_too_new">Dane zapisała nowsza wersja aplikacji. Zaktualizuj aplikację i spróbuj ponownie.</string>
+    <string name="settings_ml_drive_wrong_account">To konto nie może już otworzyć tych danych.</string>
+    <string name="settings_ml_drive_damaged">Zapisana kopia jest uszkodzona. Zapisz ją ponownie na urządzeniu, z którego pochodzi.</string>
+    <string name="settings_ml_restore_no_space">Za mało wolnego miejsca, aby przywrócić te dane. Zwolnij trochę miejsca i spróbuj ponownie.</string>
+    <string name="settings_ml_drive_names_only">Zapisane twarze pochodzą z innego modelu twarzy, więc przywrócono tylko ich imiona. Imiona wrócą do Twoich zdjęć w miarę skanowania biblioteki.</string>
+    <string name="settings_ml_drive_search_other_model">Zapisane dane wyszukiwania pochodzą z innego modelu wyszukiwania, więc to urządzenie samo przygotuje te zdjęcia do wyszukiwania.</string>
+    <plurals name="settings_ml_drive_count_faces">
+        <item quantity="one">%1$d twarz</item>
+        <item quantity="few">%1$d twarze</item>
+        <item quantity="many">%1$d twarzy</item>
+        <item quantity="other">%1$d twarzy</item>
+    </plurals>
+    <plurals name="settings_ml_drive_count_people">
+        <item quantity="one">%1$d osoba</item>
+        <item quantity="few">%1$d osoby</item>
+        <item quantity="many">%1$d osób</item>
+        <item quantity="other">%1$d osób</item>
+    </plurals>
+    <plurals name="settings_ml_drive_count_search">
+        <item quantity="one">dane wyszukiwania dla %1$d zdjęcia</item>
+        <item quantity="few">dane wyszukiwania dla %1$d zdjęć</item>
+        <item quantity="many">dane wyszukiwania dla %1$d zdjęć</item>
+        <item quantity="other">dane wyszukiwania dla %1$d zdjęć</item>
+    </plurals>
     <plurals name="person_suggestions_left">
         <item quantity="one">%1$d do przejrzenia</item>
         <item quantity="few">%1$d do przejrzenia</item>
@@ -1851,9 +2313,7 @@
     <string name="news_title">Aktualności</string>
     <string name="news_banner">Nowe wiadomości</string>
     <string name="news_new_badge">Nowe</string>
-    <string name="news_settings_desc">Wiadomości i nowości o aplikacji</string>
     <string name="news_show_title">Pokaż aktualności</string>
-    <string name="news_show_desc">Mała kropka pojawia się, gdy jest coś nowego</string>
     <string name="news_empty">Na razie nic nowego.</string>
     <string name="news_read_more">Czytaj więcej</string>
     <string name="news_feedback_heading">Pytania lub błąd?</string>
@@ -1878,6 +2338,7 @@
     <string name="duplicates_leave_title">Odrzucić zaznaczenie?</string>
     <string name="duplicates_leave_message">Masz zaznaczone %1$d elementów. Jeśli teraz wyjdziesz, zaznaczenie zostanie wyczyszczone.</string>
     <string name="duplicates_leave_confirm">Wyjdź</string>
+    <string name="duplicates_select_all_but_first">Zaznacz wszystkie oprócz pierwszej</string>
     <string name="metadata_editor_date_mode_filename">Z nazwy pliku</string>
     <string name="metadata_editor_filename_hint">Ustawia datę każdego zdjęcia na podstawie daty zapisanej w jego nazwie pliku.</string>
     <string name="metadata_editor_filename_apply">Popraw daty</string>
@@ -1941,6 +2402,8 @@
     <string name="collage_tab_layout">Układ</string>
     <string name="collage_tab_ratio">Proporcje</string>
     <string name="collage_trim_for_grid">Usuń %1$d, aby przejść do układu siatki</string>
+    <string name="collage_corners">Rogi</string>
+    <string name="collage_size">Rozmiar</string>
     <!-- GIF maker -->
     <string name="action_make_gif">Utwórz GIF</string>
     <string name="gif_maker_title">Kreator GIF-ów</string>
@@ -2000,12 +2463,20 @@
     <string name="editor_straighten">Wyprostuj</string>
     <string name="editor_text_add">Dodaj tekst</string>
     <string name="editor_text_delete">Usuń</string>
+    <string name="editor_text_color">Kolor tekstu</string>
+    <string name="editor_text_background">Tło</string>
+    <string name="editor_text_opacity">Krycie</string>
+    <string name="editor_text_corners">Zaokrąglenie</string>
     <string name="editor_text_edit">Edytuj</string>
-    <string name="editor_text_hint">Dodaj tekst, a następnie przeciągnij, aby go przesunąć, i ściśnij palcami, aby zmienić rozmiar</string>
-    <string name="editor_text_resize_hint">Przeciągnij, aby przesunąć, ściśnij palcami, aby zmienić rozmiar</string>
     <string name="editor_tool_color">Kolor</string>
     <string name="editor_tool_draw">Rysuj</string>
     <string name="editor_tool_text">Tekst</string>
+    <string name="editor_tool_frame">Ramka</string>
+    <string name="editor_frame_none">Brak</string>
+    <string name="editor_frame_polaroid">Polaroid</string>
+    <string name="editor_tab_transform">Kadruj i obróć</string>
+    <string name="editor_tab_more">Więcej</string>
+    <string name="editor_transform_ratio">Proporcje</string>
 
     <!-- Video editor -->
     <string name="video_editor_frame_failed">Nie udało się zapisać klatki</string>
@@ -2161,6 +2632,9 @@
     <string name="person_unsorted_hint">Twarze, których nie udało się pewnie dopasować do osoby. Zaznacz zdjęcia, aby wydzielić prawdziwą osobę, lub oznacz resztę jako „to nie osoba“.</string>
     <string name="person_unsorted_caption">Pozostałe twarze, których nie udało się dopasować. Otwórz, aby je uporządkować.</string>
     <string name="person_rename_title">Zmień nazwę</string>
+    <string name="person_remove_name">Usuń imię</string>
+    <string name="person_remove_name_confirm_title">Usunąć imię?</string>
+    <string name="person_remove_name_confirm_body">Zdjęcia zostają. Grupa wraca do twarzy do przejrzenia, a jeśli ma tylko jedno zdjęcie, znika z Osób.</string>
     <string name="person_rename_hint">Imię</string>
     <string name="permissions_default_gallery_title">Ustaw jako domyślną galerię</string>
     <string name="permissions_default_gallery_why">Otwórz ustawienia systemowe, aby ustawić tę aplikację jako domyślną do otwierania zdjęć i filmów.</string>
@@ -2176,20 +2650,392 @@
     <string name="folder_rename">Zmień nazwę folderu</string>
     <string name="folder_renamed">Zmieniono nazwę na \"%1$s\"</string>
     <string name="settings_face_excluded">Wykluczone twarze</string>
-    <string name="settings_face_excluded_desc">Przejrzyj twarze usunięte z osoby lub odrzucone</string>
-    <string name="face_excluded_empty">Nic nie jest wykluczone. Twarze, które usuniesz z osoby lub odrzucisz, bo to nie jest osoba, pojawią się tutaj, aby można je było cofnąć.</string>
+    <plurals name="settings_ai_scan_waiting_retry">
+        <item quantity="one">Przejrzano %1$s z %2$s zdjęć. %3$s czeka na kolejną próbę.</item>
+        <item quantity="few">Przejrzano %1$s z %2$s zdjęć. %3$s czekają na kolejną próbę.</item>
+        <item quantity="many">Przejrzano %1$s z %2$s zdjęć. %3$s czeka na kolejną próbę.</item>
+        <item quantity="other">Przejrzano %1$s z %2$s zdjęć. %3$s czeka na kolejną próbę.</item>
+    </plurals>
+    <string name="unreadable_files_title">Pliki, których nie udało się odczytać</string>
+    <plurals name="unreadable_files_count">
+        <item quantity="one">%1$s plik</item>
+        <item quantity="few">%1$s pliki</item>
+        <item quantity="many">%1$s plików</item>
+        <item quantity="other">%1$s pliku</item>
+    </plurals>
+    <string name="unreadable_reason_no_picture">W tym filmie nie ma obrazu do odczytania</string>
+    <string name="unreadable_reason_too_large">Zbyt duży, by go tu odczytać</string>
+    <string name="unreadable_reason_undecodable">Nie udało się zdekodować</string>
+    <string name="unreadable_reason_waits_connection">Czeka na połączenie</string>
+    <string name="unreadable_reason_unreadable">Nie udało się odczytać</string>
+    <string name="unreadable_state_waiting">Czeka na kolejną próbę</string>
+    <string name="unreadable_state_skipped">Pominięto</string>
+    <string name="unreadable_skip">Pomiń</string>
+    <string name="unreadable_try_again">Spróbuj ponownie</string>
+    <string name="face_excluded_empty">Nic nie jest ukryte ani wykluczone. Ukryte osoby oraz twarze oznaczone jako „To nie ta osoba” lub „To nie osoba” pojawią się tutaj, aby można je było przywrócić.</string>
     <string name="face_excluded_not_person_section">To nie ta osoba: %1$s</string>
-    <string name="face_excluded_ignored_section">Odrzucone (nie osoba)</string>
     <string name="face_excluded_undo">Cofnij</string>
     <string name="albums_search_hint">Szukaj albumów</string>
     <string name="albums_search_no_results">Żaden album nie pasuje do wyszukiwania.</string>
-    <string name="settings_ai_groups_found">%1$d grup</string>
+    <plurals name="settings_ai_groups_found">
+        <item quantity="one">%1$d grupa</item>
+        <item quantity="few">%1$d grupy</item>
+        <item quantity="many">%1$d grup</item>
+        <item quantity="other">%1$d grupy</item>
+    </plurals>
+    <string name="settings_ai_semantic_page_title">Wyszukiwanie zdjęć</string>
     <string name="settings_ai_faces_found">%1$d twarzy</string>
     <string name="person_rename_merge_confirm_title">Połączyć z istniejącą osobą?</string>
     <string name="person_rename_merge_confirm_body">Osoba o imieniu %1$s już istnieje. Użycie tej nazwy łączy obie w jedną, czego nie można cofnąć. Połączyć?</string>
     <string name="person_move_confirm_title">Przenieść do tej osoby?</string>
     <string name="person_move_confirm_body">Przenieść wybrane zdjęcia do %1$s?</string>
     <string name="person_move_confirm">Przenieś</string>
+    <string name="person_show_confirm">Pokaż</string>
+    <string name="person_show_confirm_body">Znów pojawi się w Osobach i w propozycjach, na tym urządzeniu i na Twoich innych urządzeniach.</string>
+    <string name="person_show_confirm_title_group">Pokazać tę grupę?</string>
+    <string name="person_show_confirm_title">Pokazać: %1$s?</string>
+    <string name="people_hidden_section">Ukryte</string>
+    <string name="person_shown_snackbar">Znów widoczne w Osobach</string>
+    <string name="person_hidden_snackbar">Ukryto w Osobach</string>
+    <string name="person_hide_confirm">Ukryj</string>
+    <string name="person_hide_confirm_body">Nie będzie już widoczna w Osobach ani w propozycjach. Zdjęcia i twarze zostają, a Twoje inne urządzenia też ją ukryją. Możesz ją znów pokazać na dole Osób, w sekcji Ukryte.</string>
+    <string name="person_hide_confirm_title_group">Ukryć tę grupę?</string>
+    <string name="person_hide_confirm_title">Ukryć: %1$s?</string>
+    <string name="person_hide_action">Ukryj</string>
+    <string name="person_hide">Ukryj osobę</string>
+    <string name="person_move_to_person_action">Przenieś do osoby</string>
+    <string name="face_excluded_not_a_person_section">To nie osoba</string>
     <string name="settings_face_auto_merge">Automatycznie łącz prawdopodobne dopasowania</string>
-    <string name="settings_face_auto_merge_desc">Gdy skanowanie znajdzie grupę, która bardzo prawdopodobnie jest kimś już nazwanym, dodaje ją bez pytania. Łączenia nie można cofnąć, więc zostaw to wyłączone, aby potwierdzać każde samodzielnie.</string>
+
+    <string name="label_section_title">Etykiety</string>
+    <string name="label_add_hint">Dodaj etykietę</string>
+    <string name="label_remove_cd">Usuń etykietę %1$s</string>
+    <string name="search_name_remove_cd">Usuń nazwę pliku %1$s</string>
+    <plurals name="label_full_hint">
+        <item quantity="one">%1$d z %2$d etykiety</item>
+        <item quantity="few">%1$d z %2$d etykiet</item>
+        <item quantity="many">%1$d z %2$d etykiet</item>
+        <item quantity="other">%1$d z %2$d etykiet</item>
+    </plurals>
+    <plurals name="label_feedback_full">
+        <item quantity="one">Zdjęcie może mieć maksymalnie %1$d etykietę</item>
+        <item quantity="few">Zdjęcie może mieć maksymalnie %1$d etykiety</item>
+        <item quantity="many">Zdjęcie może mieć maksymalnie %1$d etykiet</item>
+        <item quantity="other">Zdjęcie może mieć maksymalnie %1$d etykiety</item>
+    </plurals>
+    <string name="label_first_use_note">Etykiety są zapisywane tylko w aplikacji. Proton Drive nie ma własnych etykiet.</string>
+    <string name="label_bulk_action">Dodaj etykiety</string>
+    <string name="label_bulk_hint">Etykiety oddzielone przecinkami</string>
+    <string name="label_bulk_confirm">Dodaj</string>
+    <plurals name="label_bulk_added">
+        <item quantity="one">Dodano etykiety do %d zdjęcia.</item>
+        <item quantity="few">Dodano etykiety do %d zdjęć.</item>
+        <item quantity="many">Dodano etykiety do %d zdjęć.</item>
+        <item quantity="other">Dodano etykiety do %d zdjęć.</item>
+    </plurals>
+    <plurals name="label_bulk_limited">
+        <item quantity="one">%1$d zdjęcie osiągnęło limit %2$d etykiet.</item>
+        <item quantity="few">%1$d zdjęcia osiągnęły limit %2$d etykiet.</item>
+        <item quantity="many">%1$d zdjęć osiągnęło limit %2$d etykiet.</item>
+        <item quantity="other">%1$d zdjęć osiągnęło limit %2$d etykiet.</item>
+    </plurals>
+    <string name="label_bulk_nothing_new">Wybrane zdjęcia mają już te etykiety.</string>
+    <string name="label_bulk_failed">Nie udało się dodać etykiet.</string>
+    <string name="label_settings_desc">Zmień nazwy, scal lub usuń swoje etykiety</string>
+    <string name="label_settings_empty">Brak etykiet. Dodaj je w szczegółach zdjęcia.</string>
+    <string name="label_sync_channel_name">Kopia etykiet</string>
+    <string name="label_sync_channel_desc">Pokazuje postęp zapisywania etykiet w Proton Drive lub ich przywracania.</string>
+    <string name="label_sync_save_title">Zapisywanie etykiet w Drive…</string>
+    <string name="label_sync_restore_title">Przywracanie etykiet z Drive…</string>
+    <string name="label_backup_step_encrypting">Szyfrowanie etykiet…</string>
+    <string name="label_backup_step_uploading">Wysyłanie etykiet…</string>
+    <string name="label_backup_step_looking">Szukanie zapisanych etykiet…</string>
+    <string name="label_backup_step_downloading">Pobieranie zapisanych etykiet…</string>
+    <string name="label_backup_step_merging">Scalanie etykiet…</string>
+    <string name="label_input_hint">Szukaj lub dodaj etykietę</string>
+    <string name="label_create_row">Utwórz „%1$s”</string>
+    <string name="label_locked">Etykiet nie można zmieniać, dopóki są zapisywane w Drive lub przywracane.</string>
+    <string name="label_no_photos">Brak zdjęć</string>
+    <string name="label_add_photos">Dodaj zdjęcia</string>
+    <string name="label_picker_title">Dodaj zdjęcia do etykiety „%1$s”</string>
+    <string name="label_picker_title_many">Dodaj zdjęcia do wybranych etykiet</string>
+    <string name="label_delete_selected">Usuń etykiety</string>
+    <string name="label_delete_selected_title">Usunąć wybrane etykiety?</string>
+    <string name="label_delete_selected_message">Zostaną usunięte ze wszystkich zdjęć, na których są.</string>
+    <string name="label_leave_selection_title">Opuścić etykiety?</string>
+    <string name="label_leave_selection_message">Twoje zaznaczenie zostanie wyczyszczone.</string>
+    <string name="search_label_keyword">etykiety|etykieta</string>
+    <string name="filter_labels_more">Więcej</string>
+    <string name="filter_labels_any">Dowolna</string>
+    <string name="filter_labels_all">Wszystkie</string>
+    <string name="filter_labels_search">Szukaj etykiet</string>
+    <string name="filter_labels_show_all">Pokaż wszystkie zdjęcia</string>
+    <plurals name="filter_labels_show">
+        <item quantity="one">Pokaż %d etykietę</item>
+        <item quantity="few">Pokaż %d etykiety</item>
+        <item quantity="many">Pokaż %d etykiet</item>
+        <item quantity="other">Pokaż %d etykiety</item>
+    </plurals>
+    <plurals name="filter_labels_count">
+        <item quantity="one">%d etykieta</item>
+        <item quantity="few">%d etykiety</item>
+        <item quantity="many">%d etykiet</item>
+        <item quantity="other">%d etykiety</item>
+    </plurals>
+    <string name="label_leave_selection_confirm">Opuść</string>
+    <string name="label_backup_restore_note">Przywraca etykiety zapisane wtedy, także te usunięte od tamtej pory. Etykiety dodane od tamtej pory zostają.</string>
+    <string name="label_backup_show_all">Pokaż wszystkie (%1$d)</string>
+    <string name="label_backup_working_save">Zapisywanie etykiet…</string>
+    <string name="label_backup_working_restore">Przywracanie etykiet…</string>
+    <string name="label_backup_nothing_message">Żadne zdjęcie nie ma jeszcze etykiet. Najpierw dodaj etykietę do zdjęcia.</string>
+    <string name="label_backup_restore_empty">W Drive nie ma jeszcze zapisanych etykiet. Na urządzeniu, które je ma, użyj opcji „Zapisz w Drive”, a potem spróbuj ponownie.</string>
+    <string name="label_backup_up_to_date">Twoje etykiety są już aktualne.</string>
+    <plurals name="label_backup_saved_count">
+        <item quantity="one">Zapisano etykiety z %d zdjęcia.</item>
+        <item quantity="few">Zapisano etykiety z %d zdjęć.</item>
+        <item quantity="many">Zapisano etykiety z %d zdjęć.</item>
+        <item quantity="other">Zapisano etykiety z %d zdjęć.</item>
+    </plurals>
+    <plurals name="label_backup_restored_count">
+        <item quantity="one">Zaktualizowano etykiety przy %d zdjęciu.</item>
+        <item quantity="few">Zaktualizowano etykiety przy %d zdjęciach.</item>
+        <item quantity="many">Zaktualizowano etykiety przy %d zdjęciach.</item>
+        <item quantity="other">Zaktualizowano etykiety przy %d zdjęciach.</item>
+    </plurals>
+    <string name="label_rename_title">Zmień nazwę etykiety</string>
+    <string name="label_rename_merge_note">Etykieta o nazwie %1$s już istnieje. Zapisanie połączy obie w jedną etykietę.</string>
+    <string name="label_rename_save">Zapisz</string>
+    <string name="label_rename_merge">Scal</string>
+    <string name="label_delete_action">Usuń etykietę</string>
+    <string name="label_delete_unused_title">Usunąć tę etykietę?</string>
+    <plurals name="label_delete_confirm_title">
+        <item quantity="one">Usunąć tę etykietę z %d zdjęcia?</item>
+        <item quantity="few">Usunąć tę etykietę z %d zdjęć?</item>
+        <item quantity="many">Usunąć tę etykietę z %d zdjęć?</item>
+        <item quantity="other">Usunąć tę etykietę z %d zdjęć?</item>
+    </plurals>
+    <string name="label_delete_confirm">Usuń</string>
+    <string name="edit_upload_failed_channel_name">Powiadomienia o przesyłaniu edycji</string>
+    <string name="edit_upload_failed_channel_desc">Informuje, gdy edycji zdjęcia lub filmu nie udało się przesłać na Drive.</string>
+    <string name="edit_upload_failed_title">Twoja edycja nie została przesłana</string>
+    <string name="edit_upload_failed_text_kept">Drive był niedostępny, więc edytowaną kopię zapisano w galerii.</string>
+    <string name="edit_upload_failed_text_lost">Drive był niedostępny i nie udało się zapisać edytowanej kopii. Otwórz oryginał i edytuj go ponownie.</string>
+    <string name="edit_album_add_failed_title">Edytowana kopia nie została dodana do albumu</string>
+    <string name="edit_album_add_failed_text">Edytowana kopia została zapisana, ale nie udało się dodać jej do albumu. Otwórz ją i wybierz Dodaj do albumu.</string>
+    <string name="changed_copy_replaced_title">Zastąpiono Twoją edycją (%1$d)</string>
+    <string name="changed_copy_replaced_text">Oryginał jest w koszu Proton.</string>
+    <string name="changed_copy_kept_title">Edycję zapisano jako kopię (%1$d)</string>
+    <string name="changed_copy_kept_text">Nie udało się zastąpić oryginału, więc są oba.</string>
+    <string name="changed_copy_not_uploaded_title">Nie przesłano edycji (%1$d)</string>
+    <string name="changed_copy_not_uploaded_text">Zmieniony plik zostaje na urządzeniu, a zdjęcie w Proton się nie zmienia.</string>
+    <string name="upload_status_compressing_percent">Kompresowanie %1$d%%</string>
+    <string name="sync_worker_notification_compressing">Kompresowanie wideo (%1$d%%)</string>
+    <string name="compression_badge_hardware">Sprzętowy</string>
+    <string name="compression_badge_software">Programowy</string>
+    <string name="activity_hist_saved">zaoszczędzono %1$s</string>
+    <string name="compression_preset_high">Wysoka</string>
+    <string name="compression_preset_balanced">Zrównoważona</string>
+    <string name="compression_preset_small">Mała</string>
+    <string name="compression_quality">Jakość</string>
+    <string name="compression_preset_high_desc">Blisko oryginału, umiarkowana oszczędność</string>
+    <string name="compression_preset_balanced_desc">Dobra jakość, solidna oszczędność, do 1080p</string>
+    <string name="compression_preset_small_desc">Najmniejsze pliki, 720p przy 30 kl./s, bardziej widoczna strata</string>
+    <string name="compression_codec">Kodek</string>
+    <string name="compression_codec_auto">Automatycznie</string>
+    <string name="compression_codec_keep">Jak oryginał</string>
+    <string name="compression_badge_needs_hardware">Wymaga kodera sprzętowego</string>
+    <string name="compression_badge_not_supported">Nieobsługiwane na tym telefonie</string>
+    <string name="compression_hint_avc">H.264 odtworzy się wszędzie: na starszych telefonach, telewizorach i w każdej przeglądarce.</string>
+    <string name="compression_hint_hevc">H.265 jest mniej więcej o jedną trzecią mniejszy niż H.264. Odtworzy go iPhone, Mac i większość telefonów z Androidem; Proton Drive w Firefoksie albo w Chrome i Edge bez wsparcia sprzętowego może nie pokazać podglądu.</string>
+    <string name="compression_hint_av1">AV1 daje najmniejsze pliki. Odtwarzają go Chrome, Firefox i Edge; z urządzeń Apple tylko iPhone 15 Pro, Maki z M3 i nowsze.</string>
+    <string name="compression_hint_keep">Każdy film zachowuje swój kodek; ten, którego telefon nie potrafi zakodować, staje się H.264.</string>
+    <string name="compression_codec_info_title">O kodekach wideo</string>
+    <string name="compression_codec_desc_auto">Wybiera najlepsze, co ten telefon potrafi zakodować</string>
+    <string name="compression_codec_desc_avc">Działa wszędzie: starsze telefony, telewizory i każda przeglądarka</string>
+    <string name="compression_codec_desc_hevc">Około jedną trzecią mniejszy niż H.264; niektóre przeglądarki go nie wyświetlą</string>
+    <string name="compression_codec_desc_av1">Najmniejsze pliki; starsze urządzenia i niektóre przeglądarki go nie odtworzą</string>
+    <string name="compression_estimate">Około %1$s na minutę wideo %2$dp</string>
+    <string name="compression_unavailable_fallback">%1$s nie jest dostępny na tym telefonie, więc filmy używają %2$s.</string>
+    <!-- 2.6.0 -->
+    <string name="whats_new_260s_sync_title">Tak samo na każdym urządzeniu</string>
+    <string name="whats_new_260s_sync_body">Imiona, etykiety, ukryte zdjęcia i ustawienia zapisują się na Drive i są takie same na innych telefonach i komputerze.</string>
+    <string name="whats_new_260s_labels_title">Etykiety</string>
+    <string name="whats_new_260s_labels_body">Oznacz zdjęcia etykietami, a potem znajdź je po etykiecie.</string>
+    <string name="whats_new_260s_phototext_title">Szukaj tekstu na zdjęciach</string>
+    <string name="whats_new_260s_phototext_body">Wpisz słowo w cudzysłowie, np. „menu”, aby znaleźć zdjęcia, na których widnieje.</string>
+    <string name="whats_new_260s_encrypt_title">Zaszyfrowane na telefonie</string>
+    <string name="whats_new_260s_encrypt_body">Twoja biblioteka, ukryte zdjęcia i ustawienia są przechowywane na telefonie w postaci zaszyfrowanej.</string>
+    <string name="whats_new_260s_compress_title">Mniejsze filmy</string>
+    <string name="whats_new_260s_compress_body">Zmniejszaj filmy przed wysłaniem, a zdjęcia i filmy, które już są na Drive, także później, by zwolnić miejsce.</string>
+    <string name="whats_new_260s_themes_title">Przeglądaj według tematów</string>
+    <string name="whats_new_260s_themes_body">Plaże, jedzenie, zwierzęta i więcej, pogrupowane w Kolekcji.</string>
+    <string name="whats_new_260s_expiry_title">Linki z datą ważności</string>
+    <string name="whats_new_260s_expiry_body">Ustaw datę wygaśnięcia udostępnionego linku albo wyłącz go w dowolnej chwili.</string>
+    <string name="whats_new_260s_savealbum_title">Zapisuj z udostępnionych albumów</string>
+    <string name="whats_new_260s_savealbum_body">Skopiuj na swój Drive zdjęcie z albumu, który ktoś Ci udostępnił.</string>
+    <string name="whats_new_260s_zipshare_title">Wyślij jako ZIP</string>
+    <string name="whats_new_260s_zipshare_body">Wyślij kilka zdjęć jako jeden ZIP, jeśli chcesz, z hasłem.</string>
+    <string name="whats_new_260s_video_title">Napisy i ścieżki dźwiękowe</string>
+    <string name="whats_new_260s_video_body">Wybierz język i napisy filmu, a dwukrotnym stuknięciem przeskocz 10 sekund.</string>
+    <string name="whats_new_260s_otherapps_title">Współpraca z innymi aplikacjami</string>
+    <string name="whats_new_260s_otherapps_body">Rób kopię z menu Udostępnij dowolnej aplikacji, ustaw zdjęcie jako tapetę i wybieraj stąd zdjęcia w innych aplikacjach.</string>
+    <string name="whats_new_260s_icon_title">Wybierz ikonę aplikacji</string>
+    <string name="whats_new_260s_icon_body">Wybierz nowy wygląd albo ukryj aplikację pod postacią zegara, kalkulatora lub notatek.</string>
+    <string name="whats_new_260s_speed_title">Szybsza aplikacja</string>
+    <string name="whats_new_260s_faces_title">Szybsze rozpoznawanie twarzy</string>
+    <string name="whats_new_260s_grouping_title">Lepsze grupowanie twarzy</string>
+    <string name="whats_new_260s_fixfaces_title">Łatwiejsze poprawianie twarzy</string>
+    <string name="whats_new_260s_albums_title">Odnowiona karta Albumy</string>
+    <string name="whats_new_260s_editor_title">Więcej opcji edycji</string>
+    <string name="whats_new_260s_search_title">Mądrzejsze wyszukiwanie</string>
+    <string name="whats_new_260s_details_title">Więcej szczegółów zdjęć</string>
+    <string name="whats_new_260s_formats_title">Więcej typów plików</string>
+    <string name="whats_new_260s_backup_title">Bardziej niezawodna kopia</string>
+    <string name="whats_new_260s_imports_title">Importowanie</string>
+    <string name="whats_new_260s_imports_body">Przenieś folder, dowolny ZIP lub Live Photos i kontynuuj tam, gdzie import się zatrzymał.</string>
+    <string name="whats_new_260s_more">I wiele innych ulepszeń.</string>
+    <string name="whats_new_features_link">Zobacz, co potrafi aplikacja</string>
+    <string name="viewer_save_to_drive">Zapisz na moim Drive</string>
+    <string name="viewer_saved_to_drive">Zapisano na Drive</string>
+    <string name="viewer_already_in_drive">Już jest na Drive</string>
+    <string name="viewer_save_to_drive_failed">Nie udało się zapisać na Drive</string>
+    <string name="viewer_remove_shared_confirm_body">Zdjęcie zostanie usunięte z udostępnionego albumu. Zostaje u właściciela albumu i nie będzie tu już widoczne.</string>
+    <string name="onboarding_ml_title">Inteligentne funkcje na Twoim urządzeniu</string>
+    <string name="onboarding_ml_subtitle">Znajduj osoby i rzeczy na zdjęciach i kopiuj z nich tekst. Wszystko działa na tym telefonie i nic go nie opuszcza.</string>
+    <string name="onboarding_ml_size">Pobieranie %1$s</string>
+    <string name="onboarding_ml_note">Modele pobierają się jednorazowo, po konfiguracji, w tle. Zalecane jest Wi-Fi, ponieważ bez Wi-Fi pobieranie zużywa dane mobilne.</string>
+    <string name="viewer_not_person_title">To nie %1$s?</string>
+    <string name="viewer_not_person_body">Twarz przestaje należeć do osoby %1$s. Zdjęcie zostaje, a twarz może zostać zaproponowana komuś innemu.</string>
+    <string name="viewer_not_person_confirm">To nie %1$s</string>
+    <!-- App icon page: launcher icon choice, disguises, confirmation -->
+    <string name="settings_app_icon">Ikona aplikacji</string>
+    <string name="app_icon_section_preview">Podgląd</string>
+    <string name="app_icon_section_disguise">Kamuflaż</string>
+    <string name="app_icon_disguise_intro">Wygląda jak zwykła aplikacja. Zmienia się też nazwa na ekranie głównym.</string>
+    <string name="app_icon_cut_entries">Ukryj wpisy udostępniania i wyboru</string>
+    <string name="app_icon_cut_entries_desc">Wybranie jednej z trzech ikon kamuflażu wyłącza wpis udostępniania Kopia w Drive i wpis zewnętrznego wyboru zdjęć. Wybranie dowolnej innej ikony włącza je z powrotem.</string>
+    <string name="app_icon_disguise_hint">Zmienia się tylko ikona i nazwa na ekranie głównym. Powiadomienia, ustawienia Androida i menu Otwórz za pomocą nadal pokazują Photos for Proton, a blokada aplikacji nadal pyta jako pierwsza.</string>
+    <string name="app_icon_variants_hint">Launcher może potrzebować kilku sekund, by pokazać nową ikonę, a być może trzeba będzie dodać ją ponownie do ekranu głównego. Przy ikonach tematycznych w Androidzie 13 lub nowszym wszystkie kolory wyglądają tak samo.</string>
+    <string name="app_icon_default">Domyślna</string>
+    <string name="app_icon_black">Czarny</string>
+    <string name="app_icon_white">Biały</string>
+    <string name="app_icon_silver">Srebrny</string>
+    <string name="app_icon_santa">Święta</string>
+    <string name="app_icon_label_clock">Zegar</string>
+    <string name="app_icon_label_calculator">Kalkulator</string>
+    <string name="app_icon_label_notes">Notatki</string>
+    <string name="app_icon_preview_default">Ikona domyślna</string>
+    <string name="app_icon_preview_disguise">Kamuflaż: %1$s</string>
+    <string name="app_icon_preview_variant">Wariant: %1$s</string>
+    <string name="app_icon_confirm_title">Zmienić ikonę aplikacji: %1$s?</string>
+    <string name="app_icon_confirm_disguise">Ikona i nazwa na ekranie głównym zmienią się na: %1$s. Aplikacja nadal otwiera %2$s, a blokada aplikacji nadal pyta jako pierwsza.</string>
+    <string name="app_icon_confirm_variant">Ikona na ekranie głównym zmieni się na: %1$s. Nazwa pozostaje %2$s.</string>
+    <string name="app_icon_confirm_delay">Zmiana ikony może potrwać kilka sekund. Na niektórych telefonach aplikacja zamyka się przy zmianie ikony; otwórz ją ponownie z nowej ikony.</string>
+    <string name="app_icon_readd_hint">Być może trzeba będzie dodać ikonę ponownie do ekranu głównego.</string>
+    <string name="app_icon_confirm_still_visible">Powiadomienia, ustawienia Androida i menu Otwórz za pomocą nadal pokazują %1$s.</string>
+    <string name="app_icon_confirm_action">Zmień ikonę</string>
+    <string name="app_icon_changed">Ikona zmieniona. Aktualizacja w launcherze może potrwać kilka sekund.</string>
+    <string name="app_icon_failed">Nie udało się zmienić ikony.</string>
+    <string name="app_icon_a11y_disguise_selected">%1$s, ikona kamuflażu, wybrana</string>
+    <string name="app_icon_a11y_disguise">%1$s, ikona kamuflażu</string>
+    <string name="app_icon_a11y_selected">%1$s, wybrana</string>
+    <string name="album_arrange_photos">Uporządkuj zdjęcia</string>
+    <string name="arrange_hint">Przytrzymaj zdjęcie, aby je przenieść. Dotknij zdjęć, aby zaznaczyć kilka.</string>
+    <string name="arrange_move_to_start">Na początek</string>
+    <string name="arrange_move_to_end">Na koniec</string>
+    <string name="arrange_move_here">Przenieś tutaj</string>
+    <string name="arrange_pick_target">Dotknij zdjęcia, obok którego ma trafić zaznaczenie</string>
+    <string name="arrange_before">Przed nim</string>
+    <string name="arrange_after">Za nim</string>
+    <string name="arrange_done">Gotowe</string>
+    <string name="arrange_selected_count">Wybrano: %1$d</string>
+    <string name="arrange_discard_title">Odrzucić nową kolejność?</string>
+    <string name="arrange_discard_message">Zdjęcia wrócą na swoje miejsca.</string>
+    <string name="arrange_discard_confirm">Odrzuć</string>
+    <string name="arrange_discard_keep">Porządkuj dalej</string>
+    <string name="arrange_saved">Kolejność zapisana</string>
+    <string name="albums_sort_newest_photo">Najnowsze zdjęcie</string>
+    <string name="local_encryption_title">Szyfrowanie lokalne</string>
+    <string name="local_encryption_desc">Biblioteka, ukryte zdjęcia, miniatury i ustawienia na tym telefonie</string>
+    <string name="local_encryption_state_on">Wł.</string>
+    <string name="local_encryption_state_encrypting">Szyfrowanie…</string>
+    <string name="local_encryption_state_locked">Zablokowane</string>
+    <string name="local_encryption_sheet_title">Dodatkowe szyfrowanie na tym telefonie</string>
+    <string name="local_encryption_sheet_lead">Android już trzyma dane aplikacji w prywatnej pamięci, do której inne aplikacje nie mają dostępu. Dodatkowo aplikacja szyfruje:</string>
+    <string name="local_encryption_sheet_note">To dodatek, a nie poprawka: oficjalna aplikacja Proton Drive też nie szyfruje na telefonie swoich miniatur, ustawień ani plików offline. Dodatkowa warstwa ma znaczenie tylko w rzadkich przypadkach, na przykład gdy ktoś skopiuje pliki aplikacji z telefonu. Takiej kopii nie da się otworzyć bez tego telefonu lub twojego hasła.</string>
+    <string name="local_encryption_item_library">Baza danych biblioteki</string>
+    <string name="local_encryption_item_hidden">Ukryte zdjęcia</string>
+    <string name="local_encryption_item_settings">Ustawienia i historia aktywności</string>
+    <string name="local_encryption_item_cache">Miniatury i zdjęcia otwarte z Proton Drive</string>
+    <string name="local_encryption_account_note">Klucz jest powiązany z Twoim kontem Proton. Jeśli telefon kiedyś go utraci, zalogowanie się na to samo konto ponownie otworzy Twoje dane.</string>
+    <string name="local_encryption_password_note">Twoje hasło do ukrytych zdjęć również otwiera te dane, jeśli telefon kiedyś utraci klucz.</string>
+    <string name="local_encryption_guest_title">Ustaw hasło do ukrytych zdjęć.</string>
+    <string name="local_encryption_guest_note">Bez konta klucz znajduje się tylko w bezpiecznym magazynie tego telefonu. Jeśli telefon kiedyś go utraci, ukrytych zdjęć nie da się odzyskać, chyba że ustawisz do nich hasło.</string>
+    <string name="local_encryption_guest_hide_title">Zadbaj, by ukryte zdjęcia dało się odzyskać</string>
+    <string name="local_encryption_not_now">Nie teraz</string>
+    <string name="local_encryption_set_password">Ustaw hasło</string>
+    <string name="local_encryption_ok">OK</string>
+    <string name="local_encryption_locked_title">Część Twoich danych jest zablokowana</string>
+    <string name="local_encryption_locked_password">Ten telefon utracił klucz, który otwiera część Twoich danych. Nic nie zostało usunięte. Wpisz hasło do ukrytych zdjęć, aby otworzyć je ponownie.</string>
+    <string name="local_encryption_locked_account">Ten telefon utracił klucz, który otwiera część Twoich danych. Nic nie zostało usunięte. Zalogowanie się na konto, do którego należy, otworzy je ponownie.</string>
+    <string name="local_encryption_password_field">Hasło do ukrytych zdjęć</string>
+    <string name="local_encryption_wrong_password">To hasło ich nie otwiera</string>
+    <string name="local_encryption_unlock">Odblokuj</string>
+    <string name="local_encryption_unlocked">Odblokowano</string>
+    <string name="local_encryption_unlocked_restart">Odblokowano. Biblioteka wróci przy następnym uruchomieniu aplikacji.</string>
+    <string name="settings_held_back_title">Ustawienia są zablokowane</string>
+    <string name="settings_held_back_body">Nie udało się otworzyć ustawień tego telefonu. Pozostają bez zmian, a Twoje zdjęcia są zakryte, dopóki nie otworzą się ponownie, co nastąpi samo, gdy ich klucz znów będzie dostępny. Możesz też kontynuować bez nich i otworzyć je później w Szyfrowaniu lokalnym hasłem do Ukrytych.</string>
+    <string name="settings_held_back_body_unreadable">Nie można teraz odczytać ustawień tego telefonu. Twoje zdjęcia pozostają zakryte, gdy aplikacja próbuje ponownie.</string>
+    <string name="settings_held_back_retry">Spróbuj ponownie</string>
+    <string name="settings_held_back_continue">Kontynuuj bez nich</string>
+    <string name="settings_held_back_confirm_title">Kontynuować bez ustawień?</string>
+    <string name="settings_held_back_confirm_body">Aplikacja uruchomi się z ustawieniami domyślnymi. Zdjęcia ukryte w chmurze mogą znów być widoczne, dopóki zachowane ustawienia się nie otworzą, co może jeszcze nastąpić później. Blokada aplikacji pozostaje włączona.</string>
+    <string name="settings_held_back_confirm_action">Kontynuuj</string>
+    <string name="settings_change_not_saved">Nie udało się zapisać zmiany ustawień. Spróbuj ponownie za chwilę.</string>
+    <string name="sign_out_not_started">Nie udało się rozpocząć wylogowania. Spróbuj ponownie za chwilę.</string>
+    <string name="sign_out_failed">Nie udało się wylogować, sesja pozostaje aktywna. Spróbuj ponownie.</string>
+    <string name="details_signature_verified">Podpis cyfrowy zweryfikowany. Ten plik został bezpiecznie przesłany przez: %1$s.</string>
+    <string name="details_signature_anonymous">anonimowy użytkownik</string>
+    <string name="details_signature_unverified">Nie udało się zweryfikować podpisu cyfrowego: %1$s.</string>
+    <string name="details_signature_part_key">klucz</string>
+    <string name="details_signature_part_name">nazwa</string>
+    <string name="details_signature_part_content">zawartość</string>
+    <string name="details_created_by">Utworzono przez</string>
+    <string name="details_media_type">Typ multimediów</string>
+    <string name="details_advanced">Szczegóły zaawansowane</string>
+    <string name="details_size_bytes">Rozmiar w bajtach</string>
+    <string name="details_original_size_bytes">Rozmiar oryginalny w bajtach</string>
+    <string name="details_easy_switch">Zaimportowano przez Easy Switch</string>
+    <string name="details_yes">Tak</string>
+    <string name="details_no">Nie</string>
+    <string name="details_download">Pobierz szczegóły</string>
+    <string name="details_full_data">Pełne dane</string>
+    <string name="details_no_sensitive">Bez danych wrażliwych</string>
+    <string name="details_save_failed">Nie udało się zapisać szczegółów</string>
+    <string name="details_saved">Pobrano 1 plik.</string>
+    <string name="details_media_type_unknown">Nieznany</string>
+    <string name="hidden_copy_not_kept_hidden">Nie udało się zachować nowej kopii jako ukrytej; oryginał zostaje zachowany</string>
+    <plurals name="files_skipped_not_media">
+        <item quantity="one">Pominięto %1$d plik: to nie zdjęcie ani film</item>
+        <item quantity="few">Pominięto %1$d pliki: to nie zdjęcia ani filmy</item>
+        <item quantity="many">Pominięto %1$d plików: to nie zdjęcia ani filmy</item>
+        <item quantity="other">Pominięto %1$d pliku: to nie zdjęcia ani filmy</item>
+    </plurals>
+    <string name="import_nothing_found">Nie znaleziono tam zdjęć ani filmów, więc nic nie zostało przesłane.</string>
+    <string name="video_tracks">Dźwięk i napisy</string>
+    <string name="video_tracks_audio">Dźwięk</string>
+    <string name="video_tracks_subtitles">Napisy</string>
+    <string name="video_tracks_size">Rozmiar napisów</string>
+    <string name="video_tracks_off">Wyłączone</string>
+    <string name="video_tracks_load">Wczytaj plik z napisami…</string>
+    <string name="video_tracks_small">Mały</string>
+    <string name="video_tracks_medium">Średni</string>
+    <string name="video_tracks_large">Duży</string>
+    <string name="video_track_failed">Nie można odtworzyć tej ścieżki</string>
+    <string name="video_tracks_in_video">W filmie</string>
+    <string name="video_tracks_beside">Obok filmu</string>
+    <string name="video_tracks_forced">%1$s (wymuszone)</string>
+    <string name="video_tracks_numbered">Ścieżka %1$d</string>
+    <string name="video_tracks_mono">mono</string>
+    <string name="video_tracks_stereo">stereo</string>
 </resources>

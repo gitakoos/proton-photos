@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -98,6 +97,8 @@ fun OperationProgressPill(
     progress: OperationProgress?,
     modifier: Modifier = Modifier,
     onCancel: (() -> Unit)? = null,
+    // True when [onCancel] only hides the pill and the work carries on, so the control reads as a close.
+    hidesOnly: Boolean = false,
 ) {
     // Hold the last progress so the pill animates OUT when the work ends instead of vanishing.
     var last by remember { mutableStateOf(progress) }
@@ -160,7 +161,7 @@ fun OperationProgressPill(
             ) {
                 Icon(
                     Icons.Default.Close,
-                    contentDescription = stringResource(R.string.cancel),
+                    contentDescription = stringResource(if (hidesOnly) R.string.close else R.string.cancel),
                     tint = colors.fgMute,
                     modifier = Modifier.size(18.dp),
                 )
@@ -187,7 +188,7 @@ fun BlockingOperationSheet(progress: OperationProgress?) {
         skipPartiallyExpanded = true,
         confirmValueChange = { it != SheetValue.Hidden },
     )
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = {},
         sheetState = sheetState,
         containerColor = colors.sheetBg,

@@ -23,6 +23,7 @@
 package eu.akoos.photos.domain.usecase
 
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.util.MediaTypes
 
 // Determines whether [item] belongs to a PhotoCategory based on whatever info is locally
 // available (mimeType, filename, dimensions, bucket name) PLUS any server-assigned PhotoTag
@@ -92,9 +93,7 @@ object CategorizeItem {
                 } else false
             }
             9 -> {
-                val ext = name.substringAfterLast('.', "")
-                ext in setOf("dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw") ||
-                    mime in setOf("image/x-adobe-dng", "image/x-canon-cr2", "image/x-nikon-nef", "image/x-raw")
+                MediaTypes.isRaw(mime, name)
             }
             else -> false   // 0 (Favorites), 5 (Selfies), 6 (Portraits) → server-only
         }
@@ -141,13 +140,10 @@ object CategorizeItem {
             val ratio = maxOf(w, h).toFloat() / minOf(w, h).toFloat()
             if (ratio >= 2.8f) result.add(8)
         }
-        val ext = name.substringAfterLast('.', "")
-        if (ext in RAW_EXTS || mime in RAW_MIMES) result.add(9)
+        if (MediaTypes.isRaw(mime, name)) result.add(9)
         return result
     }
 
-    private val RAW_EXTS = setOf("dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw")
-    private val RAW_MIMES = setOf("image/x-adobe-dng", "image/x-canon-cr2", "image/x-nikon-nef", "image/x-raw")
 
     /**
      * The categories a user picked for the item's device file, empty when they picked none.

@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.data.repository.drive
 
+import eu.akoos.photos.util.safeFileId
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -46,7 +47,7 @@ import me.proton.core.network.data.ApiProvider
 import eu.akoos.photos.data.api.DriveApiService
 import eu.akoos.photos.data.api.dto.AddAlbumMultipleEntry
 import eu.akoos.photos.data.api.dto.AddAlbumMultipleRequest
-import eu.akoos.photos.data.api.dto.AlbumDto
+import eu.akoos.photos.data.api.dto.BatchLinksRequest
 import eu.akoos.photos.data.api.dto.CreateAlbumLinkData
 import eu.akoos.photos.data.api.dto.CreateAlbumRequest
 import eu.akoos.photos.data.api.dto.PhotoLinkDto
@@ -59,12 +60,21 @@ import eu.akoos.photos.data.db.dao.CloudAlbumDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.entity.CloudAlbumEntity
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.db.entity.keepingGpsCheckOf
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.data.repository.VideoDurationBackfillScheduler
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumChild
+import eu.akoos.photos.data.sdk.ListedAlbum
+import eu.akoos.photos.data.sdk.SdkAlbumOps
+import eu.akoos.photos.data.sdk.SdkListingOps
+import eu.akoos.photos.data.sdk.SdkRoute
+import eu.akoos.photos.data.sdk.SdkRouting
+import eu.akoos.photos.data.sdk.toAlbumChild
+import eu.akoos.photos.data.sdk.toListedAlbum
 import eu.akoos.photos.domain.entity.AlbumDeleteWouldLosePhotos
+import eu.akoos.photos.domain.entity.AlbumNotFoundException
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.DriveNotFoundException
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
@@ -81,6 +91,9 @@ private const val TAG = "AlbumSvc"
 // The add-multiple / remove-multiple album endpoints reject any request with more than 10 links
 // ("This collection should contain 10 elements or less"), so both paths chunk to this size.
 private const val ALBUM_LINK_BATCH_MAX = 10
+
+/** Proton's per-link answer to an add-multiple entry the album already holds ("already exists"). */
+private const val ALBUM_PHOTO_ALREADY_THERE_CODE = 2500
 
 /** Drive's "this would destroy data" refusal, returned when deleting an album that holds the only
  *  copy of some photos. A plain HTTP status cannot be used to spot it: the response is a 422, which
@@ -106,6 +119,47 @@ private const val MAX_SHARED_MEMBERSHIP_PREFETCH = 8
  */
 internal fun albumChildrenVolumeId(album: Album, ownVolumeId: String?): String? =
     album.volumeId?.takeIf { it.isNotBlank() } ?: ownVolumeId
+
+/**
+ * The album cache row of an album this user just created, written before any refresh has listed it. Its
+ * last activity is [nowMs], the moment it was made, so the cache lists it first as the Albums tab does.
+ */
+internal fun createdAlbumRow(album: Album, nowMs: Long): CloudAlbumEntity =
+    CloudAlbumEntity.fromDomain(album.copy(lastActivityTimeMs = album.lastActivityTimeMs ?: nowMs), nowMs)
+
+/**
+ * Runs the owned album [listing] and makes the album cache match it.
+ *
+ * A listing that throws, cancelled or partial included, leaves the cache as it was. One that completes,
+ * empty included, is the whole answer: its albums are written and every other owned row goes through
+ * [dropAlbum], except a row written since [listingStartedMs], which is an album created here while the
+ * listing ran.
+ */
+internal suspend fun refreshOwnedAlbumCache(
+    dao: CloudAlbumDao,
+    listingStartedMs: Long,
+    nowMs: () -> Long = System::currentTimeMillis,
+    dropAlbum: suspend (linkId: String) -> Unit = { dao.deleteByLinkId(it) },
+    listing: suspend () -> List<Album>,
+): List<Album> {
+    val albums = listing()
+    try {
+        val now = nowMs()
+        dao.upsertAll(albums.map { CloudAlbumEntity.fromDomain(it, now) })
+        dao.getOwnedLinkIdsFetchedBefore(minOf(listingStartedMs, now)).forEach { dropAlbum(it) }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w(TAG, "loadAlbums: cache persist failed (${e.message}), in-memory result still returned")
+    }
+    return albums
+}
+
+/** The anchor of the next album page, or null after the last; a page that says more without an anchor throws. */
+internal fun nextAlbumPageAnchor(more: Boolean, anchorId: String?): String? = when {
+    !more -> null
+    anchorId.isNullOrEmpty() -> error("album listing: the server reported more pages without an anchor")
+    else -> anchorId
+}
 
 /**
  * Whether an album still owes a membership walk.
@@ -202,6 +256,10 @@ class AlbumService @Inject constructor(
     private val albumCryptoChain: AlbumCryptoChain,
     private val sharedAlbumKeyStore: SharedAlbumKeyStore,
     private val albumCacheCleanup: AlbumCacheCleanup,
+    private val goneHiddenAlbums: eu.akoos.photos.data.hidden.GoneHiddenAlbums,
+    private val sdkRouting: SdkRouting,
+    private val sdkAlbumOps: SdkAlbumOps,
+    private val sdkListingOps: SdkListingOps,
     @ApplicationContext private val context: Context,
 ) {
     private val semaphore get() = shareService.networkSemaphore
@@ -273,6 +331,18 @@ class AlbumService @Inject constructor(
     suspend fun getAlbumIdsByPhoto(userId: UserId): Map<String, Set<String>> = withContext(Dispatchers.IO) {
         ensureMembershipCachesFresh(userId)
         fullMembershipCache ?: emptyMap()
+    }
+
+    /**
+     * The album linkIds [photoLinkId] is in, read from the local membership table with no network
+     * call. May miss albums whose members were not stored yet; [getAlbumIdsByPhoto] is the
+     * complete answer. Empty on a read failure.
+     */
+    suspend fun getCachedAlbumIdsForPhoto(photoLinkId: String): Set<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            albumPhotoMembershipDao.observeAlbumIdsForPhotos(setOf(photoLinkId)).first()
+                .mapTo(HashSet()) { it.albumLinkId }
+        }.getOrDefault(emptySet())
     }
 
     /**
@@ -353,7 +423,50 @@ class AlbumService @Inject constructor(
         membershipCacheComplete = false
     }
 
+    /** This user's own albums on [volumeId], through the app's own album list, page by page. */
+    internal suspend fun albumListOwnPath(userId: UserId, volumeId: String): List<ListedAlbum> {
+        val manager = apiProvider.get<DriveApiService>(userId)
+        val albumStubs = mutableListOf<ListedAlbum>()
+        var anchorId: String? = null
+        do {
+            val response = semaphore.withPermit {
+                manager.invoke { getAlbums(volumeId, anchorId) }.valueOrThrow
+            }
+            response.albums.mapTo(albumStubs) { it.toListedAlbum() }
+            anchorId = nextAlbumPageAnchor(response.more, response.anchorId)
+        } while (anchorId != null)
+        return albumStubs
+    }
+
+    /**
+     * The album list comes from the app's own listing, or with [SdkRoute.ALBUM_LIST] on from the Drive SDK:
+     * the ids and their order from the SDK's album list, the photo count, cover and last activity from each
+     * album's node ([SdkListingOps.albums]). The names, sharing and covers' thumbnails come from the app's
+     * own link reads on either path. Any SDK failure lists the albums through the app's own listing.
+     */
     suspend fun loadAlbums(userId: UserId): List<Album> = withContext(Dispatchers.IO) {
+        var dropped = 0
+        val albums = refreshOwnedAlbumCache(
+            cloudAlbumDao,
+            listingStartedMs = System.currentTimeMillis(),
+            dropAlbum = { linkId ->
+                albumCacheCleanup.dropCachedAlbum(userId, linkId)
+                dropped++
+            },
+        ) { listOwnedAlbums(userId) }
+        try {
+            dropped += albumCacheCleanup.dropStrandedHiddenAlbums(userId, albums.mapTo(HashSet()) { it.linkId })
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "loadAlbums: stranded hidden album cleanup failed: ${e.message}")
+        }
+        if (dropped > 0) invalidateMembershipCache()
+        // Pinned so the large-library cache trim never evicts the album covers.
+        thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId })
+        albums
+    }
+
+    private suspend fun listOwnedAlbums(userId: UserId): List<Album> {
         val volumeId = shareService.getVolumeId(userId)
         val shareId = shareService.getShareId(userId, volumeId)
         // The Photos share key chain is built lazily — on a cold cache the first
@@ -370,17 +483,14 @@ class AlbumService @Inject constructor(
             }
             ?: error("loadAlbums: root link key unavailable — album names cannot be decrypted")
         val thumbnailCacheDir = File(context.cacheDir, "thumbnails").also { it.mkdirs() }
-        val manager = apiProvider.get<DriveApiService>(userId)
-        val albumStubs = mutableListOf<AlbumDto>()
-        var anchorId: String? = null
-
-        do {
-            val response = semaphore.withPermit {
-                manager.invoke { getAlbums(volumeId, anchorId) }.valueOrThrow
-            }
-            albumStubs.addAll(response.albums)
-            anchorId = if (response.more) response.anchorId else null
-        } while (anchorId != null)
+        val listingStarted = System.nanoTime()
+        var listedThroughSdk = false
+        val albumStubs: List<ListedAlbum> = sdkRouting.run(
+            SdkRoute.ALBUM_LIST,
+            viaSdk = { sdkListingOps.albums(userId, volumeId).also { listedThroughSdk = true } },
+        ) { albumListOwnPath(userId, volumeId) }
+        Log.d(TAG, "loadAlbums: listing ${albumStubs.size} albums through " +
+            "${if (listedThroughSdk) "the SDK" else "the app"} in ${(System.nanoTime() - listingStarted) / 1_000_000} ms")
 
         // Initial batch fetch + retry pass for any album whose link details didn't come
         // back in the first round (silent chunk failure inside batchFetchLinkDetails). The
@@ -408,7 +518,7 @@ class AlbumService @Inject constructor(
             .filter { linkId ->
                 val cached = photoListingDao.getByLinkId(linkId)?.thumbnailUrl
                 if (cached != null && thumbnailHelpers.isCachedValid(cached)) return@filter false
-                val onDisk = File(thumbnailCacheDir, "thumb_$linkId.jpg")
+                val onDisk = File(thumbnailCacheDir, "thumb_${safeFileId(linkId)}.jpg")
                 !(onDisk.exists() && onDisk.length() > 0)
             }
         if (missingCoverIds.isNotEmpty()) {
@@ -549,30 +659,7 @@ class AlbumService @Inject constructor(
             }
         }
 
-        // Persist for offline / cold-launch instant paint. Best-effort: a Room write failure
-        // here must not poison the in-memory result the caller already has. The cache is a
-        // performance optimisation, not the source of truth — re-fetch wins on the next refresh.
-        runCatching {
-            val now = System.currentTimeMillis()
-            val entities = albums.map { CloudAlbumEntity.fromDomain(it, now) }
-            cloudAlbumDao.upsertAll(entities)
-            // Drop rows for albums the server no longer reports, so deletions made on Drive
-            // Web don't linger in the local grid after the next successful refresh.
-            // An empty list is not evidence that the user has none: a refresh whose feeds all
-            // failed reports the same empty result, and SQLite reads `NOT IN ()` as true for every
-            // row, so the prune would clear the whole cache on a bad network. Pruning only against
-            // a non-empty answer costs a stale row until the next refresh that actually read
-            // something, which is the cheaper of the two mistakes.
-            if (albums.isNotEmpty()) cloudAlbumDao.deleteWhereNotIn(albums.map { it.linkId })
-        }.onFailure { e ->
-            Log.w(TAG, "loadAlbums: cache persist failed (${e.message}) — in-memory result still returned")
-        }
-
-        // Pin + warm the album cover thumbnails so the large-library cache trim never evicts them
-        // and the Albums grid doesn't fall back to blank covers once the cold tail starts churning.
-        thumbnailDecryptScheduler.pinCovers(userId, albums.mapNotNull { it.coverLinkId })
-
-        albums
+        return albums
     }
 
     /**
@@ -583,21 +670,38 @@ class AlbumService @Inject constructor(
      * run on this device, or when the user has just signed out.
      */
     suspend fun loadAlbumsCached(): List<Album> = withContext(Dispatchers.IO) {
-        runCatching {
-            val thumbnailCacheDir = File(context.cacheDir, "thumbnails")
-            val hiddenAlbumIds = runCatching { context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_ALBUM_IDS] }.getOrNull().orEmpty()
-            val hiddenCoverIds = runCatching { observeHiddenAlbumMemberLinkIds().first() }.getOrNull().orEmpty()
-            cloudAlbumDao.getOwned().map { entity ->
-                val domain = entity.toDomain()
-                // Rehydrate coverThumbnailUrl from local sources (the entity doesn't persist expiring
-                // CDN URLs) and skip a hidden cover, resolving a non-hidden member instead. A hidden
-                // album keeps its own cover for the Hidden view.
-                val coverUrl = resolveVisibleCoverThumbnail(domain.linkId, domain.coverLinkId, domain.linkId in hiddenAlbumIds, hiddenCoverIds, thumbnailCacheDir)
-                domain.copy(coverThumbnailUrl = coverUrl)
-            }
-        }.getOrElse { e ->
+        runCatching { hydrateOwnedAlbums(cloudAlbumDao.getOwned()) }.getOrElse { e ->
             Log.w(TAG, "loadAlbumsCached: failed (${e.message}), returning empty")
             emptyList()
+        }
+    }
+
+    /**
+     * Live version of [loadAlbumsCached]: re-emits whenever the cached album rows change, so a
+     * picker that holds the list follows an album created or refreshed anywhere in the app.
+     */
+    fun observeAlbumsCached(): Flow<List<Album>> = cloudAlbumDao.observeOwned()
+        .map { entities ->
+            withContext(Dispatchers.IO) {
+                runCatching { hydrateOwnedAlbums(entities) }.getOrElse { e ->
+                    Log.w(TAG, "observeAlbumsCached: failed (${e.message}), returning empty")
+                    emptyList()
+                }
+            }
+        }
+        .distinctUntilChanged()
+
+    private suspend fun hydrateOwnedAlbums(entities: List<CloudAlbumEntity>): List<Album> {
+        val thumbnailCacheDir = File(context.cacheDir, "thumbnails")
+        val hiddenAlbumIds = runCatching { context.settingsDataStore.data.first()[SettingsKeys.HIDDEN_ALBUM_IDS] }.getOrNull().orEmpty()
+        val hiddenCoverIds = runCatching { observeHiddenAlbumMemberLinkIds().first() }.getOrNull().orEmpty()
+        return entities.map { entity ->
+            val domain = entity.toDomain()
+            // Rehydrate coverThumbnailUrl from local sources (the entity doesn't persist expiring
+            // CDN URLs) and skip a hidden cover, resolving a non-hidden member instead. A hidden
+            // album keeps its own cover for the Hidden view.
+            val coverUrl = resolveVisibleCoverThumbnail(domain.linkId, domain.coverLinkId, domain.linkId in hiddenAlbumIds, hiddenCoverIds, thumbnailCacheDir)
+            domain.copy(coverThumbnailUrl = coverUrl)
         }
     }
 
@@ -671,7 +775,7 @@ class AlbumService @Inject constructor(
     /** Local thumbnail for a photo link: the DB row's URL (synced) or the on-disk cache (cloud-only). */
     private suspend fun thumbnailUrlForLink(linkId: String, thumbnailCacheDir: File): String? =
         photoListingDao.getByLinkId(linkId)?.thumbnailUrl
-            ?: File(thumbnailCacheDir, "thumb_$linkId.jpg")
+            ?: File(thumbnailCacheDir, "thumb_${safeFileId(linkId)}.jpg")
                 .takeIf { it.exists() && it.length() > 0 }
                 ?.let { "file://${it.absolutePath}" }
 
@@ -791,7 +895,6 @@ class AlbumService @Inject constructor(
         countIsKnown: Boolean,
         onAlbumSettled: ((linkId: String, outcome: PrefetchOutcome) -> Unit)? = null,
     ) {
-        val manager = apiProvider.get<DriveApiService>(userId)
         for (album in albums) {
             val volumeId = albumChildrenVolumeId(album, ownVolumeId)
             if (volumeId == null) {
@@ -808,15 +911,7 @@ class AlbumService @Inject constructor(
                 continue
             }
             try {
-                val linkIds = mutableListOf<String>()
-                var anchor: String? = null
-                do {
-                    val resp = semaphore.withPermit {
-                        manager.invoke { getAlbumChildren(volumeId, album.linkId, anchor) }.valueOrThrow
-                    }
-                    resp.photos.mapTo(linkIds) { it.linkId }
-                    anchor = if (resp.more) resp.anchorId else null
-                } while (anchor != null)
+                val linkIds = listAlbumChildren(userId, volumeId, album.linkId).children.map { it.linkId }
                 albumPhotoMembershipDao.replaceAllForAlbum(album.linkId, linkIds.distinct())
                 onAlbumSettled?.invoke(album.linkId, PrefetchOutcome.COMPLETED)
             } catch (e: Exception) {
@@ -828,6 +923,26 @@ class AlbumService @Inject constructor(
     }
 
     suspend fun createDriveAlbum(userId: UserId, name: String): Album = withContext(Dispatchers.IO) {
+        val newLinkId = sdkRouting.run(SdkRoute.ALBUMS, viaSdk = { sdkAlbumOps.createAlbum(userId, name) }) {
+            createDriveAlbumOwnPath(userId, name)
+        }
+        Log.d(TAG, "createDriveAlbum: created album linkId=$newLinkId name=$name")
+        val album = Album(
+            linkId             = newLinkId,
+            name               = name,   // plaintext for immediate display
+            photoCount         = 0,
+            coverLinkId        = null,
+            lastActivityTimeMs = null,
+        )
+        // Every album picker reads the album cache, so the new album goes in at once rather than at the next
+        // refresh of the Albums tab.
+        runCatching { cloudAlbumDao.upsertAll(listOf(createdAlbumRow(album, System.currentTimeMillis()))) }
+            .onFailure { Log.w(TAG, "createDriveAlbum: cache row not written (${it.message})") }
+        album
+    }
+
+    /** The app's own album create; returns the new album's link id. */
+    private suspend fun createDriveAlbumOwnPath(userId: UserId, name: String): String {
         val volumeId = shareService.getVolumeId(userId)
 
         // A brand-new Photos share has no materialised root link until the first
@@ -960,38 +1075,59 @@ class AlbumService @Inject constructor(
             }.valueOrThrow
         }
         // Response: {"Album": {"Link": {"LinkID": "..."}}, "Code": 1000}
-        val newLinkId = response.album.link.linkId
-        Log.d(TAG, "createDriveAlbum: created album linkId=$newLinkId name=$name")
-        Album(
-            linkId             = newLinkId,
-            name               = name,   // plaintext for immediate display
-            photoCount         = 0,
-            coverLinkId        = null,
-            lastActivityTimeMs = null,
-        )
+        return response.album.link.linkId
     }
 
+    /** The photos of one of this user's own albums; every caller reads only their ids. */
     suspend fun loadAlbumChildren(userId: UserId, albumLinkId: String): List<AlbumChild> = withContext(Dispatchers.IO) {
-        val volumeId = shareService.getVolumeId(userId)
+        listAlbumChildren(userId, shareService.getVolumeId(userId), albumLinkId).children
+    }
+
+    /** The photos of the album [albumLinkId] on [volumeId], through the app's own album listing, page by page. */
+    internal suspend fun albumChildrenOwnPath(userId: UserId, volumeId: String, albumLinkId: String): List<AlbumChild> {
         val manager = apiProvider.get<DriveApiService>(userId)
         val children = mutableListOf<AlbumChild>()
-        var anchorId: String? = null
-
+        var anchor: String? = null
         do {
-            val response = semaphore.withPermit {
-                manager.invoke { getAlbumChildren(volumeId, albumLinkId, anchorId) }.valueOrThrow
+            val resp = semaphore.withPermit {
+                manager.invoke { getAlbumChildren(volumeId, albumLinkId, anchor) }.valueOrThrow
             }
-            response.photos.mapTo(children) { dto ->
+            resp.photos.mapTo(children) { dto ->
                 AlbumChild(
                     linkId = dto.linkId,
                     captureTime = dto.captureTime,
                     addedTime = dto.addedTime,
+                    isChildOfAlbum = dto.isChildOfAlbum,
                 )
             }
-            anchorId = if (response.more) response.anchorId else null
-        } while (anchorId != null)
+            anchor = if (resp.more) resp.anchorId else null
+        } while (anchor != null)
+        return children
+    }
 
-        children
+    /** An album's photos and whether the Drive SDK listed them. */
+    internal data class ListedAlbumChildren(val children: List<AlbumChild>, val throughSdk: Boolean)
+
+    /**
+     * The photos of the album [albumLinkId] on [volumeId], through the app's own album listing, or with
+     * [SdkRoute.ALBUM_PHOTOS] on through the Drive SDK. The SDK gives the ids, their order and the capture
+     * times; it gives no added time, which nothing reads, and no IsChildOfAlbum flag, so its children carry
+     * false. Only [loadAlbumPhotos] reads that flag, and it asks the app's own listing for it whenever a
+     * photo's parent leaves the flag to decide ([wireDecidesAlbumChild]). Any SDK failure lists the album
+     * through the app's own listing.
+     */
+    internal suspend fun listAlbumChildren(userId: UserId, volumeId: String, albumLinkId: String): ListedAlbumChildren {
+        val started = System.nanoTime()
+        var throughSdk = false
+        val children = sdkRouting.run(
+            SdkRoute.ALBUM_PHOTOS,
+            viaSdk = {
+                sdkListingOps.albumPhotos(userId, volumeId, albumLinkId).map { it.toAlbumChild() }.also { throughSdk = true }
+            },
+        ) { albumChildrenOwnPath(userId, volumeId, albumLinkId) }
+        Log.d(TAG, "album $albumLinkId: listing ${children.size} photos through " +
+            "${if (throughSdk) "the SDK" else "the app"} in ${(System.nanoTime() - started) / 1_000_000} ms")
+        return ListedAlbumChildren(children, throughSdk)
     }
 
     /**
@@ -1026,7 +1162,7 @@ class AlbumService @Inject constructor(
             //   2. DB column file:// whose backing file is gone -> null it so the
             //      decrypt scheduler picks the row up on the next online refresh.
             //   3. DB column is a CDN URL with a valid disk file too -> prefer disk.
-            val cachedJpg = File(thumbnailCacheDir, "thumb_${photo.linkId}.jpg")
+            val cachedJpg = File(thumbnailCacheDir, "thumb_${safeFileId(photo.linkId)}.jpg")
             val diskHit = cachedJpg.exists() && cachedJpg.length() > 0L
             val currentUrl = photo.thumbnailUrl
             val resolvedUrl = when {
@@ -1141,23 +1277,8 @@ class AlbumService @Inject constructor(
         }
 
         // Fetch album children using the resolved volumeId (may be an external share's volume)
-        val manager = apiProvider.get<DriveApiService>(userId)
-        val children = mutableListOf<AlbumChild>()
-        var anchor: String? = null
-        do {
-            val resp = semaphore.withPermit {
-                manager.invoke { getAlbumChildren(resolvedVolumeId, albumLinkId, anchor) }.valueOrThrow
-            }
-            resp.photos.mapTo(children) { dto ->
-                AlbumChild(
-                    linkId = dto.linkId,
-                    captureTime = dto.captureTime,
-                    addedTime = dto.addedTime,
-                    isChildOfAlbum = dto.isChildOfAlbum,
-                )
-            }
-            anchor = if (resp.more) resp.anchorId else null
-        } while (anchor != null)
+        val listedChildren = listAlbumChildren(userId, resolvedVolumeId, albumLinkId)
+        var children = listedChildren.children
 
         // Notify the caller so it can drop its skeleton and start observing the DB
         // rows for these linkIds — chunked upserts below will trickle in via the Flow.
@@ -1256,6 +1377,18 @@ class AlbumService @Inject constructor(
                 Log.w(TAG, "loadAlbumPhotos: cached album ids unavailable: ${it.message}")
                 emptySet()
             } + albumLinkId
+
+        // The SDK's listing has no IsChildOfAlbum flag. Where a rebuilt photo's parent leaves that flag to
+        // decide, take every flag from the app's own listing, so the rows match it exactly.
+        if (listedChildren.throughSdk) {
+            val rootLinkId = shareService.photosRootLinkId()
+            val flagDecides = linkDetailMap.values.any { wireDecidesAlbumChild(it.link.parentLinkId, albumLinkIds, rootLinkId) }
+            if (flagDecides) {
+                val wire = albumChildrenOwnPath(userId, resolvedVolumeId, albumLinkId).associate { it.linkId to it.isChildOfAlbum }
+                children = children.map { it.copy(isChildOfAlbum = wire[it.linkId] ?: false) }
+                Log.d(TAG, "loadAlbumPhotos: IsChildOfAlbum taken from the app's own listing for album $albumLinkId")
+            }
+        }
 
         // Deduplicate by linkId in case the same photo was added to the album multiple times.
         val uniqueChildren = children.distinctBy { it.linkId }
@@ -1368,7 +1501,7 @@ class AlbumService @Inject constructor(
                     builtEntity.copy(parentLinkId = albumLinkId, isChildOfAlbum = true)
                 } else {
                     builtEntity
-                }
+                }.keepingGpsCheckOf(cached)
                 chunkNewEntities.add(entity)
                 result.add(entity.toDomain())
             }
@@ -1429,6 +1562,52 @@ class AlbumService @Inject constructor(
         if (photoLinkIds.isEmpty()) {
             return@withContext DrivePhotoRepository.AddPhotosToAlbumResult(emptyList(), emptyList())
         }
+        // Photos the SDK already added before it failed; the app's own request takes the rest.
+        val doneBySdk = LinkedHashSet<String>()
+        val alreadyBySdk = LinkedHashSet<String>()
+        val result = sdkRouting.run(
+            SdkRoute.ALBUMS,
+            viaSdk = {
+                val volumeId = shareService.getVolumeId(userId)
+                val refused = sdkAlbumOps.addPhotos(
+                    userId, volumeId, albumLinkId, photoLinkIds, onAlready = { alreadyBySdk += it },
+                ) { doneBySdk += it }
+                DrivePhotoRepository.AddPhotosToAlbumResult(
+                    photoLinkIds.filter { it !in refused },
+                    photoLinkIds.filter { it in refused },
+                    alreadyBySdk.toList(),
+                )
+            },
+        ) {
+            val rest = photoLinkIds.filterNot { it in doneBySdk }
+            if (rest.isEmpty()) {
+                DrivePhotoRepository.AddPhotosToAlbumResult(doneBySdk.toList(), emptyList(), alreadyBySdk.toList())
+            } else {
+                val own = addPhotosToAlbumOwnPath(userId, albumLinkId, rest)
+                DrivePhotoRepository.AddPhotosToAlbumResult(
+                    doneBySdk.toList() + own.succeededLinkIds,
+                    own.failedLinkIds,
+                    alreadyBySdk.toList() + own.alreadyLinkIds,
+                )
+            }
+        }
+        if (doneBySdk.isNotEmpty()) {
+            runCatching {
+                albumPhotoMembershipDao.upsertAll(
+                    doneBySdk.map { eu.akoos.photos.data.db.entity.AlbumPhotoMembershipEntity(albumLinkId, it) }
+                )
+            }.onFailure { Log.w(TAG, "addPhotosToAlbum: membership upsert failed: ${it.message}") }
+            invalidateMembershipCache()
+        }
+        result
+    }
+
+    /** The app's own add, for photos on this user's volume; keeps the membership table in step itself. */
+    private suspend fun addPhotosToAlbumOwnPath(
+        userId: UserId,
+        albumLinkId: String,
+        photoLinkIds: List<String>,
+    ): DrivePhotoRepository.AddPhotosToAlbumResult {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
 
@@ -1436,10 +1615,13 @@ class AlbumService @Inject constructor(
         val rootLinkKeyBytes = shareService.getRootLinkKeyBytes(userId)
             ?: error("addPhotosToAlbum: cannot load root link key")
 
-        // 2. Fetch album link to get its NodeKey, NodePassphrase, and NodeHashKey
-        val albumDetailMap = linkDetailHelpers.batchFetchLinkDetails(userId, volumeId, listOf(albumLinkId))
-        val albumDto = albumDetailMap[albumLinkId]
-            ?: error("addPhotosToAlbum: album link not found: $albumLinkId")
+        // 2. Fetch album link to get its NodeKey, NodePassphrase, and NodeHashKey. Asked directly, not
+        //    through batchFetchLinkDetails, which skips a request that failed: a failed lookup has to
+        //    stay a failure here, so only an answer that leaves the album out can mean it is gone.
+        val albumDto = semaphore.withPermit {
+            manager.invoke { batchGetLinks(volumeId, BatchLinksRequest(listOf(albumLinkId))) }.valueOrThrow
+        }.links.firstOrNull { it.link.linkId == albumLinkId }
+            ?: throw missingAlbumError(userId, albumLinkId)
         val albumLinkDto = albumDto.link
         val albumNodeKeyArmored = albumLinkDto.nodeKey
             ?: error("addPhotosToAlbum: album has no NodeKey")
@@ -1609,6 +1791,7 @@ class AlbumService @Inject constructor(
         //    Move every photo the backend rejected from `succeeded` into `failed` so
         //    the UI snackbar and downstream cache writes match reality.
         val rejectedByLink = mutableMapOf<String, String>() // linkId → error
+        val already = mutableListOf<String>()
         albumDataEntries.chunked(ALBUM_LINK_BATCH_MAX).forEach { chunk ->
             // An uncaught throw here would unwind the whole call, discarding chunks that already
             // landed so the caller reports nothing added while the album holds half the selection.
@@ -1630,9 +1813,10 @@ class AlbumService @Inject constructor(
                 return@forEach
             }
             for (entry in resp.responses) {
-                if (entry.response.code != 1000) {
-                    rejectedByLink[entry.linkId] =
-                        entry.response.error ?: "code=${entry.response.code}"
+                when (entry.response.code) {
+                    1000 -> Unit
+                    ALBUM_PHOTO_ALREADY_THERE_CODE -> already += entry.linkId
+                    else -> rejectedByLink[entry.linkId] = entry.response.error ?: "code=${entry.response.code}"
                 }
             }
         }
@@ -1661,7 +1845,27 @@ class AlbumService @Inject constructor(
             }.onFailure { Log.w(TAG, "addPhotosToAlbum: membership upsert failed: ${it.message}") }
         }
         invalidateMembershipCache()
-        DrivePhotoRepository.AddPhotosToAlbumResult(succeeded, failed)
+        return DrivePhotoRepository.AddPhotosToAlbumResult(succeeded, failed, already)
+    }
+
+    /**
+     * Why the lookup on this user's own volume came back without [albumLinkId]. Drive leaves a link it
+     * no longer holds out of the answer rather than failing the request, but an album someone shared
+     * with this user is left out the same way, since it lives on the sharer's volume. So only an album
+     * the shared-with-me listing lacks as well is [AlbumNotFoundException]; a shared one, or a listing
+     * that fails, stays an ordinary failure.
+     */
+    private suspend fun missingAlbumError(userId: UserId, albumLinkId: String): Exception {
+        val manager = apiProvider.get<DriveApiService>(userId)
+        var anchorId: String? = null
+        do {
+            val page = semaphore.withPermit { manager.invoke { getSharedWithMeAlbums(anchorId) }.valueOrThrow }
+            if (page.albums.any { it.linkId == albumLinkId }) {
+                return IllegalStateException("addPhotosToAlbum: album $albumLinkId is not on this volume")
+            }
+            anchorId = if (page.more) page.anchorId else null
+        } while (anchorId != null)
+        return AlbumNotFoundException(albumLinkId)
     }
 
     /**
@@ -1681,23 +1885,33 @@ class AlbumService @Inject constructor(
     ): Unit = withContext(Dispatchers.IO) {
         try {
             val volumeId = shareService.getVolumeId(userId)
+            refreshHiddenAlbumMembers(userId, volumeId, albumLinkId)
             val manager = apiProvider.get<DriveApiService>(userId)
             // DELETE /drive/photos/volumes/{volumeId}/albums/{albumLinkId}?DeleteAlbumPhotos=0
             // Photos inside the album are NOT deleted; only the album container is removed.
-            try {
-                semaphore.withPermit {
-                    manager.invoke {
-                        deleteAlbum(volumeId, albumLinkId, deleteAlbumPhotos = if (deletePhotosToo) 1 else 0)
-                    }.valueOrThrow
+            // False when the album holds photos that exist nowhere else and deletePhotosToo is off.
+            val deleted = sdkRouting.run(
+                SdkRoute.ALBUMS,
+                viaSdk = { sdkAlbumOps.deleteAlbum(userId, volumeId, albumLinkId, deletePhotosToo) },
+            ) {
+                try {
+                    semaphore.withPermit {
+                        manager.invoke {
+                            deleteAlbum(volumeId, albumLinkId, deleteAlbumPhotos = if (deletePhotosToo) 1 else 0)
+                        }.valueOrThrow
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (isAlbumDeleteDataLoss(e)) throw AlbumDeleteWouldLosePhotos(albumLinkId)
+                    throw e
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                if (isAlbumDeleteDataLoss(e)) throw AlbumDeleteWouldLosePhotos(albumLinkId)
-                throw e
+                true
             }
+            if (!deleted) throw AlbumDeleteWouldLosePhotos(albumLinkId)
             // Drop the local rows too, otherwise loadAlbumsCached repaints the dead
             // album on the next cold start. Shares leaveSharedAlbum's cleanup, which leaves an
             // owned album's photos alone and only clears them for one shared with this user.
+            // Members stay hidden with deletePhotosToo too: Drive keeps those the library also holds.
             albumCacheCleanup.dropCachedAlbum(userId, albumLinkId)
             invalidateMembershipCache()
             Log.d(TAG, "deleteAlbum: deleted albumLinkId=$albumLinkId")
@@ -1707,6 +1921,24 @@ class AlbumService @Inject constructor(
             Log.w(TAG, "deleteAlbum: DriveNotFoundException: ${e.message}")
             albumCacheCleanup.dropCachedAlbum(userId, albumLinkId)
             invalidateMembershipCache()
+        }
+    }
+
+    /**
+     * Adds the photos Drive lists in [albumLinkId] right now to its cached members when it is hidden, so a
+     * photo added to it elsewhere since the last walk stays hidden once the album is deleted. A failed read
+     * keeps the members already known.
+     */
+    private suspend fun refreshHiddenAlbumMembers(userId: UserId, volumeId: String, albumLinkId: String) {
+        if (albumLinkId !in goneHiddenAlbums.hiddenAlbumIds()) return
+        try {
+            val children = listAlbumChildren(userId, volumeId, albumLinkId).children
+            albumPhotoMembershipDao.upsertAll(
+                children.map { eu.akoos.photos.data.db.entity.AlbumPhotoMembershipEntity(albumLinkId, it.linkId) },
+            )
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "deleteAlbum: hidden album members not refreshed: ${e.message}")
         }
     }
 
@@ -1743,6 +1975,38 @@ class AlbumService @Inject constructor(
         albumVolumeId: String? = null,
     ): List<String> = withContext(Dispatchers.IO) {
         if (photoLinkIds.isEmpty()) return@withContext emptyList()
+        // Photos the SDK already took out before it failed; the app's own request takes the rest.
+        val doneBySdk = LinkedHashSet<String>()
+        val removed = sdkRouting.run(
+            SdkRoute.ALBUMS,
+            viaSdk = {
+                val volumeId = albumVolumeId ?: shareService.getVolumeId(userId)
+                val refused = sdkAlbumOps.removePhotos(userId, volumeId, albumLinkId, photoLinkIds) { doneBySdk += it }
+                if (refused.isNotEmpty()) {
+                    eu.akoos.photos.util.SyncDiagnostics.log("album-remove: server refused ${refused.size} photo(s)")
+                }
+                doneBySdk.toList()
+            },
+        ) {
+            val rest = photoLinkIds.filterNot { it in doneBySdk }
+            doneBySdk.toList() + if (rest.isEmpty()) emptyList() else removePhotosFromAlbumOwnPath(userId, albumLinkId, rest, albumVolumeId)
+        }
+        if (doneBySdk.isNotEmpty()) {
+            runCatching {
+                doneBySdk.toList().forEachSqlChunk { albumPhotoMembershipDao.deleteForAlbumPhotos(albumLinkId, it) }
+            }.onFailure { Log.w(TAG, "removePhotosFromAlbum: membership delete failed: ${it.message}") }
+            invalidateMembershipCache()
+        }
+        removed
+    }
+
+    /** The app's own remove; keeps the membership table in step itself. */
+    private suspend fun removePhotosFromAlbumOwnPath(
+        userId: UserId,
+        albumLinkId: String,
+        photoLinkIds: List<String>,
+        albumVolumeId: String?,
+    ): List<String> {
         val volumeId = albumVolumeId ?: shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
         val removed = mutableListOf<String>()
@@ -1796,7 +2060,7 @@ class AlbumService @Inject constructor(
             }.onFailure { Log.w(TAG, "removePhotosFromAlbum: membership delete failed: ${it.message}") }
             invalidateMembershipCache()
         }
-        removed
+        return removed
     }
 
     /**
@@ -1812,7 +2076,19 @@ class AlbumService @Inject constructor(
     suspend fun renameAlbum(userId: UserId, albumLinkId: String, newName: String): Unit = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
         require(trimmed.isNotEmpty()) { "renameAlbum: name must be non-empty" }
+        sdkRouting.run(
+            SdkRoute.ALBUMS,
+            viaSdk = { sdkAlbumOps.updateAlbum(userId, shareService.getVolumeId(userId), albumLinkId, name = trimmed) },
+        ) {
+            renameAlbumOwnPath(userId, albumLinkId, trimmed)
+        }
+        Log.d(TAG, "renameAlbum: renamed $albumLinkId to '$trimmed'")
+        runCatching { cloudAlbumDao.rename(albumLinkId, trimmed) }
+            .onFailure { Log.w(TAG, "renameAlbum: cache row not updated (${it.message})") }
+        invalidateMembershipCache()
+    }
 
+    private suspend fun renameAlbumOwnPath(userId: UserId, albumLinkId: String, trimmed: String) {
         val volumeId = shareService.getVolumeId(userId)
         val manager = apiProvider.get<DriveApiService>(userId)
 
@@ -1881,8 +2157,6 @@ class AlbumService @Inject constructor(
                 )
             }.valueOrThrow
         }
-        Log.d(TAG, "renameAlbum: renamed $albumLinkId to '$trimmed'")
-        invalidateMembershipCache()
     }
 
     /**
@@ -1895,11 +2169,16 @@ class AlbumService @Inject constructor(
     suspend fun setAlbumCover(userId: UserId, albumLinkId: String, coverPhotoLinkId: String): Unit =
         withContext(Dispatchers.IO) {
             val volumeId = shareService.getVolumeId(userId)
-            val manager = apiProvider.get<DriveApiService>(userId)
-            semaphore.withPermit {
-                manager.invoke {
-                    updateAlbum(volumeId, albumLinkId, UpdateAlbumRequest(coverLinkId = coverPhotoLinkId))
-                }.valueOrThrow
+            sdkRouting.run(
+                SdkRoute.ALBUMS,
+                viaSdk = { sdkAlbumOps.updateAlbum(userId, volumeId, albumLinkId, coverLinkId = coverPhotoLinkId) },
+            ) {
+                val manager = apiProvider.get<DriveApiService>(userId)
+                semaphore.withPermit {
+                    manager.invoke {
+                        updateAlbum(volumeId, albumLinkId, UpdateAlbumRequest(coverLinkId = coverPhotoLinkId))
+                    }.valueOrThrow
+                }
             }
             Log.d(TAG, "setAlbumCover: set $coverPhotoLinkId as cover for $albumLinkId")
         }

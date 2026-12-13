@@ -50,6 +50,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,6 +72,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import eu.akoos.photos.presentation.common.AppModalSheet
+import eu.akoos.photos.presentation.common.LocalGlassBackdrop
+import eu.akoos.photos.presentation.common.pillSurface
+import eu.akoos.photos.presentation.common.rememberGlassBackdrop
+import eu.akoos.photos.presentation.lock.LocalAppLock
+import eu.akoos.photos.presentation.lock.runWhenOpen
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBgOpaque
 import eu.akoos.photos.presentation.theme.PillBorder
@@ -85,6 +92,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -92,10 +100,13 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.CropRotate
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -110,7 +121,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -145,6 +155,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -218,12 +229,14 @@ private fun filmstripFrameCountFor(zoom: Float, current: Int): Int {
 
 private enum class VideoTool(val labelRes: Int, val icon: ImageVector) {
     Trim(R.string.video_editor_trim, Icons.Default.ContentCut),
-    Crop(R.string.video_editor_crop, Icons.Default.Crop),
-    Rotate(R.string.video_editor_rotate, Icons.AutoMirrored.Filled.RotateRight),
+    Crop(R.string.editor_tab_transform, Icons.Default.CropRotate),
     Filter(R.string.editor_tool_filter, Icons.Default.AutoFixHigh),
     Adjust(R.string.editor_tool_adjust, Icons.Default.Tune),
     Audio(R.string.video_editor_audio_lane, Icons.AutoMirrored.Filled.VolumeUp),
 }
+
+/** The panel the Crop and rotate tool opens from its pill, with a back arrow over it; null is the pill. */
+private enum class VideoOption { Ratio }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -271,6 +284,8 @@ fun VideoEditorScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     var activeTool by remember { mutableStateOf(VideoTool.Trim) }
+    var videoOption by remember { mutableStateOf<VideoOption?>(null) }
+    androidx.compose.runtime.LaunchedEffect(activeTool) { videoOption = null }
     // Selected clip id, hoisted here so a tap anywhere outside the track (e.g. the preview) clears it and
     // hides the clip-action pill; the cut track (TrimPanel) drives it too.
     var selectedClipId by remember { mutableStateOf<Long?>(null) }
@@ -291,6 +306,7 @@ fun VideoEditorScreen(
     var showSaveSheet by remember { mutableStateOf(false) }
     val saveSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val resources = LocalResources.current
 
     androidx.compose.runtime.LaunchedEffect(localUri, cloudPhoto?.linkId, externalRequest?.uri) {
         when {
@@ -351,8 +367,16 @@ fun VideoEditorScreen(
     // re-tap save. Firing the effect after composition lets the sheet animate out as the
     // screen pops normally.
     androidx.compose.runtime.LaunchedEffect(state.saveResult) {
-        when (state.saveResult) {
+        when (val result = state.saveResult) {
             is VideoSaveResult.Success -> {
+                result.messageRes?.let {
+                    android.widget.Toast.makeText(
+                        context,
+                        resources.getString(it),
+                        if (it == R.string.editor_video_replace_coerced_to_copy) android.widget.Toast.LENGTH_LONG
+                            else android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
                 showSaveSheet = false
                 vm.consumeSaveResult()
                 onSaved()
@@ -375,6 +399,21 @@ fun VideoEditorScreen(
         }
     }
 
+    // The system write consent waits for the unlock, or it would open above the app lock.
+    val appLock = LocalAppLock.current
+    val writePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) vm.onWritePermissionGranted()
+        else vm.onWritePermissionDenied()
+    }
+    androidx.compose.runtime.LaunchedEffect(state.pendingWriteIntent) {
+        val pi = state.pendingWriteIntent ?: return@LaunchedEffect
+        appLock.runWhenOpen {
+            writePermissionLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+        }
+    }
+
     // Transient one-shot feedback (source cap reached, an add that could not complete): a toast, then
     // cleared, so it never lingers as inline red text the way a save failure does.
     androidx.compose.runtime.LaunchedEffect(state.userMessage) {
@@ -384,7 +423,7 @@ fun VideoEditorScreen(
         }
     }
 
-    // External-entry "Saved a copy" feedback. For Intent.ACTION_EDIT / ACTION_VIEW
+    // External-entry "Saved as a copy" feedback. For Intent.ACTION_EDIT / ACTION_VIEW
     // entries the save flow is forced to a fresh MediaStore copy in the editor's default
     // video output directory (the foreign URI is never overwritten); the user needs to
     // know that's what just happened. The flag is set inside the VM after a successful
@@ -393,7 +432,7 @@ fun VideoEditorScreen(
         if (state.savedAsCopy) {
             android.widget.Toast.makeText(
                 context,
-                context.getString(R.string.editor_saved_as_copy),
+                resources.getString(R.string.editor_saved_as_copy),
                 android.widget.Toast.LENGTH_LONG,
             ).show()
             vm.consumeSavedAsCopy()
@@ -406,7 +445,7 @@ fun VideoEditorScreen(
             is FrameGrabResult.Success -> {
                 android.widget.Toast.makeText(
                     context,
-                    context.getString(R.string.video_editor_frame_saved),
+                    resources.getString(R.string.video_editor_frame_saved),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
                 vm.consumeFrameGrabResult()
@@ -443,7 +482,7 @@ fun VideoEditorScreen(
                 parameters = buildUponParameters().setMaxVideoSize(1920, 1080).build()
             }
             ExoPlayer.Builder(context, decoderFallbackRenderersFactory(context)).setTrackSelector(trackSelector).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.parse(sourceUri)))
+                setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(sourceUri))))
                 prepare()
                 // Start with playWhenReady=true so the renderer immediately decodes and
                 // paints frame 0 to the surface — the listener below pauses on first
@@ -517,7 +556,7 @@ fun VideoEditorScreen(
                     val uri = state.sources.firstOrNull()?.uri ?: state.sourceUri
                     if (uri != null) {
                         runCatching {
-                            p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+                            p.setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))))
                             p.repeatMode = ExoPlayer.REPEAT_MODE_ONE
                             p.prepare()
                         }
@@ -533,7 +572,7 @@ fun VideoEditorScreen(
             val items = keptNow.mapNotNull { c ->
                 val uri = state.sources.uriOf(c.sourceId) ?: return@mapNotNull null
                 val srcDur = state.sources.durationOf(c.sourceId)
-                val base = MediaItem.fromUri(Uri.parse(uri))
+                val base = MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri)))
                 val start = c.startMs.coerceAtLeast(0L)
                 // Clamp the end to the real source duration (a reported length can run a few ms past the
                 // container, and endPositionMs >= the true duration trips a ClippingMediaSource assertion);
@@ -594,7 +633,7 @@ fun VideoEditorScreen(
         kotlinx.coroutines.delay(150)
         val end = state.audioTrimEndMs.coerceAtLeast(state.audioTrimStartMs + 1L)
         ov.setMediaItem(
-            MediaItem.fromUri(Uri.parse(uri)).buildUpon()
+            MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))).buildUpon()
                 .setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(state.audioTrimStartMs.coerceAtLeast(0L))
@@ -809,7 +848,13 @@ fun VideoEditorScreen(
     androidx.activity.compose.BackHandler(enabled = hasUnsavedChanges) {
         showDiscardDialog = true
     }
+    // The ratio panel closes on Back before anything else, as its arrow does. Declared after the discard guard, so
+    // Back reaches it first.
+    androidx.activity.compose.BackHandler(enabled = videoOption != null) { videoOption = null }
 
+    // The editor's pills are glass over its plain background, drawn once: nothing they sample moves.
+    val glass = rememberGlassBackdrop(Bg0, heavy = true)
+    CompositionLocalProvider(LocalGlassBackdrop provides glass) {
     Column(
         Modifier.fillMaxSize().background(Bg0).statusBarsPadding(),
     ) {
@@ -860,24 +905,6 @@ fun VideoEditorScreen(
                         onCopy = {},
                     )
                 }
-                activeTool == VideoTool.Crop && state.sourceWidth > 0 && state.sourceHeight > 0 && previewPlayer != null ->
-                    CropOverPlayer(
-                        player = previewPlayer,
-                        sourceWidth = state.sourceWidth,
-                        sourceHeight = state.sourceHeight,
-                        rotationDegrees = state.rotationDegrees,
-                        currentCrop = state.cropRect,
-                        lockedRatio = sourceLockRatio(
-                            lockedAspect,
-                            state.sourceWidth.coerceAtLeast(1),
-                            state.sourceHeight.coerceAtLeast(1),
-                            state.rotationDegrees,
-                        ),
-                        onCropChange = { vm.setCropRect(it) },
-                        onEditBegin = { vm.beginEdit() },
-                        onEditCommit = { vm.endEdit() },
-                        filterMatrix = state.effectiveColorMatrix4x5(),
-                    )
                 else -> if (previewPlayer != null) VideoPreview(
                     player = previewPlayer,
                     initialAspect = if (state.sourceWidth > 0 && state.sourceHeight > 0)
@@ -888,6 +915,22 @@ fun VideoEditorScreen(
                     sourceWidth = state.sourceWidth,
                     sourceHeight = state.sourceHeight,
                     filterMatrix = state.effectiveColorMatrix4x5(),
+                    // The same player under every tool; the Crop tool lays its handles over it.
+                    edit = if (activeTool == VideoTool.Crop) {
+                        VideoCropEdit(
+                            lockedRatio = sourceLockRatio(
+                                lockedAspect,
+                                state.sourceWidth.coerceAtLeast(1),
+                                state.sourceHeight.coerceAtLeast(1),
+                                state.rotationDegrees,
+                            ),
+                            onCropChange = { vm.setCropRect(it) },
+                            onEditBegin = { vm.beginEdit() },
+                            onEditCommit = { vm.endEdit() },
+                        )
+                    } else {
+                        null
+                    },
                 )
             }
             if (state.addingSource) {
@@ -948,13 +991,17 @@ fun VideoEditorScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp).wrapContentHeight(),
             ) {
                 AnimatedContent(
-                    targetState = activeTool,
+                    targetState = activeTool to videoOption,
+                    // One thing at a time: the old panel fades out, the box then eases to the new height, and
+                    // the new panel fades in as that settles.
                     transitionSpec = {
-                        (fadeIn(tween(190)) + slideInVertically(tween(230)) { it / 5 }) togetherWith
-                            (fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 5 })
+                        (
+                            (fadeIn(tween(170, delayMillis = 110)) + slideInVertically(tween(210, delayMillis = 110)) { it / 12 }) togetherWith
+                                fadeOut(tween(90))
+                            ) using androidx.compose.animation.SizeTransform(clip = false) { _, _ -> tween(210, delayMillis = 60) }
                     },
                     label = "videoPanel",
-                ) { tool ->
+                ) { (tool, option) ->
                     when (tool) {
                         VideoTool.Trim -> TrimPanel(
                             state = state,
@@ -973,13 +1020,30 @@ fun VideoEditorScreen(
                                 )
                             },
                         )
-                        VideoTool.Crop -> CropPanel(
-                            state = state,
-                            vm = vm,
-                            lockedAspect = lockedAspect,
-                            onLockedAspectChange = { lockedAspect = it },
-                        )
-                        VideoTool.Rotate -> RotatePanel(state = state, vm = vm)
+                        VideoTool.Crop -> when (option) {
+                            VideoOption.Ratio -> PanelWithBack(R.string.editor_transform_ratio, onBack = { videoOption = null }) {
+                                CropPanel(
+                                    state = state,
+                                    vm = vm,
+                                    lockedAspect = lockedAspect,
+                                    onLockedAspectChange = { lockedAspect = it },
+                                )
+                            }
+                            null -> OptionPill(
+                                listOf(
+                                    PillAction(
+                                        Icons.AutoMirrored.Filled.RotateRight,
+                                        stringResource(R.string.video_editor_rotate),
+                                        { vm.rotate90Cw() },
+                                    ),
+                                    PillAction(
+                                        Icons.Default.AspectRatio,
+                                        stringResource(R.string.editor_transform_ratio),
+                                        { videoOption = VideoOption.Ratio },
+                                    ),
+                                ),
+                            )
+                        }
                         VideoTool.Filter -> FilterPanel(state = state, vm = vm, thumbnails = filmstripThumbnails)
                         VideoTool.Adjust -> AdjustPanel(state = state, vm = vm)
                         VideoTool.Audio -> AudioPanel(state = state, vm = vm, previewPlayer = previewPlayer)
@@ -1003,8 +1067,7 @@ fun VideoEditorScreen(
                 modifier = Modifier
                     .padding(horizontal = 18.dp)
                     .fillMaxWidth()
-                    .background(PillBgOpaque, RoundedCornerShape(999.dp))
-                    .border(0.5.dp, PillBorder, RoundedCornerShape(999.dp))
+                    .pillSurface(PillBgOpaque, RoundedCornerShape(999.dp), border = PillBorder)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -1018,6 +1081,7 @@ fun VideoEditorScreen(
                 }
             }
         }
+    }
     }
 
     if (showDiscardDialog) {
@@ -1068,7 +1132,7 @@ fun VideoEditorScreen(
 
     val hasCloudCounterpart by vm.hasCloudCounterpart.collectAsStateWithLifecycle()
     if (showSaveSheet && hasSource) {
-        ModalBottomSheet(
+        AppModalSheet(
             onDismissRequest = { if (!state.isSaving) showSaveSheet = false },
             sheetState = saveSheetState,
             containerColor = SheetBg,
@@ -1078,9 +1142,14 @@ fun VideoEditorScreen(
                 isSaving = state.isSaving,
                 progress = state.saveProgress,
                 stage = state.saveStage,
-                isCloud = cloudPhoto != null,
-                hasCloudCounterpart = hasCloudCounterpart,
-                onPicked = { vm.save() },
+                choices = saveChoicesFor(
+                    editorSourceKind(
+                        isExternal = state.source is VideoEditorSource.External,
+                        isCloud = cloudPhoto != null,
+                        hasCloudCounterpart = hasCloudCounterpart,
+                    ),
+                ),
+                onPicked = { mode -> vm.save(mode) },
                 onCancel = { if (!state.isSaving) showSaveSheet = false },
             )
         }
@@ -1199,7 +1268,7 @@ private fun IconBubble(onClick: () -> Unit, content: @Composable () -> Unit) {
 
 @Composable
 private fun VideoToolTab(tool: VideoTool, selected: Boolean, onClick: () -> Unit) {
-    val label = LocalContext.current.getString(tool.labelRes)
+    val label = stringResource(tool.labelRes)
     // The selection fills in and the icon springs up a touch, so switching tools reads as a
     // deliberate move rather than an instant swap.
     val bgAlpha by animateFloatAsState(if (selected) 0.22f else 0f, tween(200), label = "video_tab_bg")
@@ -1245,6 +1314,7 @@ private fun TrimPanel(
     /** Opens the in-app video picker for the "+" menu's "Add video". */
     onAddVideoRequested: () -> Unit,
 ) {
+    val context = LocalContext.current
     val duration = state.durationMs.coerceAtLeast(1L)
     // The clips in play order, and the played (edited) length.
     val clips = resolveClips(state.clips, state.sources)
@@ -1307,7 +1377,7 @@ private fun TrimPanel(
                         val uri = liveSources.uriOf(cur.sourceId)
                         if (uri != null) {
                             runCatching {
-                                p.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+                                p.setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))))
                                 p.prepare()
                                 p.seekTo(cur.startMs.coerceAtLeast(0L))
                             }
@@ -1395,7 +1465,7 @@ private fun TrimPanel(
             val uri = state.sources.uriOf(srcId)
             if (uri != null) {
                 runCatching {
-                    previewPlayer?.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+                    previewPlayer?.setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))))
                     previewPlayer?.prepare()
                     previewPlayer?.seekTo(target)
                 }
@@ -1422,7 +1492,7 @@ private fun TrimPanel(
             val uri = state.sources.uriOf(clip.sourceId)
             if (uri != null) {
                 runCatching {
-                    previewPlayer?.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+                    previewPlayer?.setMediaItem(MediaItem.fromUri(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(uri))))
                     previewPlayer?.prepare()
                     previewPlayer?.seekTo(target)
                 }
@@ -1446,7 +1516,7 @@ private fun TrimPanel(
         }
     }
 
-    val context = LocalContext.current
+    val resources = LocalResources.current
     // "+" can also add music, so a track can be placed straight from the cut track. Same picker the Audio
     // tab uses; the read permission is persisted so a later re-encode still has access.
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -1540,7 +1610,7 @@ private fun TrimPanel(
                         border = androidx.compose.foundation.BorderStroke(0.5.dp, appColors.pillBorder),
                     ) {
                         androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(context.getString(R.string.video_editor_add_video), color = FgPrimary) },
+                            text = { Text(resources.getString(R.string.video_editor_add_video), color = FgPrimary) },
                             leadingIcon = { Icon(Icons.Default.Add, null, tint = Accent, modifier = Modifier.size(20.dp)) },
                             onClick = { addMenuOpen = false; onAddVideoRequested() },
                         )
@@ -1550,7 +1620,7 @@ private fun TrimPanel(
                         androidx.compose.material3.DropdownMenuItem(
                             text = {
                                 Text(
-                                    context.getString(
+                                    resources.getString(
                                         if (hasMusic) R.string.video_editor_replace_music
                                         else R.string.video_editor_add_music,
                                     ),
@@ -1579,7 +1649,7 @@ private fun TrimPanel(
                     ) {
                         Icon(
                             if (musicMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = context.getString(R.string.video_editor_audio),
+                            contentDescription = resources.getString(R.string.video_editor_audio),
                             tint = if (musicMuted) FgMute else Accent,
                             modifier = Modifier.size(18.dp),
                         )
@@ -1709,9 +1779,12 @@ private fun CropPanel(
 ) {
     val srcW = state.sourceWidth.coerceAtLeast(1)
     val srcH = state.sourceHeight.coerceAtLeast(1)
-    // Aspect ratio chips, the same pill recipe the photo editor's crop panel uses.
+    // The ratio names, the lit one in bold, as the photo editor's crop panel shows them.
+    val ratiosState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        state = ratiosState,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         items(CropAspect.entries.toList()) { aspect ->
@@ -1721,12 +1794,8 @@ private fun CropPanel(
             val isSelected = aspect == lockedAspect
             Box(
                 modifier = Modifier
-                    .height(38.dp)
-                    .background(
-                        if (isSelected) Accent.copy(alpha = 0.18f) else PillBg,
-                        pillShape,
-                    )
-                    .then(if (!isSelected) Modifier.border(0.5.dp, PillBorder, pillShape) else Modifier)
+                    .height(44.dp)
+                    .clip(pillShape)
                     .clickable {
                         // Tapping a chip locks the shape AND shows it, with no Apply step. Free and
                         // Original clear the crop back to the full frame (committed as null so the
@@ -1742,7 +1811,7 @@ private fun CropPanel(
                         }
                         vm.endEdit()
                     }
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1753,12 +1822,14 @@ private fun CropPanel(
                         CropAspect.Original -> stringResource(R.string.editor_filter_original)
                         else -> aspect.label
                     },
-                    color = if (isSelected) Accent else FgPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isSelected) FgPrimary else FgMute,
+                    fontSize = 15.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 )
             }
         }
+    }
+    LazyDots(ratiosState)
     }
 }
 
@@ -1843,77 +1914,73 @@ private fun VideoFilterThumb(
     }
 }
 
-/** Colour/light adjustments panel: the same nine sliders as the photo editor's Adjust tab, styled in the
- *  video editor's pill recipe. A horizontally scrollable chip row picks one adjustment; the slider below
- *  drives its -100..100 value and the live preview tints immediately through [effectiveColorMatrix4x5]. */
+/** Colour/light adjustments panel, as the photo editor's Adjust tab: the selected adjustment's name over a row of round
+ *  icons, a ruler under it, and its value in the round that is open. A tap on the open round takes that adjustment back to
+ *  zero, a long press does it from any round, and Reset clears all. The live preview tints immediately through
+ *  [effectiveColorMatrix4x5]. */
 @Composable
 private fun AdjustPanel(state: VideoEditorUiState, vm: VideoEditorViewModel) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     var selected by remember { mutableStateOf(VideoAdjustment.Brightness) }
     val value = selected.value(state)
     val edited = state.hasColorEdits()
+    val circlesState = androidx.compose.foundation.lazy.rememberLazyListState()
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(VideoAdjustment.entries.toList(), key = { it.name }) { adj ->
-                AdjustChip(
-                    label = context.getString(adj.labelRes),
-                    icon = adj.icon,
-                    selected = adj == selected,
-                    edited = adj.value(state) != 0,
-                    onClick = { selected = adj },
+        Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
+            Text(
+                resources.getString(selected.labelRes),
+                color = FgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+            if (edited) {
+                Text(
+                    resources.getString(R.string.filter_reset),
+                    color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { vm.resetColorAdjustments() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
-        // The selected adjustment's name, a signed value readout, and a reset that clears every adjustment
-        // at once. Reset only shows while something is edited; the row is a fixed height so revealing it
-        // does not grow the row and jolt the whole panel up a few dp.
-        Row(
-            modifier = Modifier.fillMaxWidth().height(30.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                context.getString(selected.labelRes),
-                color = FgPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-            )
-            Text(
-                formatAdjustmentValue(value),
-                color = if (value != 0) Accent else FgMute,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            if (edited) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { vm.resetColorAdjustments() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(Icons.Default.Restore, null, tint = FgDim, modifier = Modifier.size(15.dp))
-                    Text(
-                        context.getString(R.string.filter_reset),
-                        color = FgPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(
+                state = circlesState,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+            ) {
+                items(VideoAdjustment.entries.toList(), key = { it.name }) { adj ->
+                    val v = adj.value(state)
+                    ToolCircle(
+                        icon = adj.icon,
+                        label = resources.getString(adj.labelRes),
+                        selected = adj == selected,
+                        modified = v != 0,
+                        valueText = v.takeIf { it != 0 }?.let { formatAdjustmentValue(it) },
+                        onClick = {
+                            if (adj == selected) {
+                                if (v != 0) adj.set(vm, 0)
+                            } else {
+                                selected = adj
+                            }
+                        },
+                        onLongClick = { adj.set(vm, 0) },
                     )
                 }
             }
+            LazyDots(circlesState)
         }
-        // House-style slider, the same recipe as the Audio panel's volume slider.
-        androidx.compose.material3.Slider(
+        RulerSlider(
             value = value.toFloat(),
-            onValueChange = { selected.set(vm, it.roundToInt()) },
             valueRange = -100f..100f,
+            onChange = { selected.set(vm, it.roundToInt()) },
+            onFinished = {},
             modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.SliderDefaults.colors(
-                thumbColor = Accent,
-                activeTrackColor = Accent,
-                inactiveTrackColor = PanelChip,
-            ),
         )
     }
 }
@@ -1927,7 +1994,7 @@ private enum class VideoAdjustment(
     val set: (VideoEditorViewModel, Int) -> Unit,
 ) {
     Brightness(R.string.editor_adj_brightness, Icons.Default.BrightnessMedium, { it.adjBrightness }, { vm, v -> vm.setAdjBrightness(v) }),
-    Exposure(R.string.editor_adj_exposure, Icons.Default.AutoFixHigh, { it.adjExposure }, { vm, v -> vm.setAdjExposure(v) }),
+    Exposure(R.string.editor_adj_exposure, Icons.Default.Exposure, { it.adjExposure }, { vm, v -> vm.setAdjExposure(v) }),
     Contrast(R.string.editor_adj_contrast, Icons.Default.Contrast, { it.adjContrast }, { vm, v -> vm.setAdjContrast(v) }),
     Highlights(R.string.editor_adj_highlights, Icons.Default.Tune, { it.adjHighlights }, { vm, v -> vm.setAdjHighlights(v) }),
     Shadows(R.string.editor_adj_shadows, Icons.Default.Block, { it.adjShadows }, { vm, v -> vm.setAdjShadows(v) }),
@@ -1937,143 +2004,13 @@ private enum class VideoAdjustment(
     Fade(R.string.editor_adj_fade, Icons.Default.Gradient, { it.adjFade }, { vm, v -> vm.setAdjFade(v) }),
 }
 
-/** One adjustment chip: the video-editor pill recipe (PillBg + PillBorder, an accent fill when selected).
- *  The icon lights accent when that adjustment is off-zero, and an unselected edited chip carries a dot. */
-@Composable
-private fun AdjustChip(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    edited: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .height(38.dp)
-            .background(if (selected) Accent.copy(alpha = 0.22f) else PillBg, editorPillShape)
-            .then(if (!selected) Modifier.border(0.5.dp, PillBorder, editorPillShape) else Modifier)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            icon,
-            null,
-            tint = if (selected || edited) Accent else FgDim,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(
-            label,
-            color = if (selected) Accent else FgPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-        )
-        if (edited && !selected) {
-            Box(Modifier.size(5.dp).background(Accent, CircleShape))
-        }
-    }
-}
-
 /** Signed readout for an adjustment value: "+35", "0", "-12". */
 private fun formatAdjustmentValue(v: Int): String = if (v > 0) "+$v" else v.toString()
 
 @Composable
-private fun RotatePanel(state: VideoEditorUiState, vm: VideoEditorViewModel) {
-    val context = LocalContext.current
-    // One combined capsule (same recipe as the bottom tab dock) so the rotate action, the live
-    // degrees readout and reset read as a single control rather than scattered pills. Reset steps
-    // back to 0 through the existing rotate action, so no new pipeline path is introduced.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(PillBgOpaque, RoundedCornerShape(999.dp))
-            .border(0.5.dp, PillBorder, RoundedCornerShape(999.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        VideoPillSegment(
-            label = context.getString(R.string.video_editor_rotate),
-            icon = Icons.AutoMirrored.Filled.RotateRight,
-            selected = false,
-            onClick = { vm.rotate90Cw() },
-            modifier = Modifier.weight(1f),
-        )
-        // Live degrees readout, decorative. Lights up in accent while the clip is rotated.
-        VideoPillSegment(
-            label = "${state.rotationDegrees}°",
-            icon = null,
-            selected = state.rotationDegrees != 0,
-            onClick = {},
-            clickable = false,
-        )
-        VideoPillSegment(
-            label = context.getString(R.string.filter_reset),
-            icon = Icons.Default.Restore,
-            selected = false,
-            onClick = { repeat(((360 - state.rotationDegrees) / 90) % 4) { vm.rotate90Cw() } },
-            enabled = state.rotationDegrees != 0,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-/** One segment inside a combined sub-menu pill: an icon + label with a rounded accent fill when
- *  selected, matching the bottom tab dock. Replicated locally because the photo editor's PillSegment
- *  is file-private. Never wraps to a second line; pass clickable=false for a decorative readout. */
-@Composable
-private fun VideoPillSegment(
-    label: String,
-    icon: ImageVector?,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    clickable: Boolean = true,
-) {
-    val tint = when {
-        !enabled -> FgDim.copy(alpha = 0.4f)
-        selected -> Accent
-        else -> FgDim
-    }
-    val textColor = when {
-        !enabled -> FgDim.copy(alpha = 0.4f)
-        selected -> Accent
-        else -> FgPrimary
-    }
-    Row(
-        modifier = modifier
-            .height(40.dp)
-            .background(
-                if (selected) Accent.copy(alpha = 0.22f) else Color.Transparent,
-                RoundedCornerShape(999.dp),
-            )
-            .then(if (clickable) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
-            .padding(horizontal = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(
-            label,
-            color = textColor,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-@Composable
 private fun AudioPanel(state: VideoEditorUiState, vm: VideoEditorViewModel, previewPlayer: ExoPlayer?) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val appColors = eu.akoos.photos.presentation.theme.AppColors.current
     // Picker for an arbitrary audio file. GetContent shows the system file picker filtered
     // to audio/* — works for MediaStore items, SAF documents, and a number of cloud
@@ -2098,7 +2035,7 @@ private fun AudioPanel(state: VideoEditorUiState, vm: VideoEditorViewModel, prev
     ) {
         // Video's own sound: a mute toggle + a volume slider (no percentage, kept clean).
         AudioTrackRow(
-            label = context.getString(R.string.video_editor_audio_original),
+            label = resources.getString(R.string.video_editor_audio_original),
             gain = state.originalAudioGain,
             onGainChange = vm::setOriginalAudioGain,
             onToggleMute = { vm.toggleMute() },
@@ -2117,7 +2054,7 @@ private fun AudioPanel(state: VideoEditorUiState, vm: VideoEditorViewModel, prev
             ) {
                 Icon(Icons.Default.MusicNote, null, tint = Accent, modifier = Modifier.size(20.dp))
                 Text(
-                    context.getString(R.string.video_editor_add_music),
+                    resources.getString(R.string.video_editor_add_music),
                     color = FgPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 )
             }
@@ -2138,7 +2075,7 @@ private fun AudioPanel(state: VideoEditorUiState, vm: VideoEditorViewModel, prev
                         ) {
                             Icon(
                                 Icons.Default.KeyboardArrowRight,
-                                contentDescription = context.getString(R.string.video_editor_remove_music),
+                                contentDescription = resources.getString(R.string.video_editor_remove_music),
                                 tint = FgMute,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -2151,12 +2088,12 @@ private fun AudioPanel(state: VideoEditorUiState, vm: VideoEditorViewModel, prev
                             border = androidx.compose.foundation.BorderStroke(0.5.dp, appColors.pillBorder),
                         ) {
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(context.getString(R.string.video_editor_replace_music), color = FgPrimary) },
+                                text = { Text(resources.getString(R.string.video_editor_replace_music), color = FgPrimary) },
                                 leadingIcon = { Icon(Icons.Default.SwapHoriz, null, tint = Accent, modifier = Modifier.size(20.dp)) },
                                 onClick = { menuOpen = false; pickAudio.launch("audio/*") },
                             )
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(context.getString(R.string.video_editor_remove_music), color = eu.akoos.photos.presentation.theme.ErrorColor) },
+                                text = { Text(resources.getString(R.string.video_editor_remove_music), color = eu.akoos.photos.presentation.theme.ErrorColor) },
                                 leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = eu.akoos.photos.presentation.theme.ErrorColor, modifier = Modifier.size(20.dp)) },
                                 onClick = { menuOpen = false; vm.clearAudioOverlay() },
                             )
@@ -2239,7 +2176,7 @@ private fun AudioTrackRow(
  */
 @Composable
 private fun MuteToggle(muted: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     Row(
         modifier = Modifier
             .height(28.dp)
@@ -2256,12 +2193,12 @@ private fun MuteToggle(muted: Boolean, onClick: () -> Unit) {
     ) {
         Icon(
             if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-            contentDescription = context.getString(R.string.video_editor_mute),
+            contentDescription = resources.getString(R.string.video_editor_mute),
             tint = if (muted) Accent else FgDim,
             modifier = Modifier.size(15.dp),
         )
         Text(
-            context.getString(R.string.video_editor_mute),
+            resources.getString(R.string.video_editor_mute),
             color = if (muted) Accent else FgPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
@@ -2411,8 +2348,7 @@ private fun VideoEditorPlayPill(
 
     Row(
         modifier = Modifier
-            .background(PillBg, editorPillShape)
-            .border(0.5.dp, PillBorder, editorPillShape)
+            .pillSurface(PillBg, editorPillShape, border = PillBorder)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2529,14 +2465,10 @@ private fun VideoSaveSheet(
     isSaving: Boolean,
     progress: Float?,
     stage: VideoSaveStage,
-    isCloud: Boolean,
-    hasCloudCounterpart: Boolean,
-    onPicked: () -> Unit,
+    choices: List<SaveMode>,
+    onPicked: (SaveMode) -> Unit,
     onCancel: () -> Unit,
 ) {
-    // Synced video = device-source + cloud counterpart. The edit fans out to both sides
-    // on save, so the subtitle mentions both instead of the device-only phrasing.
-    val isSynced = !isCloud && hasCloudCounterpart
     Column(
         Modifier
             .fillMaxWidth()
@@ -2548,19 +2480,6 @@ private fun VideoSaveSheet(
             stringResource(R.string.editor_save_edits),
             color = FgPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            // Cloud edits upload back to Proton Drive; local edits save to the device's
-            // MediaStore. The subtitle here orients the user before they pick a mode.
-            stringResource(
-                when {
-                    isCloud  -> R.string.editor_save_sheet_cloud_video
-                    isSynced -> R.string.editor_save_sheet_synced_video
-                    else     -> R.string.editor_save_sheet_device_video
-                }
-            ),
-            color = FgMute, fontSize = 13.sp,
-        )
         Spacer(Modifier.height(18.dp))
 
         // The encode/encrypt phases report deterministic byte progress, so they get a
@@ -2571,7 +2490,7 @@ private fun VideoSaveSheet(
         if (isSaving && progress != null && stage != VideoSaveStage.Idle &&
             stage != VideoSaveStage.Uploading) {
             Text(
-                LocalContext.current.getString(
+                stringResource(
                     when (stage) {
                         VideoSaveStage.Encrypting -> R.string.video_editor_encrypting
                         else -> R.string.video_editor_reencoding
@@ -2612,23 +2531,19 @@ private fun VideoSaveSheet(
                 )
             }
         } else {
-            // Videos save as a copy only. Writing back over the source meant either MediaStore
-            // consent for foreign URIs (device case) or trashing the cloud original after a
-            // re-encode upload, both of which surfaced failure modes (read-error/SSL retries,
-            // half-saved Drive entries) that left the user unsure whether the original survived.
-            // A copy is unambiguous: the source is never touched, the edit lands next to it.
             SaveOptionRow(
                 icon = Icons.Default.ContentCopy,
-                title = stringResource(R.string.video_editor_save_copy),
-                subtitle = stringResource(
-                    when {
-                        isCloud  -> R.string.editor_save_copy_subtitle_cloud_video
-                        isSynced -> R.string.editor_save_copy_subtitle_synced
-                        else     -> R.string.editor_save_copy_subtitle_device
-                    }
-                ),
-                onClick = onPicked,
+                title = stringResource(R.string.editor_save_as_copy),
+                onClick = { onPicked(SaveMode.Copy) },
             )
+            if (SaveMode.Overwrite in choices) {
+                Spacer(Modifier.height(12.dp))
+                SaveOptionRow(
+                    icon = Icons.Default.Save,
+                    title = stringResource(R.string.editor_replace_original),
+                    onClick = { onPicked(SaveMode.Overwrite) },
+                )
+            }
         }
         Spacer(Modifier.height(18.dp))
         Row(
@@ -2843,7 +2758,7 @@ private fun undoActionIcon(labelRes: Int): ImageVector = when (labelRes) {
 @Composable
 private fun EditorActionSheet(actions: List<EditorSheetAction>, onDismiss: () -> Unit, title: String? = null) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = SheetBg,

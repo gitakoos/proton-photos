@@ -86,6 +86,43 @@ object NotificationIds {
      *  recognition and photo search share it, one download at a time). */
     const val MODEL_DOWNLOAD = 4256
 
+    /** The ML sync worker's foreground progress notification, while face and search data is saved to or
+     *  restored from Proton Drive. */
+    const val ML_SYNC = 4257
+
+    /** The label sync worker's foreground progress notification, while labels are saved to or restored from
+     *  Proton Drive. */
+    const val LABEL_SYNC = 4258
+
+    /** The notice that hidden photos were moved back to the gallery by a sign-out the user did not
+     *  ask for. */
+    const val VAULT_RESCUE = 4259
+
+    /** The notice that an edit of a cloud-only photo or video could not be uploaded to Proton Drive. */
+    const val EDIT_UPLOAD_FAILED = 4260
+
+    /** The compression of photos already on Drive: its foreground progress. */
+    const val CLOUD_COMPRESS = 4261
+
+    /** Its summary once a run ends, apart from the progress post WorkManager takes down. */
+    const val CLOUD_COMPRESS_DONE = 4262
+
+    /** The sign-out notice that hidden photos stayed in the app because Drive could not confirm their copies;
+     *  its own id, so it stands beside the notice about the photos the sign-out took out. */
+    const val VAULT_KEPT_FOR_DRIVE = 4263
+
+    /** The notice that an edited copy was saved but could not be put into the album it was edited from. */
+    const val EDIT_ALBUM_ADD_FAILED = 4264
+
+    /** A device file another app changed took its Drive copy's place. */
+    const val CHANGED_COPY_REPLACED = 4265
+
+    /** A changed device file went up as a copy beside its Drive photo, which could not be replaced. */
+    const val CHANGED_COPY_KEPT = 4266
+
+    /** A changed device file was not uploaded: its Drive photo cannot take another's place. */
+    const val CHANGED_COPY_NOT_UPLOADED = 4267
+
     /**
      * Reserved for album downloads, which take one id per run so two concurrent downloads keep
      * separate entries in the shade instead of overwriting each other. No fixed id may fall in here.

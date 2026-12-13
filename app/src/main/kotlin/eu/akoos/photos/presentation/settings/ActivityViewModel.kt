@@ -30,6 +30,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,12 +39,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import eu.akoos.photos.BuildConfig
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
+import eu.akoos.photos.data.db.dao.SyncStateLite
+import eu.akoos.photos.data.repository.SyncStateSnapshot
 import eu.akoos.photos.data.transfer.TransferCenter
 import eu.akoos.photos.domain.entity.SyncStatus
-import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.util.batteryLowFlow
 import eu.akoos.photos.util.retryOnDbTear
 import eu.akoos.photos.domain.usecase.UploadPendingUseCase
@@ -51,6 +55,14 @@ import eu.akoos.photos.domain.usecase.UploadStatus
 import eu.akoos.photos.worker.AlbumDownloadWorker
 import java.util.UUID
 import javax.inject.Inject
+
+/**
+ * Device uris of the photos waiting to back up, in the table's order: LOCAL_ONLY rows that also carry
+ * a queued upload intent, the same set the upload processor selects and the gallery badge counts.
+ */
+internal fun pendingUploadUris(rows: List<SyncStateLite>): List<String> =
+    rows.filter { it.status == SyncStatus.LOCAL_ONLY && it.queued }
+        .mapNotNull { it.localUri.takeIf { u -> u.isNotBlank() } }
 
 /**
  * Backs the Activity screen — a single live view of the background transfers, reachable from the
@@ -62,7 +74,7 @@ import javax.inject.Inject
 class ActivityViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val upload: UploadPendingUseCase,
-    private val syncStateRepo: SyncStateRepository,
+    private val syncStateSnapshot: SyncStateSnapshot,
     private val transferCenter: TransferCenter,
     private val accountManager: AccountManager,
 ) : ViewModel() {
@@ -93,6 +105,10 @@ class ActivityViewModel @Inject constructor(
         val history: List<TransferCenter.HistoryEntry> = emptyList(),
         /** Whether the OS currently counts the battery as low (at or under its 15% floor). */
         val batteryLow: Boolean = false,
+        /** Backup photos the user cancelled one by one in the current batch; their rows are hidden. */
+        val cancelledUploadUris: Set<String> = emptySet(),
+        /** How many of the batch's finished photos ([uploadDone]) were cancelled rather than uploaded. */
+        val uploadCancelled: Int = 0,
     ) {
         val isUploading: Boolean get() = uploadTotal > 0 && uploadDone < uploadTotal
         val pendingCount: Int get() = pendingUris.size
@@ -140,6 +156,10 @@ class ActivityViewModel @Inject constructor(
             uploadDone = 1,
             uploadTotal = 3,
             uploadEvents = listOf(
+                UploadEvent(
+                    uri = "sample://compressing/1", displayName = "VID_0001.mp4", status = UploadEventStatus.Compressing,
+                    sizeBytes = 120_000_000L, compressFraction = 0.42f, compressCodecMime = "video/hevc", compressSpeedX = 1.8f,
+                ),
                 UploadEvent(uri = "sample://uploading/1", displayName = "IMG_0001.jpg", status = UploadEventStatus.Encrypting),
                 UploadEvent(uri = "sample://uploading/2", displayName = "IMG_0002.jpg", status = UploadEventStatus.Uploading, sizeBytes = 4_000_000L, doneBytes = 1_500_000L),
             ),
@@ -158,6 +178,7 @@ class ActivityViewModel @Inject constructor(
                     kind = TransferCenter.Kind.UPLOAD.name, count = 12,
                     at = System.currentTimeMillis() - 2 * 60_000L,
                     uris = listOf("sample://h/1", "sample://h/2", "sample://h/3"),
+                    savedBytes = 412_000_000L,
                 ),
                 TransferCenter.HistoryEntry(
                     kind = TransferCenter.Kind.DOWNLOAD.name, name = "Summer 2026", count = 8,
@@ -189,13 +210,21 @@ class ActivityViewModel @Inject constructor(
                         // resume on their own; this one waits on the user freeing space.
                         UploadStatus.Idle,
                         UploadStatus.StorageFull ->
-                            s.copy(uploadDone = 0, uploadTotal = 0, uploadEvents = emptyList())
+                            s.copy(uploadDone = 0, uploadTotal = 0, uploadEvents = emptyList(), uploadCancelled = 0)
+                        // One photo the user stopped: it leaves the list and does not count as uploaded.
+                        UploadStatus.Cancelled -> s.copy(
+                            uploadDone = evt.doneIdx,
+                            uploadTotal = evt.totalCount,
+                            uploadEvents = s.uploadEvents.filter { it.uri != evt.uri },
+                            uploadCancelled = s.uploadCancelled + 1,
+                        )
                         // Deferral frames carry no per-file payload.
                         UploadStatus.WaitingForWifi,
                         UploadStatus.PreparingBackup -> s
                         else -> {
                             val uiStatus = when (evt.status) {
                                 UploadStatus.Uploading -> UploadEventStatus.Uploading
+                                UploadStatus.Compressing -> UploadEventStatus.Compressing
                                 UploadStatus.Encrypting -> UploadEventStatus.Encrypting
                                 UploadStatus.Done -> UploadEventStatus.Done
                                 UploadStatus.Failed -> UploadEventStatus.Failed
@@ -203,7 +232,8 @@ class ActivityViewModel @Inject constructor(
                                 else -> UploadEventStatus.Done
                             }
                             val firstPerFile = evt.status == UploadStatus.Uploading ||
-                                evt.status == UploadStatus.Encrypting
+                                evt.status == UploadStatus.Encrypting ||
+                                evt.status == UploadStatus.Compressing
                             val isNewBatch = firstPerFile && s.uploadTotal > 0 && s.uploadDone >= s.uploadTotal
                             val carry = if (isNewBatch) emptyList() else s.uploadEvents
                             val next = (carry.filter { it.uri != evt.uri } + UploadEvent(
@@ -212,6 +242,9 @@ class ActivityViewModel @Inject constructor(
                                 status = uiStatus,
                                 sizeBytes = evt.sizeBytes,
                                 doneBytes = evt.doneBytes,
+                                compressFraction = evt.compressFraction,
+                                compressCodecMime = evt.compressCodecMime,
+                                compressSpeedX = evt.compressSpeedX,
                             )).takeLast(30)
                             // A real per-file event means a batch is genuinely uploading again, so a
                             // prior stop no longer applies: let the queued rows show once more.
@@ -221,6 +254,7 @@ class ActivityViewModel @Inject constructor(
                                 uploadTotal = evt.totalCount,
                                 uploadEvents = next,
                                 uploadStopped = stopped,
+                                uploadCancelled = if (isNewBatch) 0 else s.uploadCancelled,
                             )
                         }
                     }
@@ -234,14 +268,15 @@ class ActivityViewModel @Inject constructor(
         // LOCAL_ONLY row with no upload intent is not shown as "pending" here either).
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            syncStateRepo.observeAll(userId)
+            syncStateSnapshot.observe(userId)
+                .map { pendingUploadUris(it.rows) }
+                .flowOn(Dispatchers.Default)
                 .retryOnDbTear("ActivityPending")
-                .collect { states ->
-                val pending = states
-                    .filter { it.status == SyncStatus.LOCAL_ONLY && it.queued }
-                    .mapNotNull { it.localUri?.takeIf { u -> u.isNotBlank() } }
-                _uiState.update { it.copy(pendingUris = pending) }
-            }
+                .collect { pending -> _uiState.update { it.copy(pendingUris = pending) } }
+        }
+        // Single uploads the user cancelled in this batch, hidden from the card the moment they are tapped.
+        viewModelScope.launch {
+            upload.cancelledItems.collect { uris -> _uiState.update { it.copy(cancelledUploadUris = uris) } }
         }
         // Battery state, live: the "waiting for battery" note has to clear the moment the phone goes
         // on a charger, so a one-off read at screen open would leave a stale reason on screen.
@@ -313,6 +348,16 @@ class ActivityViewModel @Inject constructor(
         // keeps showing (it finishes and backs up); the still-pending ones stay in the DB for a
         // later auto-backup but no longer read as an active upload here.
         _uiState.update { it.copy(uploadStopped = true) }
+    }
+
+    /** Stop one backup upload, running or still queued, from its row's X; the rest keep going. */
+    fun cancelUploadItem(uri: String) {
+        upload.cancelItem(uri)
+    }
+
+    /** Stop one photo of a gallery download from its row's X; the rest of the batch keeps going. */
+    fun cancelTransferItem(id: Long, key: String) {
+        transferCenter.cancelItem(id, key)
     }
 
     /** Stop a running gallery download or offline batch from its row's X button. */

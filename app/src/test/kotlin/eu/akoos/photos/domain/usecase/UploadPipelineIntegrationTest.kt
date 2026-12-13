@@ -27,15 +27,15 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import androidx.work.Configuration
-import androidx.work.WorkManager
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.test.runTest
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.AppDatabase
+import eu.akoos.photos.data.db.dao.PhotoListingDao
+import eu.akoos.photos.data.db.dao.PhotoPairingRow
 import eu.akoos.photos.data.db.dao.SyncStateDao
 import eu.akoos.photos.data.db.dao.UploadAlbumTargetDao
 import eu.akoos.photos.data.preferences.SettingsKeys
@@ -55,6 +57,7 @@ import eu.akoos.photos.data.repository.drive.CloudTrashOutcome
 import eu.akoos.photos.data.repository.drive.UploadPhase
 import eu.akoos.photos.data.repository.drive.UploadXAttrMetadata
 import eu.akoos.photos.data.transfer.TransferCenter
+import eu.akoos.photos.data.upload.UploadCompressionStep
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumChild
 import eu.akoos.photos.domain.entity.CloudPhoto
@@ -67,9 +70,13 @@ import eu.akoos.photos.domain.entity.ShareMember
 import eu.akoos.photos.domain.entity.SharedPhoto
 import eu.akoos.photos.domain.entity.SyncState
 import eu.akoos.photos.domain.entity.SyncStatus
+import eu.akoos.photos.domain.repository.DeviceMediaScan
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
+import eu.akoos.photos.domain.repository.SyncStateRepository
+import eu.akoos.photos.util.AlbumListEventBus
 import eu.akoos.photos.util.NetworkObserver
+import eu.akoos.photos.util.WorkManagerTestSetup
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -104,9 +111,11 @@ class UploadPipelineIntegrationTest {
     private lateinit var cloud: FakeDrivePhotoRepository
     private lateinit var local: FakeLocalMediaRepository
     private lateinit var networkObserver: NetworkObserver
+    private lateinit var albumEvents: AlbumListEventBus
     private lateinit var context: Context
 
     private lateinit var uploadUseCase: UploadPendingUseCase
+    private lateinit var staleClaims: StaleUploadClaims
     private lateinit var reconcileUseCase: ReconcileSyncStateUseCase
     private lateinit var forceUploadUseCase: ForceUploadLocalUrisUseCase
 
@@ -120,20 +129,14 @@ class UploadPipelineIntegrationTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        // The force-upload path hands the run to the sync job, so WorkManager has to be there.
+        eu.akoos.photos.util.WorkManagerTestSetup.initialize(context)
 
         // WorkManager is initialised so ForceUploadLocalUrisUseCase.run()'s trailing
         // SyncWorker.runNow(context) can enqueue without throwing. A synchronous executor keeps it
         // deterministic; the enqueued worker carries a CONNECTED network constraint that is never
         // satisfied in this JVM, so its body never runs and cannot perturb the DB we assert on.
-        runCatching {
-            WorkManager.initialize(
-                context,
-                Configuration.Builder()
-                    .setExecutor { it.run() }
-                    .setTaskExecutor { it.run() }
-                    .build(),
-            )
-        }
+        WorkManagerTestSetup.initialize(context)
 
         // Start each test from an empty settings DataStore so gate keys never leak in from a
         // prior test (the delegate caches one instance per file name across the JVM).
@@ -148,12 +151,15 @@ class UploadPipelineIntegrationTest {
         syncDao = db.syncStateDao()
         targetDao = db.uploadAlbumTargetDao()
         syncRepo = SyncStateRepositoryImpl(syncDao)
+        staleClaims = StaleUploadClaims(syncRepo)
 
         cloud = FakeDrivePhotoRepository()
         local = FakeLocalMediaRepository()
 
         networkObserver = mockk(relaxed = true)
         coEvery { networkObserver.currentlyOnWifi() } returns true
+        // Relaxed so the album-changed signal a join sends can be counted with verify.
+        albumEvents = mockk(relaxed = true)
 
         uploadUseCase = UploadPendingUseCase(
             syncStateRepo = syncRepo,
@@ -166,10 +172,15 @@ class UploadPipelineIntegrationTest {
             pendingMetadataEditDao = db.pendingMetadataEditDao(),
             photoLocationDao = db.photoLocationDao(),
             structuralStripper = UploadStructuralStripper(context),
+            compressionStep = UploadCompressionStep(context, UploadStructuralStripper(context), mockk(relaxed = true)),
             context = context,
             appScope = appScope,
+            albumListEvents = albumEvents,
+            staleClaims = staleClaims,
         )
-        reconcileUseCase = ReconcileSyncStateUseCase(local, cloud, syncRepo, context)
+        reconcileUseCase = ReconcileSyncStateUseCase(
+            local, cloud, syncRepo, fakeCloudListing(), context, appScope, staleClaims = staleClaims,
+        )
         forceUploadUseCase = ForceUploadLocalUrisUseCase(context, syncRepo, cloud, targetDao)
     }
 
@@ -238,6 +249,209 @@ class UploadPipelineIntegrationTest {
 
     private suspend fun row(uri: String): SyncState? = syncRepo.getByUri(uri)
 
+    /** The cloud listing reconcile reads, answering from the fake cloud the way the listing table
+     *  would: every photo it holds at that moment, newest first. */
+    private fun fakeCloudListing(): PhotoListingDao = mockk {
+        coEvery { getOwnStreamPairingRows(userId.id) } answers {
+            cloud.photos.value.sortedByDescending { it.captureTime }.map {
+                PhotoPairingRow(it.linkId, it.contentHash, it.captureTime, it.displayName, it.sizeBytes)
+            }
+        }
+    }
+
+    // ── Delete after backup: the device file is checked again right before it goes ───────────────
+
+    private val unreadable = object : java.io.InputStream() {
+        override fun read(): Int = throw java.io.IOException("unreadable")
+    }
+
+    /** Serves [uri]'s bytes from [bytes] on every read, so a test can change the file between reads. */
+    private fun serveContent(uri: String, bytes: () -> java.io.InputStream) {
+        org.robolectric.Shadows.shadowOf(context.contentResolver)
+            .registerInputStreamSupplier(android.net.Uri.parse(uri)) { bytes() }
+    }
+
+    private fun sha1Of(bytes: ByteArray): String =
+        eu.akoos.photos.data.localcrypto.PlainContent.sha1Hex(java.io.ByteArrayInputStream(bytes))
+
+    private fun trashRequestsFor(uri: String) =
+        org.robolectric.Shadows.shadowOf(context.contentResolver).updateStatements.count { it.uri.toString() == uri }
+
+    private suspend fun uploadWithDeleteAfterBackup(uri: String, afterUpload: () -> java.io.InputStream) {
+        context.settingsDataStore.edit { it[SettingsKeys.DELETE_LOCAL_AFTER_BACKUP] = true }
+        local.add(localItem(uri))
+        val original = "original bytes".toByteArray()
+        // The file reads as it did for the upload until the Drive copy exists, then as [afterUpload] says.
+        serveContent(uri) {
+            if (cloud.photos.value.isEmpty()) java.io.ByteArrayInputStream(original) else afterUpload()
+        }
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+        assertEquals("the upload itself lands", 1, cloud.photos.value.size)
+    }
+
+    // ── A photo already on Drive under its own name and bytes is linked, not sent again ───────────
+
+    /** A Drive photo another app's backup left for [item], found by its exact name and SHA-1. */
+    private fun putOnDriveAlready(item: LocalMediaItem, linkId: String) {
+        cloud.add(
+            eu.akoos.photos.domain.entity.CloudPhoto(
+                linkId = linkId, shareId = "share", volumeId = volumeId, captureTime = item.dateTaken / 1000L,
+                displayName = item.displayName, mimeType = item.mimeType, sizeBytes = item.sizeBytes,
+                thumbnailUrl = null, revisionId = "rev-$linkId", contentHash = "drive-$linkId",
+            ),
+        )
+        cloud.alreadyOnDrive[item.displayName to sha1Of(item.uri.toByteArray())] = linkId
+    }
+
+    @Test
+    fun `a photo another app already backed up is linked to its Drive copy instead of uploaded`() = runTest {
+        val uri = "content://media/60"
+        val item = localItem(uri)
+        local.add(item)
+        putOnDriveAlready(item, "official-1")
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        val result = uploadUseCase(userId)
+
+        assertTrue("nothing is sent", "UPLOAD" !in cloud.callLog)
+        assertEquals("no second Drive copy", 1, cloud.photos.value.size)
+        assertEquals("counted like a finished upload", 1, result.successCount)
+        assertEquals("the heart and labels follow it", listOf(uri to "official-1"), cloud.carriedToExisting)
+        row(uri)!!.let {
+            assertEquals(SyncStatus.SYNCED, it.status)
+            assertEquals("official-1", it.cloudFileId)
+            assertEquals(eu.akoos.photos.domain.entity.LinkBasis.PROVEN, it.linkBasis)
+            assertEquals(sha1Of(uri.toByteArray()), it.localHash)
+            assertEquals(sha1Of(uri.toByteArray()), it.originalHash)
+            assertNotNull(it.backedUpAtMs)
+            assertTrue("off the queue", !it.queued)
+        }
+    }
+
+    @Test
+    fun `a same-named Drive photo with other bytes does not stop the upload`() = runTest {
+        val uri = "content://media/61"
+        val item = localItem(uri)
+        local.add(item)
+        cloud.alreadyOnDrive[item.displayName to sha1Of("other bytes".toByteArray())] = "other-1"
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(cloud.uploadedLinkIds.single(), row(uri)!!.cloudFileId)
+    }
+
+    @Test
+    fun `a failed already-on-Drive lookup uploads as before`() = runTest {
+        val uri = "content://media/62"
+        local.add(localItem(uri))
+        cloud.findUploadedError = IllegalStateException("lookup failed")
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+    }
+
+    @Test
+    fun `a Drive copy another device file is already linked to is not taken`() = runTest {
+        val uri = "content://media/63"
+        val item = localItem(uri)
+        local.add(item)
+        putOnDriveAlready(item, "taken-1")
+        syncRepo.upsert(
+            SyncState(
+                localUri = "content://media/elsewhere", cloudFileId = "taken-1", localHash = "", cloudHash = null,
+                status = SyncStatus.SYNCED, lastSyncAttemptMs = 0L, lastSyncSuccessMs = 0L, backedUpAtMs = 0L, sizeBytes = 1024L,
+            ),
+            userId,
+        )
+
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(listOf("UPLOAD"), cloud.callLog)
+        assertEquals(cloud.uploadedLinkIds.single(), row(uri)!!.cloudFileId)
+    }
+
+    @Test
+    fun `delete after backup removes a device file that still holds the bytes the upload read`() = runTest {
+        val uri = "content://media/40"
+        uploadWithDeleteAfterBackup(uri) { java.io.ByteArrayInputStream("original bytes".toByteArray()) }
+
+        assertEquals("the device file is sent to the trash", 1, trashRequestsFor(uri))
+        // The test resolver has no media provider, so the trash comes back refused and the file waits in the
+        // consent queue, exactly as a refused trash on a device does; the row keeps its pairing either way.
+        val pending = context.settingsDataStore.data.first()[SettingsKeys.PENDING_DELETE_URIS].orEmpty()
+        row(uri)!!.let {
+            assertTrue(it.status == SyncStatus.CLOUD_ONLY || uri in pending)
+            assertNotNull("not queued to be backed up again", it.cloudFileId)
+            assertNotNull(it.backedUpAtMs)
+        }
+    }
+
+    @Test
+    fun `delete after backup keeps a device file edited after the upload read it and queues it again`() = runTest {
+        val uri = "content://media/41"
+        val edited = "edited bytes".toByteArray()
+        uploadWithDeleteAfterBackup(uri) { java.io.ByteArrayInputStream(edited) }
+
+        assertEquals("the edited file is never trashed", 0, trashRequestsFor(uri))
+        row(uri)!!.let {
+            assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+            assertNull("the pairing to the Drive copy of the old bytes is taken off", it.cloudFileId)
+            assertNull(it.backedUpAtMs)
+            assertEquals(sha1Of(edited), it.localHash)
+            assertNull(it.originalHash)
+            assertTrue("queued to be backed up again", it.queued)
+            assertEquals(QueueSource.MANUAL, it.queueSource)
+        }
+        assertEquals("the Drive copy stays", 1, cloud.photos.value.size)
+        val pending = context.settingsDataStore.data.first()[SettingsKeys.PENDING_DELETE_URIS].orEmpty()
+        assertTrue("not left for the consent dialog either", uri !in pending)
+    }
+
+    @Test
+    fun `delete after backup keeps a device file it cannot read again with its backup as it is`() = runTest {
+        val uri = "content://media/42"
+        uploadWithDeleteAfterBackup(uri) { unreadable }
+
+        assertEquals("never trashed", 0, trashRequestsFor(uri))
+        row(uri)!!.let {
+            assertEquals("still backed up", SyncStatus.SYNCED, it.status)
+            assertEquals("the pairing stays", cloud.photos.value.single().linkId, it.cloudFileId)
+            assertNotNull("the backup stamp stays", it.backedUpAtMs)
+            assertEquals(sha1Of("original bytes".toByteArray()), it.localHash)
+            assertEquals("the recorded original stays for free-up", sha1Of("original bytes".toByteArray()), it.originalHash)
+            assertEquals("not queued, so no second Drive copy", false, it.queued)
+        }
+        val pending = context.settingsDataStore.data.first()[SettingsKeys.PENDING_DELETE_URIS].orEmpty()
+        assertTrue("not left for the consent dialog either", uri !in pending)
+        assertEquals(1, cloud.photos.value.size)
+    }
+
+    @Test
+    fun `an upload records the device file's own hash and reconcile keeps it`() = runTest {
+        val uri = "content://media/43"
+        local.add(localItem(uri))
+        val bytes = "device bytes".toByteArray()
+        serveContent(uri) { java.io.ByteArrayInputStream(bytes) }
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(sha1Of(bytes), row(uri)!!.originalHash)
+
+        reconcileUseCase(userId).collectToEnd()
+
+        row(uri)!!.let {
+            assertEquals(SyncStatus.SYNCED, it.status)
+            assertEquals("a reconcile pass that keeps the pairing keeps the hash", sha1Of(bytes), it.originalHash)
+        }
+    }
+
     // ── Scenario 1: manual upload ───────────────────────────────────────────────────
 
     @Test
@@ -299,7 +513,7 @@ class UploadPipelineIntegrationTest {
             assertEquals(SyncStatus.LOCAL_ONLY, it.status)
             assertNull(it.cloudFileId)
             assertEquals("a demoted deletion must not stay queued", false, it.queued)
-            assertNull(it.queueSource)
+            assertEquals(eu.akoos.photos.domain.entity.QueueSource.REMOVED_FROM_DRIVE, it.queueSource)
         }
 
         // The next upload pass must NOT resurrect it: the row is LOCAL_ONLY but un-queued, and the
@@ -310,6 +524,36 @@ class UploadPipelineIntegrationTest {
             assertEquals(SyncStatus.LOCAL_ONLY, it.status)
             assertEquals(false, it.queued)
         }
+    }
+
+    @Test
+    fun `a photo whose Drive copy went elsewhere is not uploaded again from a folder in the backup`() = runTest {
+        // The folder IS selected this time: the folder backup itself would queue the photo again in the
+        // same pass that finds its Drive copy gone, unless that pass leaves a photo it marked removed out.
+        seedBulkUploadGates(folder = "Camera")
+        val uri = "content://media/folder-removed"
+        local.add(localItem(uri, bucket = "Camera"))
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        uploadUseCase(userId)
+
+        val cloudId = cloud.photos.value.single().linkId
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+
+        cloud.removeByLinkId(cloudId)
+        syncRepo.upsert(row(uri)!!.copy(lastSyncSuccessMs = System.currentTimeMillis() - (16 * 60 * 1000L)), userId)
+
+        reconcileUseCase(userId).collectToEnd()
+        row(uri)!!.let {
+            assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+            assertEquals("a photo removed from Drive must not be queued again", false, it.queued)
+            assertEquals(eu.akoos.photos.domain.entity.QueueSource.REMOVED_FROM_DRIVE, it.queueSource)
+        }
+
+        // A later pass leaves it alone too: its folder is still selected, the mark is what keeps it off.
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+        assertTrue("a photo removed from Drive must not upload again", cloud.photos.value.isEmpty())
+        assertEquals(false, row(uri)!!.queued)
     }
 
     // ── Scenario 3: cancel ──────────────────────────────────────────────────────────
@@ -364,6 +608,8 @@ class UploadPipelineIntegrationTest {
         assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
         // The target row is removed once the add succeeds.
         assertTrue("target must be cleared after a successful add", targetDao.getTargetsFor(uri).isEmpty())
+        // The join tells an open album and the album grid to reload.
+        verify(exactly = 1) { albumEvents.notifyChanged() }
     }
 
     // ── Scenario 5: album-add, add fails then retries ───────────────────────────────
@@ -394,6 +640,397 @@ class UploadPipelineIntegrationTest {
         val cloudId = cloud.photos.value.single().linkId
         assertEquals(listOf(cloudId), cloud.albumMembers(albumLinkId))
         assertTrue("target must be cleared after the retry lands", targetDao.getTargetsFor(uri).isEmpty())
+    }
+
+    // ── Scenario 5b: album-add, the add returns without the photo ──────────────────
+
+    @Test
+    fun `an album-add that comes back without the photo keeps the target row and lands on the next pass`() = runTest {
+        val uri = "content://media/a3"
+        val albumLinkId = "album-refused"
+        local.add(localItem(uri))
+
+        // The add returns instead of throwing but lists the photo as failed, which is how a request
+        // that never reached the server comes back. That is not a join.
+        cloud.rejectAddPhotosOnce = true
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertTrue("a refused add must not read as joined", cloud.albumMembers(albumLinkId).isEmpty())
+        assertEquals(
+            "a refused add must leave the target queued for the next drain",
+            listOf(albumLinkId),
+            targetDao.getTargetsFor(uri),
+        )
+        verify(exactly = 0) { albumEvents.notifyChanged() }
+
+        // The next pass's drain joins the album, drops the pair and signals the album screens.
+        uploadUseCase(userId)
+        val cloudId = cloud.photos.value.single().linkId
+        assertEquals(listOf(cloudId), cloud.albumMembers(albumLinkId))
+        assertTrue("target must be cleared once the photo joins", targetDao.getTargetsFor(uri).isEmpty())
+        verify(exactly = 1) { albumEvents.notifyChanged() }
+    }
+
+    // ── Scenario 5c: album-add that landed but lost its reply ──────────────────────
+
+    @Test
+    fun `an album-add that landed without its reply is found in the album and not sent again`() = runTest {
+        val uri = "content://media/a4"
+        val albumLinkId = "album-lost-reply"
+        local.add(localItem(uri))
+
+        // The server took the add but the reply reports the photo as failed.
+        cloud.loseAddReplyOnce = true
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+        uploadUseCase(userId)
+
+        val cloudId = cloud.photos.value.single().linkId
+        assertEquals(listOf(cloudId), cloud.albumMembers(albumLinkId))
+        assertTrue("an add the album already holds must clear its target", targetDao.getTargetsFor(uri).isEmpty())
+        verify(exactly = 1) { albumEvents.notifyChanged() }
+
+        // Nothing is left to drain, so a later pass never sends the add again.
+        uploadUseCase(userId)
+        assertEquals(1, cloud.callLog.count { it == "ADD:$albumLinkId" })
+    }
+
+    // ── Scenario 5d: album-add for a photo mid-upload ───────────────────────────────
+
+    @Test
+    fun `an album-add for a photo mid-upload joins once that upload lands and uploads it once`() = runTest {
+        val uri = "content://media/a5"
+        val albumLinkId = "album-mid-upload"
+        local.add(localItem(uri))
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        // The user adds the photo to an album while its backup is in flight.
+        var statusMidUpload: SyncStatus? = null
+        cloud.onUploadStarted = {
+            cloud.onUploadStarted = null
+            statusMidUpload = row(uri)?.status
+            forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+        }
+
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.UPLOADING, statusMidUpload)
+        val cloudId = cloud.photos.value.single().linkId
+        assertEquals(listOf(cloudId), cloud.albumMembers(albumLinkId))
+        assertTrue("the upload in flight must join the target", targetDao.getTargetsFor(uri).isEmpty())
+        row(uri)!!.let {
+            assertEquals(SyncStatus.SYNCED, it.status)
+            assertEquals("a backed-up row carries no intent", false, it.queued)
+        }
+
+        // Nothing is left to upload or join, so a later pass sends neither again.
+        uploadUseCase(userId)
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+        assertEquals(1, cloud.callLog.count { it == "ADD:$albumLinkId" })
+    }
+
+    @Test
+    fun `a folder album turned on while the folder backs up takes in the photos of that pass`() = runTest {
+        val uris = listOf("content://media/fa1", "content://media/fa2")
+        uris.forEach { local.add(localItem(it, bucket = "PfpTest")) }
+        forceUploadUseCase.forceUpload(userId, uris)
+        // The album is ticked once the pass is already uploading, while this photo's upload is in flight.
+        var inFlight: String? = null
+        cloud.onUploadStarted = { item ->
+            cloud.onUploadStarted = null
+            inFlight = item.displayName
+            context.settingsDataStore.edit { it[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] = setOf("PfpTest") }
+        }
+
+        uploadUseCase(userId)
+
+        // A photo that finishes after the tick joins the folder's album, made for it on the spot.
+        val landedAfterTick = cloud.photos.value.single { it.displayName == inFlight }.linkId
+        assertTrue(cloud.callLog.toString(), landedAfterTick in cloud.albumMembers("album-PfpTest"))
+    }
+
+    @Test
+    fun `an album-add for a photo another save is uploading never uploads it again and joins once it lands`() = runTest {
+        val uri = "content://media/a6"
+        val albumLinkId = "album-held-upload"
+        local.add(localItem(uri))
+        // A first pass spends the once-per-process stale-claim reset, long over by the time a save runs.
+        uploadUseCase(userId)
+        // A save outside the backup pass, such as the editor's replacement upload, holds the row.
+        syncRepo.upsert(localOnlyRow(uri).copy(status = SyncStatus.UPLOADING), userId)
+        syncRepo.markQueued(uri, QueueSource.EDITOR, System.currentTimeMillis())
+
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+        assertEquals(listOf(albumLinkId), targetDao.getTargetsFor(uri))
+        assertEquals("the held row must not be seeded again", SyncStatus.UPLOADING, row(uri)!!.status)
+
+        // A pass while that upload runs leaves the row to it.
+        uploadUseCase(userId)
+        assertTrue("a photo mid-upload must not upload a second time", cloud.callLog.none { it == "UPLOAD" })
+        assertEquals(SyncStatus.UPLOADING, row(uri)!!.status)
+
+        // The save lands, and the next pass's drain joins the album.
+        syncRepo.upsert(row(uri)!!.copy(cloudFileId = "cloud-saved", status = SyncStatus.SYNCED), userId)
+        syncRepo.clearQueuedForSynced(uri)
+        uploadUseCase(userId)
+
+        assertEquals(listOf("cloud-saved"), cloud.albumMembers(albumLinkId))
+        assertTrue("target must be cleared once the photo joins", targetDao.getTargetsFor(uri).isEmpty())
+        assertTrue(cloud.callLog.none { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor claim made before the first pass of the process is not reset and not uploaded again`() = runTest {
+        val uri = "content://media/e1"
+        local.add(localItem(uri))
+        // The editor seeds the row of the copy it uploads itself, before any pass has run since the start.
+        eu.akoos.photos.presentation.editor.EditUploadClaim(syncRepo, staleClaims, userId, queueForRetry = true)
+            .claim(uri)
+
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.UPLOADING, row(uri)!!.status)
+        assertTrue("the editor's copy must not upload a second time", cloud.callLog.none { it == "UPLOAD" })
+    }
+
+    /** Backup off (no folder selected) with the cloud listing settled, as on a device that never backs up. */
+    private suspend fun seedBackupOff() {
+        context.settingsDataStore.edit { p ->
+            p[SettingsKeys.SYNC_WIFI_ONLY] = false
+            p[SettingsKeys.SYNC_FOLDER_NAMES] = emptySet()
+            p[SettingsKeys.photoListingEverCompleteKey(userId.id, volumeId)] = true
+            p[SettingsKeys.pairingSettledKey(userId.id)] = true
+        }
+    }
+
+    /** The row an editor upload leaves when the process dies mid-upload: still claimed, with the editor's intent. */
+    private suspend fun interruptedEditorUpload(uri: String) {
+        syncRepo.upsert(localOnlyRow(uri).copy(status = SyncStatus.UPLOADING), userId)
+        syncRepo.markQueued(uri, QueueSource.EDITOR, System.currentTimeMillis() - 60_000L)
+    }
+
+    @Test
+    fun `an editor upload a process death interrupted goes to Drive once on the next start with backup off`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-interrupted"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+
+        // The next start: the gallery's reconcile, which wakes the upload run only for a queued row.
+        reconcileUseCase(userId).collectToEnd()
+        val afterReconcile = row(uri)!!
+        assertEquals(SyncStatus.LOCAL_ONLY, afterReconcile.status)
+        assertEquals(QueueSource.EDITOR, afterReconcile.queueSource)
+        assertTrue(afterReconcile.queued)
+        assertEquals(1, syncRepo.countPendingUploads(userId).first())
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor upload a process death interrupted goes to Drive once on the next start with its folder backed up`() = runTest {
+        seedBulkUploadGates()
+        val uri = "content://media/edit-interrupted-backup-on"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `a backed-up editor copy is not uploaded again by later passes with backup off`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-once"
+        local.add(localItem(uri))
+        interruptedEditorUpload(uri)
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals(1, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an editor upload that reached Drive before the process died is linked, not uploaded again`() = runTest {
+        seedBackupOff()
+        val uri = "content://media/edit-landed"
+        val item = localItem(uri)
+        local.add(item)
+        interruptedEditorUpload(uri)
+        // The editor names its Drive copy like the device copy and gives it the same capture second; its
+        // bytes are encoded apart, so the hashes differ.
+        cloud.add(
+            eu.akoos.photos.domain.entity.CloudPhoto(
+                linkId = "edit-cloud", shareId = "share", volumeId = volumeId, captureTime = item.dateTaken / 1000L,
+                displayName = item.displayName, mimeType = item.mimeType, sizeBytes = 2048L,
+                thumbnailUrl = null, revisionId = "rev-edit-cloud", contentHash = "drive-edit-cloud",
+            ),
+        )
+
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        assertEquals("edit-cloud", row(uri)!!.cloudFileId)
+        assertEquals(0, cloud.callLog.count { it == "UPLOAD" })
+    }
+
+    @Test
+    fun `an album-add whose upload lands before its intent is stamped leaves no intent on the backed-up row`() = runTest {
+        val uri = "content://media/a7"
+        val albumLinkId = "album-late-stamp"
+        local.add(localItem(uri))
+        syncRepo.upsert(localOnlyRow(uri).copy(cloudFileId = "cloud-landed", status = SyncStatus.SYNCED), userId)
+        // The add read the row mid-upload, and the upload landed before the add wrote anything.
+        val readMidUpload = object : SyncStateRepository by syncRepo {
+            private var first = true
+            override suspend fun getByUri(localUri: String): SyncState? {
+                val current = syncRepo.getByUri(localUri)
+                if (!first) return current
+                first = false
+                return current?.copy(cloudFileId = null, status = SyncStatus.UPLOADING)
+            }
+
+            override suspend fun getByUris(localUris: List<String>): List<SyncState> {
+                val current = syncRepo.getByUris(localUris)
+                if (!first) return current
+                first = false
+                return current.map { it.copy(cloudFileId = null, status = SyncStatus.UPLOADING) }
+            }
+        }
+        ForceUploadLocalUrisUseCase(context, readMidUpload, cloud, targetDao)
+            .queueForAlbum(userId, albumLinkId, listOf(uri))
+
+        row(uri)!!.let {
+            assertEquals(SyncStatus.SYNCED, it.status)
+            assertEquals("a backed-up row carries no intent", false, it.queued)
+            assertNull(it.queueSource)
+        }
+        uploadUseCase(userId)
+        assertEquals(listOf("cloud-landed"), cloud.albumMembers(albumLinkId))
+        assertTrue(targetDao.getTargetsFor(uri).isEmpty())
+        assertTrue(cloud.callLog.none { it == "UPLOAD" })
+    }
+
+    // ── Scenario 5e: album-add to an album that no longer exists ───────────────────
+
+    @Test
+    fun `a queued album-add whose album is gone is dropped instead of retried on every pass`() = runTest {
+        val uri = "content://media/a8"
+        val albumLinkId = "album-deleted"
+        local.add(localItem(uri))
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+        // The album is deleted on Drive before the photo finishes uploading.
+        cloud.goneAlbums += albumLinkId
+
+        uploadUseCase(userId)
+
+        // The photo still backs up; only the add to the missing album is let go.
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertTrue("a gone album's pair must be dropped", targetDao.getTargetsFor(uri).isEmpty())
+        verify(exactly = 0) { albumEvents.notifyChanged() }
+
+        // Nothing is left to retry, so a later pass never sends the add again.
+        uploadUseCase(userId)
+        assertEquals(1, cloud.callLog.count { it == "ADD:$albumLinkId" })
+    }
+
+    // ── Scenario 5f: album-add to an album shared with this user ───────────────────
+
+    private fun sharedAlbum(linkId: String) = Album(
+        linkId = linkId, name = "Shared", photoCount = 0, coverLinkId = null, lastActivityTimeMs = null,
+    )
+
+    private suspend fun sharedAlbumMisses(): Set<String> =
+        context.settingsDataStore.data.first()[SettingsKeys.FOREIGN_ALBUM_JOIN_MISSES] ?: emptySet()
+
+    @Test
+    fun `a queued add to a shared album settles once its copy lands, after earlier misses`() = runTest {
+        val uri = "content://media/a10"
+        val albumLinkId = "album-shared"
+        local.add(localItem(uri))
+        cloud.sharedAddableAlbums += sharedAlbum(albumLinkId)
+        cloud.refusingAlbums += albumLinkId
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+
+        // Two passes miss: the pair stays, and each miss is counted.
+        uploadUseCase(userId)
+        uploadUseCase(userId)
+        assertEquals(listOf(albumLinkId), targetDao.getTargetsFor(uri))
+        assertEquals(1, sharedAlbumMisses().size)
+        assertTrue(sharedAlbumMisses().single().startsWith("2|"))
+
+        // The album takes the copy on the next pass: the pair and its count are gone.
+        cloud.refusingAlbums -= albumLinkId
+        uploadUseCase(userId)
+        assertTrue(targetDao.getTargetsFor(uri).isEmpty())
+        assertTrue(sharedAlbumMisses().isEmpty())
+        verify(exactly = 1) { albumEvents.notifyChanged() }
+    }
+
+    @Test
+    fun `a queued add a shared album keeps refusing is dropped after the bounded passes`() = runTest {
+        val uri = "content://media/a11"
+        val albumLinkId = "album-shared-refusing"
+        local.add(localItem(uri))
+        cloud.sharedAddableAlbums += sharedAlbum(albumLinkId)
+        cloud.refusingAlbums += albumLinkId
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+
+        repeat(FOREIGN_ALBUM_JOIN_ATTEMPTS - 1) { uploadUseCase(userId) }
+        assertEquals("the pair is retried until the bound", listOf(albumLinkId), targetDao.getTargetsFor(uri))
+
+        uploadUseCase(userId)
+        assertEquals(SyncStatus.SYNCED, row(uri)!!.status)
+        assertTrue("the pair is let go at the bound", targetDao.getTargetsFor(uri).isEmpty())
+        assertTrue(sharedAlbumMisses().isEmpty())
+        verify(exactly = 0) { albumEvents.notifyChanged() }
+
+        // Nothing is left to retry, so a later pass never sends the add again.
+        uploadUseCase(userId)
+        assertEquals(FOREIGN_ALBUM_JOIN_ATTEMPTS, cloud.callLog.count { it == "ADD:$albumLinkId" })
+    }
+
+    @Test
+    fun `an owned album that refuses keeps its pair past the shared-album bound`() = runTest {
+        val uri = "content://media/a12"
+        val albumLinkId = "album-owned-refusing"
+        local.add(localItem(uri))
+        cloud.refusingAlbums += albumLinkId
+        forceUploadUseCase.queueForAlbum(userId, albumLinkId, listOf(uri))
+
+        repeat(FOREIGN_ALBUM_JOIN_ATTEMPTS + 1) { uploadUseCase(userId) }
+
+        assertEquals(listOf(albumLinkId), targetDao.getTargetsFor(uri))
+        assertTrue(sharedAlbumMisses().isEmpty())
+    }
+
+    @Test
+    fun `a pair another signed-in account queued stays queued when its album is missing from this account`() = runTest {
+        val uri = "content://media/a9"
+        val albumLinkId = "album-other-account"
+        local.add(localItem(uri))
+        // Another signed-in account backed this photo up and queued it for one of its own albums.
+        syncRepo.upsert(
+            localOnlyRow(uri).copy(cloudFileId = "cloud-other", status = SyncStatus.SYNCED),
+            UserId("other-user"),
+        )
+        targetDao.insertIgnore(uri, albumLinkId)
+        // Asked for from this account, that album is not there.
+        cloud.goneAlbums += albumLinkId
+
+        uploadUseCase(userId)
+
+        assertEquals(listOf(albumLinkId), targetDao.getTargetsFor(uri))
     }
 
     // ── Scenario 6: out-of-scope de-queue vs explicit ───────────────────────────────
@@ -461,9 +1098,12 @@ class UploadPipelineIntegrationTest {
     fun `reconcile drops a queued MANUAL row whose file was deleted and never re-queues it`() = runTest {
         seedBulkUploadGates(folder = "Camera")
         val gone = "content://media/gone-manual"
+        // Another photo stays on the device: a scan that finds nothing proves no file gone.
+        local.add(localItem("content://media/stays", bucket = "Camera"))
         local.add(localItem(gone, bucket = "Camera"))
         syncRepo.upsert(localOnlyRow(gone), userId)
-        syncRepo.markQueued(gone, QueueSource.MANUAL, System.currentTimeMillis())
+        // Queued before the pass begins; a row queued after its scan began is left for the next pass.
+        syncRepo.markQueued(gone, QueueSource.MANUAL, System.currentTimeMillis() - 60_000L)
         // The user deletes the file from the device.
         local.remove(gone)
 
@@ -475,6 +1115,158 @@ class UploadPipelineIntegrationTest {
         // A second reconcile must not resurrect or re-queue it.
         reconcileUseCase(userId).collectToEnd()
         assertNull("reconcile must not re-create a deleted photo's row", row(gone))
+    }
+
+    // ── Scenario 6: cancelling one upload from its Activity row ─────────────────────
+
+    @Test
+    fun `cancelling one running upload stops only it, the rest back up and it is not retried`() = runTest {
+        val uris = listOf("content://media/one1", "content://media/one2", "content://media/one3")
+        uris.forEach { local.add(localItem(it)) }
+        forceUploadUseCase.forceUpload(userId, uris)
+        val target = uris[1]
+        val events = mutableListOf<UploadProgress>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            uploadUseCase.progress.collect { events += it }
+        }
+        // The user taps the row's X while this photo is on the wire.
+        cloud.onUploadStarted = { item ->
+            if (item.uri == target) {
+                uploadUseCase.cancelItem(target)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+
+        val result = uploadUseCase(userId)
+
+        // The other two backed up; nothing of the cancelled one reached Drive.
+        assertEquals(2, cloud.photos.value.size)
+        assertTrue(cloud.uploadedItems.none { it.uri == target })
+        uris.filter { it != target }.forEach { assertEquals(SyncStatus.SYNCED, row(it)!!.status) }
+        // Its claim went back and it is neither backed up nor queued: a manual pick waits for the user.
+        row(target)!!.let {
+            assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+            assertNull(it.cloudFileId)
+            assertEquals(false, it.queued)
+            assertEquals(QueueSource.CANCELLED, it.queueSource)
+        }
+        // Not counted as attempted, so the run never reads as failed and is never retried for it.
+        assertEquals(2, result.attempted)
+        assertEquals(2, result.successCount)
+        assertTrue(events.any { it.uri == target && it.status == UploadStatus.Cancelled })
+        assertTrue(target in uploadUseCase.cancelledItems.value)
+
+        // A later pass does not pick it up again.
+        cloud.onUploadStarted = null
+        uploadUseCase(userId)
+        assertEquals(2, cloud.photos.value.size)
+    }
+
+    @Test
+    fun `a queued auto-backup photo cancelled before its turn never starts and the next run takes it up`() = runTest {
+        seedBulkUploadGates(folder = "Camera")
+        val uris = (1..5).map { "content://media/auto$it" }
+        uris.forEach {
+            local.add(localItem(it, bucket = "Camera"))
+            syncRepo.upsert(localOnlyRow(it), userId)
+            syncRepo.markQueued(it, QueueSource.AUTO_FOLDER, System.currentTimeMillis() - 60_000L)
+        }
+        val target = uris.last()
+        // Three run at once, so the last photo is still waiting when the first one starts.
+        cloud.onUploadStarted = { if (it.uri != target) uploadUseCase.cancelItem(target) }
+
+        val result = uploadUseCase(userId)
+
+        assertEquals(4, cloud.photos.value.size)
+        assertTrue("a cancelled queued photo is never started", cloud.uploadedItems.none { it.uri == target })
+        assertEquals(4, result.attempted)
+        // Like the batch stop, an automatic backup keeps its queued intent for the next run.
+        row(target)!!.let {
+            assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+            assertTrue(it.queued)
+            assertEquals(QueueSource.AUTO_FOLDER, it.queueSource)
+        }
+
+        cloud.onUploadStarted = null
+        uploadUseCase(userId)
+        assertEquals(SyncStatus.SYNCED, row(target)!!.status)
+        assertEquals(5, cloud.photos.value.size)
+    }
+
+    @Test
+    fun `a queued manual upload cancelled before its turn is de-queued and stays off Drive`() = runTest {
+        val uris = (1..5).map { "content://media/man$it" }
+        uris.forEach { local.add(localItem(it)) }
+        forceUploadUseCase.forceUpload(userId, uris)
+        val target = uris.last()
+        cloud.onUploadStarted = { if (it.uri != target) uploadUseCase.cancelItem(target) }
+
+        uploadUseCase(userId)
+        cloud.onUploadStarted = null
+        uploadUseCase(userId)
+
+        assertEquals(4, cloud.photos.value.size)
+        assertTrue(cloud.uploadedItems.none { it.uri == target })
+        row(target)!!.let {
+            assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+            assertEquals(false, it.queued)
+        }
+    }
+
+    @Test
+    fun `a cancelled manual upload a process death stranded stays off the queue through reconcile`() = runTest {
+        seedBulkUploadGates(folder = "Camera")
+        // One out of the backup folders (only the stranded-intent recovery could queue it) and one inside.
+        val outside = "content://media/cancel-out"
+        val inside = "content://media/cancel-in"
+        local.add(localItem(outside, bucket = "Downloads"))
+        local.add(localItem(inside, bucket = "Camera"))
+        for (uri in listOf(outside, inside)) {
+            syncRepo.upsert(localOnlyRow(uri), userId)
+            syncRepo.markQueued(uri, QueueSource.MANUAL, System.currentTimeMillis() - 60_000L)
+            assertEquals(1, syncRepo.claimForUpload(uri))
+            // The user taps the row's X while it is claimed, and the process dies before the release.
+            syncRepo.clearManualQueueFor(uri)
+        }
+
+        // The next start recovers the stranded claims, then reconcile runs, twice.
+        syncRepo.resetStaleUploadingClaims()
+        reconcileUseCase(userId).collectToEnd()
+        reconcileUseCase(userId).collectToEnd()
+        uploadUseCase(userId)
+
+        for (uri in listOf(outside, inside)) {
+            row(uri)!!.let {
+                assertEquals(SyncStatus.LOCAL_ONLY, it.status)
+                assertEquals("a cancelled photo is not queued again: $uri", false, it.queued)
+                assertEquals(QueueSource.CANCELLED, it.queueSource)
+            }
+        }
+        assertTrue(cloud.uploadedItems.isEmpty())
+
+        // Asking again replaces the mark and backs it up.
+        forceUploadUseCase.forceUpload(userId, listOf(outside))
+        uploadUseCase(userId)
+        assertEquals(SyncStatus.SYNCED, row(outside)!!.status)
+    }
+
+    @Test
+    fun `cancelling the only upload ends the batch without counting a failure`() = runTest {
+        val uri = "content://media/only"
+        local.add(localItem(uri))
+        forceUploadUseCase.forceUpload(userId, listOf(uri))
+        cloud.onUploadStarted = {
+            uploadUseCase.cancelItem(uri)
+            kotlinx.coroutines.awaitCancellation()
+        }
+
+        val result = uploadUseCase(userId)
+
+        assertTrue(cloud.photos.value.isEmpty())
+        assertEquals(0, result.attempted)
+        assertEquals(false, result.allFailed)
+        assertEquals(SyncStatus.LOCAL_ONLY, row(uri)!!.status)
+        assertEquals(UploadStatus.Idle, uploadUseCase.progress.replayCache.last().status)
     }
 
     private fun localOnlyRow(uri: String) = SyncState(
@@ -516,6 +1308,12 @@ private class FakeLocalMediaRepository : LocalMediaRepository {
     }
 
     override fun observeLocalMedia(): Flow<List<LocalMediaItem>> = items.asStateFlow()
+
+    /** Every file the fake holds, as a scan that saw the whole device, which the repository reports
+     *  only for a scan that found something. */
+    override suspend fun freshScan(): DeviceMediaScan =
+        items.value.let { DeviceMediaScan(it, complete = it.isNotEmpty()) }
+
     override suspend fun queryByUri(uri: String): LocalMediaItem? = items.value.firstOrNull { it.uri == uri }
     override suspend fun queryByBucket(bucketName: String): List<LocalMediaItem> =
         items.value.filter { it.bucketName == bucketName }
@@ -523,5 +1321,7 @@ private class FakeLocalMediaRepository : LocalMediaRepository {
 
     override fun observeTrashedMedia(): Flow<List<LocalMediaItem>> = MutableStateFlow(emptyList())
     override fun hasMediaPermission(): Flow<Boolean> = MutableStateFlow(true)
+    override suspend fun confirmedGone(uris: Collection<String>): Set<String> =
+        uris.filterTo(HashSet()) { uri -> items.value.none { it.uri == uri } }
     override fun notifyMediaChanged() {}
 }

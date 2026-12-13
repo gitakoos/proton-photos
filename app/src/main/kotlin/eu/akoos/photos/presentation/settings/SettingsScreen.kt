@@ -72,30 +72,34 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,6 +119,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -134,12 +139,18 @@ import eu.akoos.photos.data.semantic.SemanticIndexingState
 import eu.akoos.photos.data.semantic.SemanticModelAssets
 import eu.akoos.photos.data.semantic.SemanticStatusLabel
 import eu.akoos.photos.data.semantic.semanticStatusLabel
-import eu.akoos.photos.domain.entity.UploadCompressionTier
+import eu.akoos.photos.domain.entity.compression.VideoCompressionProfile
+import eu.akoos.photos.presentation.common.AppModalSheet
+import eu.akoos.photos.presentation.common.DestructiveButton
+import eu.akoos.photos.presentation.common.SecondaryButton
 import eu.akoos.photos.presentation.gallery.PersonTile
+import eu.akoos.photos.presentation.people.NameOrMergeSheet
+import eu.akoos.photos.presentation.people.PersonTapTarget
+import eu.akoos.photos.presentation.people.personTapTarget
+import eu.akoos.photos.presentation.people.rememberGroupSubject
 import eu.akoos.photos.presentation.search.SearchFilter
 import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.ConfirmSheet
-import eu.akoos.photos.util.ShareIntentBuilder
 import eu.akoos.photos.presentation.common.PrimaryButton
 import eu.akoos.photos.presentation.common.ErrorPopup
 import eu.akoos.photos.presentation.common.FloatingHeaderScrim
@@ -147,8 +158,14 @@ import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.common.floatingHeaderContentTopPadding
 import eu.akoos.photos.presentation.common.ShimmerBox
 import eu.akoos.photos.presentation.common.ShimmerTextLine
+import eu.akoos.photos.presentation.lock.showAppLockPrompt
+import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.util.HealthBlockReason
 import eu.akoos.photos.util.sanitizeErrorMessage
+import eu.akoos.photos.presentation.settings.compression.CodecPicker
+import eu.akoos.photos.presentation.settings.compression.EstimateLine
+import eu.akoos.photos.presentation.settings.compression.PresetPicker
+import eu.akoos.photos.presentation.settings.compression.compressingLabel
 import eu.akoos.photos.presentation.settings.components.ActionRow
 import eu.akoos.photos.presentation.settings.components.AppLockTimeoutRow
 import eu.akoos.photos.presentation.settings.components.CollapsibleSection
@@ -169,6 +186,7 @@ import eu.akoos.photos.presentation.theme.StatusPending
 import eu.akoos.photos.presentation.theme.StatusSynced
 import eu.akoos.photos.presentation.theme.pillShape
 import eu.akoos.photos.presentation.util.formatBytes
+import kotlinx.coroutines.launch
 
 private val cardShape = RoundedCornerShape(12.dp)
 
@@ -207,21 +225,25 @@ fun SettingsScreen(
     onPrivacySecurityClick: () -> Unit = {},
     onPermissionsClick: () -> Unit = {},
     onNotificationsClick: () -> Unit = {},
+    onSdkClick: () -> Unit = {},
+    onLabelsClick: () -> Unit = {},
     onRecentlyDeletedClick: () -> Unit = {},
     onFindDuplicatesClick: () -> Unit = {},
     onImportClick: () -> Unit = {},
     onAppearanceClick: () -> Unit = {},
     onLanguageClick: () -> Unit = {},
     onAboutClick: () -> Unit = {},
-    onFaqClick: () -> Unit = {},
     onAccountClick: () -> Unit = {},
     onSignIn: () -> Unit = {},
-    onCheckForUpdatesClick: () -> Unit = {},
-    onWhatsNewClick: () -> Unit = {},
     onNewsClick: () -> Unit = {},
+    onMoreSettingsClick: () -> Unit = {},
+    /** DEBUG only: opens a screen by route from the compression preview card. */
+    onDebugNavigate: (String) -> Unit = {},
     /** Opens a settings-search result by its NavGraph route (top-level pages and the query-string
      *  destinations the index points at); the inline search resets when this fires. */
     onOpenRoute: (String) -> Unit = {},
+    /** True for the second page, which holds the settings the first page leaves out. */
+    more: Boolean = false,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -300,6 +322,8 @@ fun SettingsScreen(
             val crashLog = runCatching {
                 eu.akoos.photos.util.CrashLogStore.currentVersionText(context.filesDir, BuildConfig.VERSION_CODE)
             }.getOrDefault("")
+            // Before the sync log is read, so an hour that already ended is in it.
+            val background = eu.akoos.photos.util.BackgroundWorkDiagnostics.snapshot()
             val sync = if (eu.akoos.photos.util.SyncDiagnostics.isEmpty()) ""
                 else eu.akoos.photos.util.SyncDiagnostics.dump()
             // Live heap / RAM / library-size snapshot plus the perf ring buffer. Numbers,
@@ -311,6 +335,7 @@ fun SettingsScreen(
             // when this chooser opened. Counts and byte totals only, like every section beside it, so
             // it answers "is this vault consistent" without naming a single photo or folder.
             val vault = state.vaultDiagnostics
+            val map = state.mapDiagnostics
             val body = buildString {
                 append("Performance:\n").append(perfSnapshot)
                 if (perfBuffer.isNotBlank()) append('\n').append(perfBuffer)
@@ -318,9 +343,17 @@ fun SettingsScreen(
                     if (isNotEmpty()) append("\n\n")
                     append("Vault:\n").append(vault)
                 }
+                run {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Background:\n").append(background)
+                }
                 if (sync.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")
                     append("Sync:\n").append(sync)
+                }
+                if (map.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Map:\n").append(map)
                 }
                 run {
                     if (isNotEmpty()) append("\n\n")
@@ -330,9 +363,16 @@ fun SettingsScreen(
                     if (isNotEmpty()) append("\n\n")
                     append("Semantic:\n").append(eu.akoos.photos.util.SemanticDiagnostics.snapshot())
                 }
-                if (eu.akoos.photos.util.ImportDiagnostics.hasData()) {
+                if (eu.akoos.photos.util.SdkDiagnostics.hasData()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append("Drive SDK:\n").append(eu.akoos.photos.util.SdkDiagnostics.snapshot())
+                }
+                // The step-by-step record lives in a file, so it is there after a process kill too.
+                val importLog = runCatching { eu.akoos.photos.util.ImportEventLog.text(context.filesDir) }.getOrDefault("")
+                if (eu.akoos.photos.util.ImportDiagnostics.hasData() || importLog.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")
                     append("Import:\n").append(eu.akoos.photos.util.ImportDiagnostics.snapshot())
+                    if (importLog.isNotBlank()) append("\nlog:\n").append(importLog)
                 }
                 if (crashLog.isNotBlank()) {
                     if (isNotEmpty()) append("\n\n")
@@ -432,6 +472,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(contentTopPad))
                     Spacer(Modifier.height(12.dp))
 
+            if (!more) {
             // ── Account ───────────────────────────────────────────────────────
             // The whole row is now a tap target, opens AccountScreen with avatar,
             // storage, web links, and sign out. Sign out moved out of the row to
@@ -569,15 +610,17 @@ fun SettingsScreen(
                             ShimmerTextLine(widthFraction = 1f, height = 14.dp, modifier = Modifier.width(72.dp))
                         } else {
                             // Split photos vs videos so the user can spot at a glance that the
-                            // backed-up total isn't pure-photos. Reuses the same selection_* strings
-                            // as the gallery/album selection counter, already translated to 6 locales.
+                            // backed-up total isn't pure-photos, in the album header's plural counts.
+                            val photosLabel = pluralStringResource(
+                                R.plurals.count_photos_plural, state.syncedPhotoCount, state.syncedPhotoCount,
+                            )
+                            val videosLabel = pluralStringResource(
+                                R.plurals.count_videos_plural, state.syncedVideoCount, state.syncedVideoCount,
+                            )
                             val backedUpLabel = when {
-                                state.syncedPhotoCount > 0 && state.syncedVideoCount > 0 ->
-                                    stringResource(R.string.selection_mixed, state.syncedPhotoCount, state.syncedVideoCount)
-                                state.syncedVideoCount > 0 ->
-                                    stringResource(R.string.selection_videos_only, state.syncedVideoCount)
-                                state.syncedPhotoCount > 0 ->
-                                    stringResource(R.string.selection_photos_only, state.syncedPhotoCount)
+                                state.syncedPhotoCount > 0 && state.syncedVideoCount > 0 -> "$photosLabel, $videosLabel"
+                                state.syncedVideoCount > 0 -> videosLabel
+                                state.syncedPhotoCount > 0 -> photosLabel
                                 // A running sync with zero rows yet is the fresh-login first-sync
                                 // window: the DB-backed count is genuinely 0 because the listing is
                                 // still being page-fetched. Show progress copy instead of a bald
@@ -650,18 +693,14 @@ fun SettingsScreen(
                     SyncProgressPanel(
                         done = state.uploadDoneCount,
                         total = displayTotal,
+                        failed = state.uploadFailedCount,
                         events = state.uploadEvents,
+                        batchFraction = state.uploadBatchFraction,
                         bytesPerSecond = state.uploadBytesPerSecond,
                     )
                 }
                 // The whole status card opens the live Activity view; this row names that target so
                 // the tap is obvious (transfers + photos still waiting to upload).
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.activity_title),
-                    description = stringResource(R.string.activity_row_desc),
-                    onClick = onActivityClick,
-                )
                 // Explicit entry to the backup settings, clearer than only the tappable status row.
                 RowDivider()
                 NavRow(
@@ -705,12 +744,39 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // ── AI / Machine learning ─────────────────────────────────────────
-            // Master opt-in for every on-device ML feature (Copy text, Hide faces,
-            // and the People grouping to come). A primary section, not buried in
-            // Extras, because it gates whether any model is ever fetched. The
-            // sub-page hosts the toggle now and the indexing status a later piece adds.
-            CollapsibleSection(label = stringResource(R.string.settings_ai_section)) {
+            // The way into the rest of the settings sits first, then Appearance and About.
+            SettingsCard {
+                NavRow(
+                    label = stringResource(R.string.settings_more_title),
+                    description = stringResource(R.string.settings_more_desc),
+                    onClick = onMoreSettingsClick,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                NavRow(
+                    label = stringResource(R.string.settings_appearance),
+                    description = stringResource(R.string.settings_appearance_desc),
+                    onClick = onAppearanceClick,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                NavRow(
+                    label = stringResource(R.string.news_title),
+                    onClick = onNewsClick,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                NavRow(
+                    label = stringResource(R.string.about_title),
+                    description = stringResource(R.string.settings_about_desc),
+                    onClick = onAboutClick,
+                )
+            }
+            } else {
+            // The second page: the on-device features, privacy, and help.
             SettingsCard {
                 NavRow(
                     label = stringResource(R.string.settings_ai_section),
@@ -718,12 +784,19 @@ fun SettingsScreen(
                     onClick = onAiClick,
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            SettingsCard {
+                NavRow(
+                    label = stringResource(R.string.label_section_title),
+                    description = stringResource(R.string.label_settings_desc),
+                    onClick = onLabelsClick,
+                )
             }
-
-            Spacer(Modifier.height(20.dp))
-
-            // ── Privacy & Security ────────────────────────────────────────────
-            CollapsibleSection(label = stringResource(R.string.settings_privacy_security)) {
+            // The shared backup keeps the faces, search, labels and hidden items in step with the account's other
+            // devices through Drive: an account and a device the Drive client runs on.
+            val sharedBackupCapable = remember { eu.akoos.photos.data.sdk.SdkGate().isCapable }
+            if (state.isSignedIn && sharedBackupCapable) SharedBackupCard()
+            Spacer(Modifier.height(12.dp))
             SettingsCard {
                 NavRow(
                     label = stringResource(R.string.settings_privacy_security),
@@ -738,68 +811,23 @@ fun SettingsScreen(
                 RowDivider()
                 NavRow(
                     label = stringResource(R.string.notifications_title),
-                    description = stringResource(R.string.notifications_nav_desc),
                     onClick = onNotificationsClick,
                 )
             }
+            // The Drive SDK switches need an account and a device the SDK runs on.
+            val sdkCapable = remember { eu.akoos.photos.data.sdk.SdkGate().isCapable }
+            if (state.isSignedIn && sdkCapable) {
+                Spacer(Modifier.height(12.dp))
+                SettingsCard {
+                    NavRow(
+                        label = stringResource(R.string.sdk_settings_title),
+                        description = stringResource(R.string.sdk_settings_row_desc),
+                        onClick = onSdkClick,
+                    )
+                }
             }
-
-            Spacer(Modifier.height(20.dp))
-
-            // ── Appearance ────────────────────────────────────────────────────
-            // Appearance + Language merged into one entry, the destination is the
-            // unified appearance screen which now hosts theme + palette + language
-            // in a single scroll.
-            CollapsibleSection(label = stringResource(R.string.settings_appearance)) {
+            Spacer(Modifier.height(12.dp))
             SettingsCard {
-                NavRow(
-                    label = stringResource(R.string.settings_appearance),
-                    description = stringResource(R.string.settings_appearance_desc),
-                    onClick = onAppearanceClick,
-                )
-            }
-            }
-
-            Spacer(Modifier.height(20.dp))
-
-            // ── Help & About ──────────────────────────────────────────────────
-            // App identity, what's new, news, help, and the update check the version
-            // answers for, plus the diagnostics export and the screenshot overlay.
-            CollapsibleSection(label = stringResource(R.string.settings_help_about_section)) {
-            SettingsCard {
-                NavRow(
-                    label = stringResource(R.string.whats_new_title),
-                    description = stringResource(R.string.whats_new_history_desc),
-                    onClick = onWhatsNewClick,
-                )
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.news_title),
-                    description = stringResource(R.string.news_settings_desc),
-                    onClick = onNewsClick,
-                )
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.faq_settings_entry),
-                    description = stringResource(R.string.faq_title),
-                    onClick = onFaqClick,
-                )
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.about_title),
-                    description = stringResource(R.string.settings_about_desc),
-                    onClick = onAboutClick,
-                )
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.update_check_settings_row),
-                    description = stringResource(
-                        R.string.update_check_settings_summary,
-                        BuildConfig.VERSION_NAME,
-                    ),
-                    onClick = onCheckForUpdatesClick,
-                )
-                RowDivider()
                 NavRow(
                     label = stringResource(R.string.settings_copy_diagnostics),
                     description = stringResource(R.string.settings_copy_diagnostics_desc),
@@ -836,7 +864,6 @@ fun SettingsScreen(
                     },
                 )
             }
-            }
 
             // Debug-only large-library simulator. Compiled out of release by the BuildConfig.DEBUG
             // guard, invisible and unreachable in production builds.
@@ -847,6 +874,9 @@ fun SettingsScreen(
                 DebugDialogTestCard()
                 Spacer(Modifier.height(20.dp))
                 DeviceHealthDebugCard()
+                Spacer(Modifier.height(20.dp))
+                CompressionDebugCard(onDebugNavigate)
+            }
             }
                     }
                 } else {
@@ -929,7 +959,7 @@ fun SettingsScreen(
                     .border(0.5.dp, colors.pillBorder, pillShape)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
             ) {
-                Text(stringResource(R.string.settings_title), color = colors.fgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(if (more) R.string.settings_more_title else R.string.settings_title), color = colors.fgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
 
             IconBubble(
@@ -1029,7 +1059,6 @@ fun AiSettingsScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_ai_enable),
-                description = stringResource(R.string.settings_ai_enable_desc),
                 checked = state.aiFeaturesEnabled,
                 onCheckedChange = viewModel::setAiFeaturesEnabled,
             )
@@ -1052,17 +1081,26 @@ fun AiSettingsScreen(
                     onCheckedChange = viewModel::setOcrEnabled,
                     enabled = !state.ocrModelDownloading,
                 )
+            }
+
+            Spacer(Modifier.height(20.dp))
+            SettingsCard {
                 // Face recognition runs fully on-device, so it works without an account too; a guest's
                 // face and person rows go under a local partition. Like semantic search, its toggle and
                 // controls live on the dedicated sub-page reached through this row; the subtitle reflects
-                // the live scan state while a walk runs, and the feature description while it is off.
-                RowDivider()
+                // the live scan state while a walk runs, and the feature description while it is off. A
+                // paused scan reads as paused whoever paused it, and the sub-page holds its Resume.
                 val faceProgress by viewModel.faceIndexingProgress.collectAsStateWithLifecycle()
-                val faceGroupCount by viewModel.faceGroupCount.collectAsStateWithLifecycle()
+                val facePauseSwitch by viewModel.faceIndexingPaused.collectAsStateWithLifecycle()
+                val mlBlock by viewModel.mlBlockReason.collectAsStateWithLifecycle()
                 NavRow(
                     label = stringResource(R.string.settings_ai_face_toggle),
                     description = if (state.faceEnabled) {
-                        faceRowSubtitle(faceProgress.state, faceGroupCount)
+                        faceRowSubtitle(
+                            faceProgress.state,
+                            paused = faceScanPausedRow(facePauseSwitch, faceProgress.state),
+                            blockReason = mlBlock,
+                        )
                     } else {
                         stringResource(R.string.settings_ai_face_desc)
                     },
@@ -1076,8 +1114,18 @@ fun AiSettingsScreen(
                 val semanticProgress by viewModel.semanticIndexingProgress.collectAsStateWithLifecycle()
                 NavRow(
                     label = stringResource(R.string.settings_ai_semantic),
-                    description = semanticRowSubtitle(semanticProgress.state),
+                    description = semanticRowSubtitle(semanticProgress.state, mlBlock),
                     onClick = onSemanticSearchClick,
+                )
+                // Both scans are the heavy battery users, so they can be limited to the charger. It only
+                // governs these two scans: backups and the other background jobs ignore it.
+                RowDivider()
+                val onlyWhileCharging by viewModel.mlOnlyWhileCharging.collectAsStateWithLifecycle()
+                ToggleRow(
+                    label = stringResource(R.string.settings_ai_charging_only),
+                    description = stringResource(R.string.settings_ai_charging_only_desc),
+                    checked = onlyWhileCharging,
+                    onCheckedChange = viewModel::setMlOnlyWhileCharging,
                 )
             }
 
@@ -1114,27 +1162,51 @@ fun AiSettingsScreen(
             }
 
         }
+        // Save and Restore of the face and search data through the account's Drive, so another device of
+        // the account restores them instead of scanning again. The section hides itself for a guest, while
+        // the features are off, and on a device the Drive client does not run on.
         Spacer(Modifier.height(20.dp))
     }
 }
 
-/** Subtitle for the Face recognition row: the live scan state while a walk runs or is paused,
- *  otherwise the count of groups found (or the feature description when none), so the row reads as a
- *  result when idle. */
+/** The "Paused, ..." line for a condition that holds the on-device scans, or null when none does or the
+ *  condition is only a passing touch. One wording for the face and photo-search cards. */
 @Composable
-private fun faceRowSubtitle(state: FaceIndexingState, groupCount: Int): String = when (state) {
-    FaceIndexingState.Running, FaceIndexingState.WaitingModel ->
+private fun healthBlockLabel(reason: HealthBlockReason): String? = when (reason) {
+    HealthBlockReason.NOT_CHARGING -> stringResource(R.string.settings_ai_indexing_paused_not_charging)
+    HealthBlockReason.LOW_BATTERY -> stringResource(R.string.settings_ai_indexing_paused_battery)
+    HealthBlockReason.WARM -> stringResource(R.string.settings_ai_indexing_paused_warm)
+    HealthBlockReason.POWER_SAVE -> stringResource(R.string.settings_ai_indexing_paused_power_save)
+    else -> null
+}
+
+/** Subtitle for the Face recognition row: "Paused" whenever the scan is paused ([paused], see
+ *  [faceScanPausedRow]), the live scan state while a walk runs, otherwise the feature's one-line
+ *  description. Mirrors [semanticRowSubtitle]. */
+@Composable
+private fun faceRowSubtitle(
+    state: FaceIndexingState,
+    paused: Boolean,
+    blockReason: HealthBlockReason = HealthBlockReason.NONE,
+): String = when {
+    paused -> stringResource(R.string.settings_ai_indexing_paused)
+    state == FaceIndexingState.Running && healthBlockLabel(blockReason) != null ->
+        healthBlockLabel(blockReason)!!
+    state == FaceIndexingState.Running || state == FaceIndexingState.WaitingModel ->
         stringResource(R.string.settings_ai_indexing_running)
-    FaceIndexingState.Paused -> stringResource(R.string.settings_ai_indexing_paused)
-    else -> if (groupCount == 0) stringResource(R.string.settings_ai_face_desc)
-        else stringResource(R.string.settings_ai_groups_found, groupCount)
+    else -> stringResource(R.string.settings_ai_face_desc)
 }
 
 /** Subtitle for the Semantic search row: the live scan state while a walk runs or is paused, otherwise
  *  the feature's one-line description, so the row reads as a result when idle. Mirrors [faceRowSubtitle]. */
 @Composable
-private fun semanticRowSubtitle(state: SemanticIndexingState): String = when (state) {
-    SemanticIndexingState.Running, SemanticIndexingState.WaitingModel ->
+private fun semanticRowSubtitle(
+    state: SemanticIndexingState,
+    blockReason: HealthBlockReason = HealthBlockReason.NONE,
+): String = when (state) {
+    SemanticIndexingState.Running ->
+        healthBlockLabel(blockReason) ?: stringResource(R.string.settings_ai_indexing_running)
+    SemanticIndexingState.WaitingModel ->
         stringResource(R.string.settings_ai_indexing_running)
     SemanticIndexingState.Paused -> stringResource(R.string.settings_ai_indexing_paused)
     else -> stringResource(R.string.settings_ai_semantic_desc)
@@ -1150,43 +1222,15 @@ fun FaceRecognitionScreen(
     onBack: () -> Unit,
     onOpenPerson: (Long) -> Unit,
     onOpenExcluded: () -> Unit,
+    onOpenUnreadable: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
-    val transferMsg by viewModel.faceTransferMsg.collectAsStateWithLifecycle()
-    val transferInProgress by viewModel.faceTransferInProgress.collectAsStateWithLifecycle()
-    val transferCtx = LocalContext.current
-    LaunchedEffect(transferMsg) {
-        transferMsg?.let {
-            Toast.makeText(transferCtx, it, Toast.LENGTH_LONG).show()
-            viewModel.clearFaceTransferMsg()
-        }
-    }
-    // After a successful export, offer to send the file on through the system share sheet (another app or
-    // a nearby device), so the file the user just saved can be passed to another phone without digging it
-    // out first. Declining just keeps the saved file.
-    val exportedUri by viewModel.faceExportedUri.collectAsStateWithLifecycle()
-    exportedUri?.let { uri ->
-        ConfirmSheet(
-            title = stringResource(R.string.settings_ai_export_share_title),
-            message = stringResource(R.string.settings_ai_export_share_msg),
-            confirmLabel = stringResource(R.string.share_action),
-            dismissLabel = stringResource(R.string.person_merge_suggest_later),
-            onConfirm = {
-                viewModel.clearFaceExportedUri()
-                runCatching {
-                    val send = ShareIntentBuilder.buildSendIntent(transferCtx, listOf(uri), "application/octet-stream")
-                    transferCtx.startActivity(
-                        Intent.createChooser(send, transferCtx.getString(R.string.share_chooser_title)),
-                    )
-                }
-            },
-            onDismiss = { viewModel.clearFaceExportedUri() },
-        )
-    }
     val faceUi by viewModel.faceIndexingUi.collectAsStateWithLifecycle()
+    val facePauseSwitch by viewModel.faceIndexingPaused.collectAsStateWithLifecycle()
     val faceMlActiveRail by viewModel.mlActiveRail.collectAsStateWithLifecycle()
     val faceGroups by viewModel.faceGroups.collectAsStateWithLifecycle()
     val faceCount by viewModel.faceCount.collectAsStateWithLifecycle()
+    val faceNamesNeedScan by viewModel.faceNamesNeedScan.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppColors.current
 
@@ -1201,7 +1245,7 @@ fun FaceRecognitionScreen(
         // place, and a switched-on feature whose model is gone says so rather than looking as if it works.
         SettingsCard {
             ToggleRow(
-                label = stringResource(R.string.settings_ai_face_toggle),
+                label = stringResource(R.string.settings_face_scan_here),
                 description = when {
                     state.faceModelDownloading ->
                         stringResource(R.string.settings_ai_face_downloading)
@@ -1209,7 +1253,7 @@ fun FaceRecognitionScreen(
                         stringResource(R.string.settings_ai_face_download_failed)
                     state.faceEnabled && !state.faceRecognitionAvailable ->
                         stringResource(R.string.settings_ai_face_model_missing)
-                    else -> stringResource(R.string.settings_ai_face_desc)
+                    else -> stringResource(R.string.settings_face_scan_here_desc)
                 },
                 checked = state.faceEnabled,
                 onCheckedChange = viewModel::setFaceEnabled,
@@ -1254,25 +1298,40 @@ fun FaceRecognitionScreen(
             }
         }
 
-        // Status, maintenance, transfer and excluded faces only make sense once the scan is switched on,
-        // so they stay hidden while face recognition is off.
-        if (state.faceEnabled) {
+        // The people card shows whenever people exist, also with the scan off, since another device's
+        // people come through the shared backup. When only their names came over, the line below says why
+        // no face carries them yet.
+        if (faceNamesNeedScan) {
+            Text(
+                text = stringResource(R.string.settings_face_names_need_scan),
+                color = colors.fgMute,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
+            )
+        }
+        if (state.faceEnabled || faceGroups.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             FaceStatusCard(
                 ui = faceUi,
+                paused = state.faceEnabled && faceScanPausedRow(facePauseSwitch, faceUi.state),
                 groups = faceGroups,
                 faceCount = faceCount,
                 // Running state but the semantic walk holds the shared model gate = standing by behind it.
                 waitingForOther = faceMlActiveRail == eu.akoos.photos.util.MlRail.SEMANTIC &&
                     faceUi.state == FaceIndexingState.Running,
                 onSetPaused = viewModel::setFaceIndexingPaused,
+                onResume = viewModel::resumeFaceIndexing,
                 onOpenPerson = onOpenPerson,
             )
+        }
+
+        // Maintenance, transfer and excluded faces only make sense once the scan is switched on, so they
+        // stay hidden while face recognition is off.
+        if (state.faceEnabled) {
             Spacer(Modifier.height(20.dp))
             SettingsCard {
                 ToggleRow(
                     label = stringResource(R.string.settings_face_auto_merge),
-                    description = stringResource(R.string.settings_face_auto_merge_desc),
                     checked = state.faceAutoMerge,
                     onCheckedChange = viewModel::setFaceAutoMerge,
                 )
@@ -1283,26 +1342,16 @@ fun FaceRecognitionScreen(
             SettingsCard {
                 NavRow(
                     label = stringResource(R.string.settings_face_excluded),
-                    description = stringResource(R.string.settings_face_excluded_desc),
                     onClick = onOpenExcluded,
                 )
             }
+            UnreadableFilesRow(onOpen = onOpenUnreadable)
             Spacer(Modifier.height(20.dp))
             FaceMaintenanceCard(
                 onRescan = viewModel::rescanFaces,
                 onClear = viewModel::clearFaceIndex,
+                askWhere = state.sharedBackupOn,
             )
-            // The encrypted export and import seal the face index to the account's own key, so they need
-            // an account; a guest has no key to seal to. Hidden without one, while the rest of the screen
-            // (the on-device scan, people and maintenance) runs for a guest just as it does signed in.
-            if (state.isSignedIn) {
-                Spacer(Modifier.height(20.dp))
-                FaceTransferCard(
-                    inProgress = transferInProgress,
-                    onExport = viewModel::exportFaceIndex,
-                    onImport = viewModel::importFaceIndex,
-                )
-            }
         }
 
         // The face model drawers. Download is the consent raised when the feature is switched on with no
@@ -1352,22 +1401,39 @@ fun FaceRecognitionScreen(
     }
 }
 
+/** The scan's waiting line, its counts grouped as the language writes them. */
+@Composable
+internal fun scanWaitsForRetryLine(indexed: Int, total: Int, waiting: Int): String {
+    val format = java.text.NumberFormat.getIntegerInstance()
+    return pluralStringResource(
+        R.plurals.settings_ai_scan_waiting_retry,
+        waiting,
+        format.format(indexed),
+        format.format(total),
+        format.format(waiting),
+    )
+}
+
 /**
  * Status of the face scan: the groups found (named and not-yet-named) and the faces detected, a one-line
- * state label, a progress bar only while a walk is running or paused, a preview row of the groups that
- * opens one to name it, and a pause / resume control while a walk is live.
+ * state label, a progress bar only while a walk is running or paused, a preview row of the groups where
+ * a named person opens their page and a nameless group the name-or-merge sheet, a pause control while a
+ * bulk walk is live, and, whenever the scan is [paused] for any reason, the paused row with Resume.
  */
 @Composable
 private fun FaceStatusCard(
     ui: FaceIndexingUi,
+    paused: Boolean,
     groups: List<eu.akoos.photos.presentation.gallery.PersonUi>,
     faceCount: Int,
     waitingForOther: Boolean,
     onSetPaused: (Boolean) -> Unit,
+    onResume: () -> Unit,
     onOpenPerson: (Long) -> Unit,
 ) {
     val colors = AppColors.current
     val state = ui.state
+    var nameOrMerge by remember { mutableStateOf<eu.akoos.photos.presentation.gallery.PersonUi?>(null) }
     // While a walk is active or pending, a persistent device-health block is what has actually parked
     // it: the scheduler keeps reporting Running when it stands down for a warm phone, a low battery or
     // the power saver, so name that reason in place of the plain running / paused label.
@@ -1375,10 +1441,16 @@ private fun FaceStatusCard(
     // progress; a small residual retrying in the background, or newly added photos, index silently and the
     // card shows just the people summary, exactly like automatic new-photo indexing. So the last few
     // un-downloadable photos, and every index after the first, no longer look stuck on re-entry.
-    val faceBulkIndex = (state == FaceIndexingState.Running || state == FaceIndexingState.Paused) &&
+    // A walk that stopped for Wi-Fi is idle but not done, so it keeps the bar and says what it waits for.
+    val waitingForWifi = state == FaceIndexingState.Idle && ui.waitingForWifi
+    // A walk with photos waiting for another try has not finished either, however few wait.
+    val waitingRetry = faceScanWaitsForRetry(ui)
+    val faceBulkIndex = waitingRetry ||
+        (state == FaceIndexingState.Running || state == FaceIndexingState.Paused || waitingForWifi) &&
         (ui.total - ui.indexed).coerceAtLeast(0) >= FACE_INDEX_FOREGROUND_THRESHOLD
     val healthLabel = if (faceBulkIndex) {
         when (ui.blockReason) {
+            HealthBlockReason.NOT_CHARGING -> stringResource(R.string.settings_ai_indexing_paused_not_charging)
             HealthBlockReason.LOW_BATTERY -> stringResource(R.string.settings_ai_indexing_paused_battery)
             HealthBlockReason.WARM -> stringResource(R.string.settings_ai_indexing_paused_warm)
             HealthBlockReason.POWER_SAVE -> stringResource(R.string.settings_ai_indexing_paused_power_save)
@@ -1390,15 +1462,19 @@ private fun FaceStatusCard(
     // A status line only appears for a bulk index (or while waiting for the model); an idle or finished
     // scan, and a small background residual, show just the people summary with no "not started" wording.
     // Standing by behind the semantic walk (they share one model gate) takes precedence over the plain
-    // running label, so a frozen count reads as the wait it is.
+    // running label, so a frozen count reads as the wait it is. A paused scan always says so, however few
+    // photos are left, as it does not continue until resumed.
     val stateLabel = when {
+        paused -> stringResource(R.string.settings_ai_indexing_paused)
         state == FaceIndexingState.WaitingModel -> stringResource(R.string.settings_ai_indexing_waiting)
         !faceBulkIndex -> null
         waitingForOther -> stringResource(R.string.settings_ai_indexing_waiting_other)
-        else -> healthLabel ?: when (state) {
-            FaceIndexingState.Running -> stringResource(R.string.settings_ai_indexing_running)
-            FaceIndexingState.Paused -> stringResource(R.string.settings_ai_indexing_paused)
-            else -> null
+        waitingForWifi -> stringResource(R.string.sync_deferred_waiting_wifi)
+        waitingRetry -> scanWaitsForRetryLine(ui.indexed, ui.total, ui.waitingRetry)
+        else -> healthLabel ?: when {
+            state != FaceIndexingState.Running -> null
+            ui.grouping -> stringResource(R.string.settings_ai_grouping_running)
+            else -> stringResource(R.string.settings_ai_indexing_running)
         }
     }
     val showBar = faceBulkIndex
@@ -1407,7 +1483,7 @@ private fun FaceStatusCard(
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text(
                 when {
-                    groups.isNotEmpty() -> stringResource(R.string.settings_ai_groups_found, groups.size)
+                    groups.isNotEmpty() -> pluralStringResource(R.plurals.settings_ai_groups_found, groups.size, groups.size)
                     faceCount > 0 -> stringResource(R.string.settings_ai_faces_found, faceCount)
                     else -> stringResource(R.string.settings_ai_face_desc)
                 },
@@ -1430,24 +1506,52 @@ private fun FaceStatusCard(
                 Spacer(Modifier.height(4.dp))
                 Text(stateLabel, color = colors.fgMute, fontSize = 12.5.sp)
             }
-
-            if (showBar) {
-                Spacer(Modifier.height(12.dp))
-                LinearProgressIndicator(
-                    progress = { ui.indexed.toFloat() / ui.total },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = colors.accent,
-                )
-                Spacer(Modifier.height(6.dp))
+            if (paused) {
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    stringResource(R.string.settings_ai_indexing_progress, ui.indexed, ui.total),
+                    stringResource(R.string.settings_ai_indexing_paused_desc),
                     color = colors.fgMute,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
+                )
+            } else if (waitingForWifi && faceBulkIndex) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    stringResource(R.string.settings_ai_indexing_wifi_desc, stringResource(R.string.settings_fullres_wifi_only)),
+                    color = colors.fgMute,
+                    fontSize = 12.5.sp,
                 )
             }
 
-            // The groups the scan has formed, named and not-yet-named alike, as round face tiles; tapping
-            // one opens that group to name it or browse its photos.
+            if (showBar) {
+                Spacer(Modifier.height(12.dp))
+                // A grouping reports its first count once its first batch is placed; until then the bar only
+                // shows that it works.
+                if (ui.grouping && ui.indexed == 0) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.accent)
+                } else {
+                    LinearProgressIndicator(
+                        progress = { ui.indexed.toFloat() / ui.total },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.accent,
+                    )
+                }
+                // The waiting line above already says how many of how many.
+                if (!waitingRetry || waitingForWifi) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(
+                            if (ui.grouping) R.string.settings_ai_grouping_progress else R.string.settings_ai_indexing_progress,
+                            ui.indexed, ui.total,
+                        ),
+                        color = colors.fgMute,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            // The groups the scan has formed, named and not-yet-named alike, as round face tiles. A named
+            // person opens their page; a group with no name opens the name-or-merge sheet, whose "See
+            // photos" opens the group's page.
             if (groups.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 LazyRow(
@@ -1455,40 +1559,55 @@ private fun FaceStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(groups, key = { it.personId }) { person ->
-                        PersonTile(person = person, selected = false, onClick = { onOpenPerson(person.personId) })
+                        PersonTile(
+                            person = person,
+                            selected = false,
+                            onClick = {
+                                when (personTapTarget(person)) {
+                                    PersonTapTarget.Page -> onOpenPerson(person.personId)
+                                    PersonTapTarget.NameOrMerge -> { nameOrMerge = person }
+                                }
+                            },
+                        )
                     }
                 }
             }
 
             // No manual start: indexing runs automatically and new photos are picked up on their own, so the
-            // only control is to pause a live bulk scan or resume a paused one. Idle, finished, a small
-            // background residual, and model-waiting show no button at all.
-            if (faceBulkIndex) {
-                when (state) {
-                    FaceIndexingState.Running -> {
-                        Spacer(Modifier.height(16.dp))
-                        PrimaryButton(
-                            label = stringResource(R.string.settings_ai_pause),
-                            icon = Icons.Default.Pause,
-                            onClick = { onSetPaused(true) },
-                            enabled = ui.actionEnabled,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    FaceIndexingState.Paused -> {
-                        Spacer(Modifier.height(16.dp))
-                        PrimaryButton(
-                            label = stringResource(R.string.settings_ai_resume),
-                            icon = Icons.Default.PlayArrow,
-                            onClick = { onSetPaused(false) },
-                            enabled = ui.actionEnabled,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    else -> {}
+            // only controls are Pause on a live bulk scan and Resume on a paused one. Resume shows whenever
+            // the scan is paused, whoever paused it and however little is left, and always lifts the pause:
+            // a health block only parks the resumed walk. Idle, finished, a small background residual, and
+            // model-waiting show no button at all.
+            when {
+                paused -> {
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton(
+                        label = stringResource(R.string.settings_ai_resume),
+                        icon = Icons.Default.PlayArrow,
+                        onClick = onResume,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                faceBulkIndex && (state == FaceIndexingState.Running || waitingRetry) -> {
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton(
+                        label = stringResource(R.string.settings_ai_pause),
+                        icon = Icons.Default.Pause,
+                        onClick = { onSetPaused(true) },
+                        enabled = ui.actionEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
+    }
+
+    nameOrMerge?.let { group ->
+        NameOrMergeSheet(
+            subject = rememberGroupSubject(group),
+            onDismiss = { nameOrMerge = null },
+            onOpenGroup = onOpenPerson,
+        )
     }
 }
 
@@ -1499,7 +1618,8 @@ private fun FaceStatusCard(
 @Composable
 private fun FaceMaintenanceCard(
     onRescan: () -> Unit,
-    onClear: () -> Unit,
+    onClear: (everywhere: Boolean) -> Unit,
+    askWhere: Boolean,
 ) {
     var showRescanConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -1509,14 +1629,12 @@ private fun FaceMaintenanceCard(
     SettingsCard {
         ActionRow(
             label = stringResource(R.string.settings_ai_rescan),
-            description = stringResource(R.string.settings_face_rescan_desc),
             icon = Icons.Default.Refresh,
             onClick = { showRescanConfirm = true },
         )
         RowDivider()
         ActionRow(
             label = stringResource(R.string.settings_ai_clear),
-            description = stringResource(R.string.settings_face_clear_desc),
             icon = Icons.Default.DeleteOutline,
             destructive = true,
             onClick = { showClearConfirm = true },
@@ -1533,13 +1651,18 @@ private fun FaceMaintenanceCard(
             onDismiss = { showRescanConfirm = false },
         )
     }
-    if (showClearConfirm) {
+    if (showClearConfirm && askWhere) {
+        FaceClearWhereSheet(
+            onPick = { everywhere -> showClearConfirm = false; onClear(everywhere) },
+            onDismiss = { showClearConfirm = false },
+        )
+    } else if (showClearConfirm) {
         ConfirmDialog(
             title = stringResource(R.string.settings_ai_clear_confirm_title),
             message = stringResource(R.string.settings_ai_clear_confirm_msg),
             confirmLabel = stringResource(R.string.settings_ai_clear),
             dismissLabel = stringResource(R.string.cancel),
-            onConfirm = { showClearConfirm = false; onClear() },
+            onConfirm = { showClearConfirm = false; onClear(false) },
             onDismiss = { showClearConfirm = false },
             destructive = true,
         )
@@ -1547,65 +1670,49 @@ private fun FaceMaintenanceCard(
 }
 
 /**
- * Transfer the portable face index. Export warns that the file holds biometric fingerprints; import
- * explains it folds a saved file into this device and regroups, keeping the current faces.
+ * Where the face data goes, asked while the Drive backup is on: only on this phone (the copies on Drive bring it
+ * back) or everywhere (Drive and the other devices too, with face recognition turned off on each).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FaceTransferCard(
-    inProgress: Boolean,
-    onExport: (android.net.Uri) -> Unit,
-    onImport: (android.net.Uri) -> Unit,
-) {
-    var showExportWarn by remember { mutableStateOf(false) }
-    var showImportConfirm by remember { mutableStateOf(false) }
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { uri -> uri?.let(onExport) }
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let(onImport) }
-
-    SectionLabel(stringResource(R.string.settings_face_transfer))
-    Spacer(Modifier.height(8.dp))
-    SettingsCard {
-        ActionRow(
-            label = stringResource(R.string.settings_ai_export),
-            description = if (inProgress) stringResource(R.string.settings_ai_transfer_working)
-                else stringResource(R.string.settings_face_export_desc),
-            icon = Icons.Default.Upload,
-            onClick = { showExportWarn = true },
-            enabled = !inProgress,
-        )
-        RowDivider()
-        ActionRow(
-            label = stringResource(R.string.settings_ai_import),
-            description = if (inProgress) stringResource(R.string.settings_ai_transfer_working)
-                else stringResource(R.string.settings_face_import_desc),
-            icon = Icons.Default.Download,
-            onClick = { showImportConfirm = true },
-            enabled = !inProgress,
-        )
-    }
-
-    if (showExportWarn) {
-        ConfirmDialog(
-            title = stringResource(R.string.settings_ai_export_warn_title),
-            message = stringResource(R.string.settings_ai_export_warn_msg),
-            confirmLabel = stringResource(R.string.settings_ai_export),
-            dismissLabel = stringResource(R.string.cancel),
-            onConfirm = { showExportWarn = false; exportLauncher.launch("photosforproton-faces.ppfi") },
-            onDismiss = { showExportWarn = false },
-        )
-    }
-    if (showImportConfirm) {
-        ConfirmDialog(
-            title = stringResource(R.string.settings_ai_import_confirm_title),
-            message = stringResource(R.string.settings_ai_import_confirm_msg),
-            confirmLabel = stringResource(R.string.settings_ai_import),
-            dismissLabel = stringResource(R.string.cancel),
-            onConfirm = { showImportConfirm = false; importLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-            onDismiss = { showImportConfirm = false },
-        )
+private fun FaceClearWhereSheet(onPick: (everywhere: Boolean) -> Unit, onDismiss: () -> Unit) {
+    val colors = AppColors.current
+    AppModalSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SheetBg,
+        scrimColor = Color.Black.copy(alpha = 0.5f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                stringResource(R.string.settings_ai_clear_confirm_title),
+                color = colors.fgPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(stringResource(R.string.settings_ai_clear_where_msg), color = colors.fgDim, fontSize = 14.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    stringResource(R.string.settings_ai_clear_here),
+                    { onPick(false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                DestructiveButton(
+                    stringResource(R.string.settings_ai_clear_everywhere),
+                    { onPick(true) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.cancel), color = colors.fgDim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
     }
 }
 
@@ -1617,22 +1724,25 @@ private fun FaceTransferCard(
 @Composable
 fun SemanticSearchScreen(
     onBack: () -> Unit,
+    onOpenUnreadable: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val progress by viewModel.semanticIndexingProgress.collectAsStateWithLifecycle()
+    val semanticWaitingRetry by viewModel.semanticWaitingRetry.collectAsStateWithLifecycle()
     val semanticIndexedCount by viewModel.semanticIndexedCount.collectAsStateWithLifecycle()
     val mlActiveRail by viewModel.mlActiveRail.collectAsStateWithLifecycle()
+    val mlBlock by viewModel.mlBlockReason.collectAsStateWithLifecycle()
     val colors = AppColors.current
 
     // Opening this screen resumes an indexing pass the OS killed, so re-entry continues without a manual
     // kick. Paused-respecting and idempotent (see the VM), so it is safe on every entry.
     LaunchedEffect(Unit) { viewModel.resumeSemanticIndexingIfNeeded() }
 
-    SettingsSubPageScaffold(title = stringResource(R.string.settings_ai_semantic), onBack = onBack) {
+    SettingsSubPageScaffold(title = stringResource(R.string.settings_ai_semantic_page_title), onBack = onBack) {
         SettingsCard {
             ToggleRow(
-                label = stringResource(R.string.settings_ai_semantic),
+                label = stringResource(R.string.settings_semantic_index_here),
                 // While the models fetch the row reads as busy, and a failed fetch is stated in place so
                 // the switch staying off is explained rather than looking stuck.
                 description = when {
@@ -1640,7 +1750,7 @@ fun SemanticSearchScreen(
                         stringResource(R.string.settings_ai_semantic_downloading)
                     state.semanticModelDownloadFailed ->
                         stringResource(R.string.settings_ai_semantic_download_failed)
-                    else -> stringResource(R.string.settings_ai_semantic_desc)
+                    else -> stringResource(R.string.settings_semantic_index_here_desc)
                 },
                 checked = state.semanticEnabled,
                 onCheckedChange = viewModel::setSemanticEnabled,
@@ -1650,7 +1760,7 @@ fun SemanticSearchScreen(
             // so far against the total, so a slow link reads as progress rather than a stall; a failed
             // fetch adds a line saying the switch itself is the retry.
             if (state.semanticModelDownloading) {
-                val semanticTotalBytes = SemanticModelAssets.TOTAL_DOWNLOAD_BYTES
+                val semanticTotalBytes = state.semanticModelDownloadBytes
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1694,12 +1804,15 @@ fun SemanticSearchScreen(
             Spacer(Modifier.height(20.dp))
             SemanticStatusCard(
                 progress = progress,
+                waitingRetry = semanticWaitingRetry,
                 indexedCount = semanticIndexedCount,
                 // Running state but the face walk holds the shared model gate = standing by behind it.
                 waitingForOther = mlActiveRail == eu.akoos.photos.util.MlRail.FACE &&
                     progress.state == SemanticIndexingState.Running,
+                blockReason = mlBlock,
                 onSetPaused = viewModel::setSemanticIndexingPaused,
             )
+            UnreadableFilesRow(onOpen = onOpenUnreadable)
             Spacer(Modifier.height(20.dp))
             SemanticMaintenanceCard(
                 onRescan = viewModel::rescanSemantic,
@@ -1721,7 +1834,7 @@ fun SemanticSearchScreen(
                     } else {
                         R.string.settings_ai_semantic_download_message_metered
                     },
-                    formatBytes(SemanticModelAssets.TOTAL_DOWNLOAD_BYTES),
+                    formatBytes(state.semanticModelDownloadBytes),
                 ),
                 confirmLabel = stringResource(R.string.settings_ai_semantic_download_confirm),
                 dismissLabel = stringResource(R.string.cancel),
@@ -1756,8 +1869,10 @@ fun SemanticSearchScreen(
 @Composable
 private fun SemanticStatusCard(
     progress: SemanticIndexingProgress,
+    waitingRetry: Int,
     indexedCount: Int,
     waitingForOther: Boolean,
+    blockReason: HealthBlockReason,
     onSetPaused: (Boolean) -> Unit,
 ) {
     val colors = AppColors.current
@@ -1768,7 +1883,10 @@ private fun SemanticStatusCard(
     // first, finish silently instead of looking stuck.
     val label = semanticStatusLabel(state, indexedCount, (progress.total - progress.indexed).coerceAtLeast(0))
     val title = when (label) {
-        SemanticStatusLabel.Indexing -> stringResource(R.string.settings_ai_indexing_running)
+        // A condition holding the scan (no charger, low battery, warm, power saver) is named in place of
+        // the plain running line, as the face card does, since the walk itself keeps reporting Running.
+        SemanticStatusLabel.Indexing ->
+            healthBlockLabel(blockReason) ?: stringResource(R.string.settings_ai_indexing_running)
         SemanticStatusLabel.WaitingModel -> stringResource(R.string.settings_ai_semantic_indexing_waiting)
         SemanticStatusLabel.Paused -> stringResource(R.string.settings_ai_indexing_paused)
         SemanticStatusLabel.Ready -> stringResource(R.string.settings_ai_semantic_ready)
@@ -1779,6 +1897,15 @@ private fun SemanticStatusCard(
     SettingsCard {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text(title, color = colors.fgPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+
+            if (semanticScanWaitsForRetry(progress, waitingRetry)) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    scanWaitsForRetryLine(progress.indexed, progress.total, waitingRetry),
+                    color = colors.fgMute,
+                    fontSize = 12.5.sp,
+                )
+            }
 
             // Standing by behind the other on-device walk (they share one model gate), so say so rather
             // than leave the count looking frozen. Only while a bulk index is on screen; a small residual
@@ -1852,14 +1979,12 @@ private fun SemanticMaintenanceCard(
     SettingsCard {
         ActionRow(
             label = stringResource(R.string.settings_ai_semantic_rescan),
-            description = stringResource(R.string.settings_ai_semantic_rescan_desc),
             icon = Icons.Default.Refresh,
             onClick = { showRescanConfirm = true },
         )
         RowDivider()
         ActionRow(
             label = stringResource(R.string.settings_ai_semantic_clear),
-            description = stringResource(R.string.settings_ai_semantic_clear_desc),
             icon = Icons.Default.DeleteOutline,
             destructive = true,
             onClick = { showClearConfirm = true },
@@ -1903,12 +2028,44 @@ fun SyncSettingsScreen(
     val colors = AppColors.current
     SettingsSubPageScaffold(title = stringResource(R.string.sync_section), onBack = onBack) {
         // ── What gets backed up ──────────────────────────────────────────────
+        PrimaryButton(
+            label = stringResource(R.string.settings_sync_now),
+            onClick = { viewModel.syncNow() },
+            modifier = Modifier.fillMaxWidth(),
+            icon = Icons.Default.Sync,
+            loading = state.isSyncing,
+        )
+        Spacer(Modifier.height(20.dp))
+
+        // ── Network usage ────────────────────────────────────────────────────
+        SectionLabel(stringResource(R.string.settings_network_section))
+        Spacer(Modifier.height(8.dp))
+        SettingsCard {
+            // Sync Wi-Fi only gates backing UP to Drive (meaningful only while continuous
+            // backup is on); full-res Wi-Fi only gates downloading full-resolution photos
+            // for the viewer. Both are network-consumption choices, grouped here.
+            ToggleRow(
+                label = stringResource(R.string.settings_sync_wifi_only),
+                checked = state.syncWifiOnly,
+                onCheckedChange = viewModel::setSyncWifiOnly,
+                enabled = state.autoSync,
+            )
+            RowDivider()
+            ToggleRow(
+                label = stringResource(R.string.settings_fullres_wifi_only),
+                description = stringResource(R.string.settings_fullres_wifi_only_desc),
+                checked = state.fullresWifiOnly,
+                onCheckedChange = viewModel::setFullresWifiOnly,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         SectionLabel(stringResource(R.string.settings_what_backed_up_section))
         Spacer(Modifier.height(8.dp))
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_backup_everything),
-                description = stringResource(R.string.settings_backup_everything_desc),
                 checked = state.backupEverything,
                 onCheckedChange = viewModel::setBackupEverything,
                 enabled = state.autoSync,
@@ -1947,7 +2104,6 @@ fun SyncSettingsScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_continuous_backup),
-                description = stringResource(R.string.settings_continuous_backup_desc),
                 checked = state.autoSync,
                 onCheckedChange = viewModel::setAutoSync,
             )
@@ -1975,63 +2131,6 @@ fun SyncSettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(20.dp))
-
-        // ── Network usage ────────────────────────────────────────────────────
-        SectionLabel(stringResource(R.string.settings_network_section))
-        Spacer(Modifier.height(8.dp))
-        SettingsCard {
-            // Sync Wi-Fi only gates backing UP to Drive (meaningful only while continuous
-            // backup is on); full-res Wi-Fi only gates downloading full-resolution photos
-            // for the viewer. Both are network-consumption choices, grouped here.
-            ToggleRow(
-                label = stringResource(R.string.settings_sync_wifi_only),
-                description = stringResource(R.string.settings_sync_wifi_desc),
-                checked = state.syncWifiOnly,
-                onCheckedChange = viewModel::setSyncWifiOnly,
-                enabled = state.autoSync,
-            )
-            RowDivider()
-            ToggleRow(
-                label = stringResource(R.string.settings_fullres_wifi_only),
-                description = stringResource(R.string.settings_fullres_wifi_only_desc),
-                checked = state.fullresWifiOnly,
-                onCheckedChange = viewModel::setFullresWifiOnly,
-            )
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        // ── Sync now action row ──────────────────────────────────────────────
-        // Imperative one-tap action (not a persistent setting), so it sits on its
-        // own card with an accent label that reads as a button.
-        SettingsCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !state.isSyncing) { viewModel.syncNow() }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.settings_sync_now),
-                    color = colors.fgPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (state.isSyncing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
-                } else {
-                    Text(
-                        stringResource(R.string.settings_sync_now_action),
-                        color = colors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -2058,7 +2157,6 @@ fun BackupProcessingScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_rename_on_upload),
-                description = stringResource(R.string.settings_rename_on_upload_desc),
                 checked = state.renameToCaptureDate,
                 onCheckedChange = viewModel::setRenameToCaptureDate,
             )
@@ -2073,7 +2171,6 @@ fun BackupProcessingScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_strip_metadata_upload),
-                description = stringResource(R.string.settings_strip_metadata_upload_desc),
                 checked = state.stripOnUpload,
                 onCheckedChange = viewModel::setStripOnUpload,
             )
@@ -2120,7 +2217,6 @@ fun BackupProcessingScreen(
                     RowDivider()
                     ToggleRow(
                         label = stringResource(R.string.settings_strip_gps),
-                        description = stringResource(R.string.settings_strip_gps_desc),
                         checked = state.stripGps,
                         onCheckedChange = viewModel::setStripGps,
                         indented = true,
@@ -2128,7 +2224,6 @@ fun BackupProcessingScreen(
                     RowDivider()
                     ToggleRow(
                         label = stringResource(R.string.settings_strip_camera),
-                        description = stringResource(R.string.settings_strip_camera_desc),
                         checked = state.stripCameraInfo,
                         onCheckedChange = viewModel::setStripCameraInfo,
                         indented = true,
@@ -2136,7 +2231,6 @@ fun BackupProcessingScreen(
                     RowDivider()
                     ToggleRow(
                         label = stringResource(R.string.settings_strip_timestamp),
-                        description = stringResource(R.string.settings_strip_timestamp_desc),
                         checked = state.stripTimestamp,
                         onCheckedChange = viewModel::setStripTimestamp,
                         indented = true,
@@ -2144,7 +2238,6 @@ fun BackupProcessingScreen(
                     RowDivider()
                     ToggleRow(
                         label = stringResource(R.string.settings_strip_software),
-                        description = stringResource(R.string.settings_strip_software_desc),
                         checked = state.stripSoftwareInfo,
                         onCheckedChange = viewModel::setStripSoftwareInfo,
                         indented = true,
@@ -2205,46 +2298,71 @@ fun BackupProcessingScreen(
                 },
             )
         }
-        // The type toggles each carry their own quality tier list: photos and videos pick a tier
-        // independently, and each list is revealed only while its own toggle is on. (#108)
+        // Photos and videos each have their own switch and, once on, their own quality (#108). Videos
+        // also pick a codec.
+        Spacer(Modifier.height(12.dp))
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_compress_photos),
-                description = stringResource(R.string.settings_compress_upload_desc),
                 checked = state.compressOnUpload,
                 onCheckedChange = viewModel::setCompressOnUpload,
             )
-            // Photo quality tier, bound to the photo tier state.
             if (state.compressOnUpload) {
-                UploadCompressionTier.entries.forEach { tier ->
-                    RowDivider()
-                    CompressTierRow(
-                        label = stringResource(tier.labelRes),
-                        description = stringResource(tier.descRes),
-                        selected = state.compressTier == tier,
-                        onClick = { viewModel.setCompressTier(tier) },
-                    )
-                }
+                RowDivider()
+                PresetPicker(
+                    selected = state.compressTier,
+                    onSelect = viewModel::setCompressTier,
+                    descriptionRes = { it.descRes },
+                    modifier = Modifier.padding(vertical = 14.dp),
+                )
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_compress_hdr_photos),
+                    checked = state.compressHdrPhotos,
+                    onCheckedChange = viewModel::setCompressHdrPhotos,
+                )
             }
-            RowDivider()
+        }
+        Spacer(Modifier.height(12.dp))
+        SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_compress_videos),
-                description = stringResource(R.string.settings_compress_videos_desc),
                 checked = state.compressVideosOnUpload,
                 onCheckedChange = viewModel::setCompressVideosOnUpload,
             )
-            // Video quality tier, bound to the separate video tier state.
             if (state.compressVideosOnUpload) {
-                UploadCompressionTier.entries.forEach { tier ->
-                    RowDivider()
-                    CompressTierRow(
-                        label = stringResource(tier.labelRes),
-                        description = stringResource(tier.descRes),
-                        selected = state.compressTierVideo == tier,
-                        onClick = { viewModel.setCompressTierVideo(tier) },
+                RowDivider()
+                Column(modifier = Modifier.padding(vertical = 14.dp)) {
+                    CodecPicker(
+                        selected = state.videoCodec,
+                        capabilities = state.encoderCapabilities,
+                        onSelect = viewModel::setVideoCodec,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    PresetPicker(
+                        selected = state.compressTierVideo,
+                        onSelect = viewModel::setCompressTierVideo,
+                        descriptionRes = { it.videoDescRes },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    EstimateLine(
+                        state.encoderCapabilities,
+                        VideoCompressionProfile(state.videoCodec, state.compressTierVideo),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             }
+        }
+        // Compression on with the phone copy left full quality: once that copy is removed (free up space,
+        // delete after backup), Drive holds only the compressed version, so say it where the choice is made.
+        if ((state.compressOnUpload || state.compressVideosOnUpload) && !state.mirrorCompressToLocal) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(R.string.settings_compress_original_note),
+                color = colors.fgMute,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 }
@@ -2329,9 +2447,7 @@ fun StorageSettingsScreen(
 @Composable
 fun PrivacySecuritySettingsScreen(
     onBack: () -> Unit,
-    onOfflinePhotosClick: () -> Unit = {},
     onHiddenAlbumClick: () -> Unit = {},
-    onShareMetadataClick: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -2344,25 +2460,79 @@ fun PrivacySecuritySettingsScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_clear_cache_on_close),
-                description = stringResource(R.string.settings_clear_cache_on_close_desc),
                 checked = state.clearCacheOnAppClose,
                 onCheckedChange = viewModel::setClearCacheOnAppClose,
             )
             RowDivider()
-            NavRow(
+            ToggleRow(
                 label = stringResource(R.string.settings_strip_share),
-                onClick = onShareMetadataClick,
+                description = stringResource(R.string.settings_strip_share_desc),
+                checked = state.stripOnShare,
+                onCheckedChange = viewModel::setStripOnShare,
+            )
+            if (state.stripOnShare) {
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_strip_gps),
+                    checked = state.stripShareGps,
+                    onCheckedChange = viewModel::setStripShareGps,
+                    indented = true,
+                )
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_strip_camera),
+                    checked = state.stripShareCameraInfo,
+                    onCheckedChange = viewModel::setStripShareCameraInfo,
+                    indented = true,
+                )
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_strip_timestamp),
+                    checked = state.stripShareTimestamp,
+                    onCheckedChange = viewModel::setStripShareTimestamp,
+                    indented = true,
+                )
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_strip_software),
+                    checked = state.stripShareSoftwareInfo,
+                    onCheckedChange = viewModel::setStripShareSoftwareInfo,
+                    indented = true,
+                )
+                RowDivider()
+                ToggleRow(
+                    label = stringResource(R.string.settings_strip_authorship),
+                    checked = state.stripShareAuthorship,
+                    onCheckedChange = viewModel::setStripShareAuthorship,
+                    indented = true,
+                )
+            }
+            RowDivider()
+            // The system holds this switch (it enables the picker's manifest entry), so the row reads
+            // it from there rather than keeping a copy of its own.
+            val pickerContext = LocalContext.current
+            var externalPicker by remember {
+                mutableStateOf(eu.akoos.photos.presentation.picker.ExternalPicker.isEnabled(pickerContext))
+            }
+            val pickerScope = rememberCoroutineScope()
+            ToggleRow(
+                label = stringResource(R.string.settings_external_picker),
+                description = stringResource(R.string.settings_external_picker_desc),
+                checked = externalPicker,
+                onCheckedChange = { on ->
+                    eu.akoos.photos.presentation.picker.ExternalPicker.setEnabled(pickerContext, on)
+                    externalPicker = eu.akoos.photos.presentation.picker.ExternalPicker.isEnabled(pickerContext)
+                    // A choice made here wins over the state a disguise icon remembers for the picker.
+                    pickerScope.launch {
+                        eu.akoos.photos.presentation.settings.appicon.DisguiseEntrySettings(pickerContext)
+                            .setSavedPicker(null)
+                    }
+                },
             )
             // Offline photos and the telemetry mirror are both Proton-account concepts, so the whole
             // group is hidden without a signed-in account, and its leading divider with it so guest
             // mode does not end this section on a dangling separator.
             if (state.isSignedIn) {
-                RowDivider()
-                NavRow(
-                    label = stringResource(R.string.settings_offline_photos),
-                    description = stringResource(R.string.offline_screen_empty),
-                    onClick = onOfflinePhotosClick,
-                )
                 RowDivider()
                 // Telemetry events fired by the embedded ProtonCore stack are gated by
                 // IsTelemetryEnabledImpl, which reads the server side `Telemetry`
@@ -2385,24 +2555,25 @@ fun PrivacySecuritySettingsScreen(
         // Footnote: the map draws its background from a public tile endpoint, which is the
         // one place the app reaches a server outside Proton.
         Spacer(Modifier.height(10.dp))
-        Text(
-            stringResource(R.string.settings_privacy_map_tiles_note),
-            color = AppColors.current.fgMute,
-            fontSize = 12.5.sp,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
 
         Spacer(Modifier.height(20.dp))
 
         // ── Security ─────────────────────────────────────────────────────────
+        var vaultPasswordStep by remember { mutableStateOf(VaultPasswordStep.None) }
+        val localEncryptionViewModel: LocalEncryptionViewModel = hiltViewModel()
+        val localEncryptionState by localEncryptionViewModel.state.collectAsStateWithLifecycle()
+        var localEncryptionSheet by remember { mutableStateOf(false) }
         SectionLabel(stringResource(R.string.settings_security))
         Spacer(Modifier.height(8.dp))
         SettingsCard {
+            // Turning the lock off or lengthening its timeout asks for the app lock prompt first.
+            val context = LocalContext.current
             ToggleRow(
                 label = stringResource(R.string.settings_app_lock),
-                description = stringResource(R.string.settings_app_lock_desc),
                 checked = state.appLockEnabled,
-                onCheckedChange = { viewModel.setAppLockEnabled(it) },
+                onCheckedChange = { enabled ->
+                    viewModel.setAppLockEnabled(enabled) { showAppLockPrompt(context, onSuccess = it) }
+                },
             )
             if (state.appLockEnabled) {
                 RowDivider()
@@ -2410,123 +2581,51 @@ fun PrivacySecuritySettingsScreen(
                     label = stringResource(R.string.settings_app_lock_timeout),
                     description = stringResource(R.string.settings_app_lock_timeout_desc),
                     selectedSeconds = state.appLockTimeoutSeconds,
-                    onSelected = viewModel::setAppLockTimeoutSeconds,
+                    onSelected = { seconds ->
+                        viewModel.setAppLockTimeoutSeconds(seconds) { showAppLockPrompt(context, onSuccess = it) }
+                    },
                 )
             }
+            if (localEncryptionState.available) {
+                RowDivider()
+                LocalEncryptionRow(localEncryptionState, onClick = { localEncryptionSheet = true })
+            }
+        }
+        if (localEncryptionSheet) {
+            LocalEncryptionSheet(
+                state = localEncryptionState,
+                onSetPassword = {
+                    localEncryptionSheet = false
+                    vaultPasswordStep = VaultPasswordStep.Set
+                },
+                onUnlock = localEncryptionViewModel::unlock,
+                onDismiss = { localEncryptionSheet = false },
+            )
         }
 
         Spacer(Modifier.height(20.dp))
         // Hidden vault, a lock/biometric-gated photo collection, so it belongs with the app lock.
+        val vaultPasswordViewModel: VaultPasswordViewModel = hiltViewModel()
+        val vaultPasswordSet by vaultPasswordViewModel.isSet.collectAsStateWithLifecycle()
         SettingsCard {
             NavRow(
                 label = stringResource(R.string.settings_hidden_photos),
                 description = stringResource(R.string.settings_hidden_photos_desc),
                 onClick = onHiddenAlbumClick,
             )
-        }
-    }
-}
-
-// ── Remove metadata when sharing (sub-page) ───────────────────────────────────
-
-/** Per-field control over what a shared copy carries. A master toggle plus, once it is on, the five
- *  field choices. The labels are reused from the upload stripper, but the config written here is a
- *  separate one that only the share paths consult; the on-device original is never modified. */
-@Composable
-fun ShareMetadataScreen(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel(),
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    SettingsSubPageScaffold(title = stringResource(R.string.settings_strip_share_title), onBack = onBack) {
-        SettingsCard {
-            ToggleRow(
-                label = stringResource(R.string.settings_strip_share),
-                description = stringResource(R.string.settings_strip_share_desc),
-                checked = state.stripOnShare,
-                onCheckedChange = viewModel::setStripOnShare,
+            RowDivider()
+            VaultPasswordSettingRow(
+                isSet = vaultPasswordSet,
+                onClick = {
+                    vaultPasswordStep = if (vaultPasswordSet) VaultPasswordStep.Choose else VaultPasswordStep.Set
+                },
             )
-            if (state.stripOnShare) {
-                RowDivider()
-                ToggleRow(
-                    label = stringResource(R.string.settings_strip_gps),
-                    description = stringResource(R.string.settings_strip_gps_desc),
-                    checked = state.stripShareGps,
-                    onCheckedChange = viewModel::setStripShareGps,
-                    indented = true,
-                )
-                RowDivider()
-                ToggleRow(
-                    label = stringResource(R.string.settings_strip_camera),
-                    description = stringResource(R.string.settings_strip_camera_desc),
-                    checked = state.stripShareCameraInfo,
-                    onCheckedChange = viewModel::setStripShareCameraInfo,
-                    indented = true,
-                )
-                RowDivider()
-                ToggleRow(
-                    label = stringResource(R.string.settings_strip_timestamp),
-                    description = stringResource(R.string.settings_strip_timestamp_desc),
-                    checked = state.stripShareTimestamp,
-                    onCheckedChange = viewModel::setStripShareTimestamp,
-                    indented = true,
-                )
-                RowDivider()
-                ToggleRow(
-                    label = stringResource(R.string.settings_strip_software),
-                    description = stringResource(R.string.settings_strip_software_desc),
-                    checked = state.stripShareSoftwareInfo,
-                    onCheckedChange = viewModel::setStripShareSoftwareInfo,
-                    indented = true,
-                )
-                RowDivider()
-                ToggleRow(
-                    label = stringResource(R.string.settings_strip_authorship),
-                    checked = state.stripShareAuthorship,
-                    onCheckedChange = viewModel::setStripShareAuthorship,
-                    indented = true,
-                )
-            }
         }
-    }
-}
-
-/** Single-choice row for the upload-compression tier picker. Mirrors the landing-tab radio row
- *  style (a filled check on the selected entry) but carries a one-line tradeoff description under
- *  the label, and sits indented under the "Compress uploads" toggle. */
-@Composable
-private fun CompressTierRow(
-    label: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = AppColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 32.dp, end = 16.dp, top = 13.dp, bottom = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = colors.fgPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(description, color = colors.fgMute, fontSize = 12.5.sp)
-        }
-        Spacer(Modifier.width(12.dp))
-        if (selected) {
-            Box(
-                modifier = Modifier.size(20.dp).background(colors.accent, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Check,
-                    null,
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-        }
+        VaultPasswordFlow(
+            step = vaultPasswordStep,
+            onStep = { vaultPasswordStep = it },
+            viewModel = vaultPasswordViewModel,
+        )
     }
 }
 
@@ -2539,12 +2638,14 @@ private fun CompressTierRow(
 internal fun SyncProgressPanel(
     done: Int,
     total: Int,
+    failed: Int,
     events: List<UploadEvent>,
+    batchFraction: Float?,
     bytesPerSecond: Long?,
     initiallyExpanded: Boolean = false,
 ) {
     val colors = AppColors.current
-    val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fraction = uploadBatchFraction(done, total, batchFraction)
     val pct = (fraction * 100).toInt()
     val animFraction by animateFloatAsState(
         targetValue = fraction,
@@ -2588,6 +2689,14 @@ internal fun SyncProgressPanel(
                 stringResource(R.string.sync_progress_x_of_n, done, total),
                 color = colors.fgMute, fontSize = 11.5.sp,
             )
+            // Failed files count as done too, so "100%" alone would read as a clean backup.
+            if (failed > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.sync_progress_failed, failed),
+                    color = colors.errorColor, fontSize = 11.5.sp,
+                )
+            }
             if (bytesPerSecond != null && bytesPerSecond > 0L) {
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -2654,6 +2763,18 @@ private fun UploadEventRow(evt: UploadEvent) {
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 1.8.dp,
                     color = colors.accent,
+                )
+            }
+            UploadEventStatus.Compressing -> Box(
+                // The transcode's progress is known, so the ring fills instead of spinning.
+                modifier = Modifier.size(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    progress = { evt.compressFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 1.8.dp,
+                    color = colors.fgDim,
                 )
             }
             UploadEventStatus.Encrypting -> Box(
@@ -2733,6 +2854,8 @@ private fun UploadEventRow(evt: UploadEvent) {
         val (label, labelColor) = when (evt.status) {
             UploadEventStatus.Uploading -> stringResource(R.string.upload_status_uploading) to colors.accent
             UploadEventStatus.Encrypting -> stringResource(R.string.upload_status_encrypting) to colors.fgDim
+            UploadEventStatus.Compressing ->
+                compressingLabel(evt.compressFraction, evt.compressCodecMime, evt.compressSpeedX) to colors.fgDim
             UploadEventStatus.Queued -> stringResource(R.string.upload_status_queued) to colors.fgMute
             UploadEventStatus.Done -> stringResource(R.string.upload_status_done) to StatusSynced
             UploadEventStatus.Failed -> stringResource(R.string.upload_status_failed) to colors.errorColor
@@ -3096,6 +3219,18 @@ internal fun ProtonStorageRow(state: SettingsUiState) {
 
 // ── Debug-only preview drawers + large-library simulator ──────────────────────
 
+/** Debug-only shortcuts to the account-only Activity and Upload processing screens, so the compression
+ *  UI can be checked in guest mode. Compiled out of release by the BuildConfig.DEBUG guard at the only
+ *  call site. English-only labels: a developer tool. */
+@Composable
+private fun CompressionDebugCard(onNavigate: (String) -> Unit) {
+    SettingsCard {
+        NavRow("Compression: Activity preview", "Uploads tab; toggle its Test mode") { onNavigate("activity?tab=uploads") }
+        RowDivider()
+        NavRow("Compression: Upload processing", "Codec and quality options") { onNavigate("backup_processing") }
+    }
+}
+
 /** Debug-only preview buttons for the app's warning / confirm / error drawers, so each can be seen
  *  and tuned without reproducing the real condition. Compiled out of release by the BuildConfig.DEBUG
  *  guard at the only call site. English-only labels: a developer tool, never user-facing. */
@@ -3212,10 +3347,13 @@ private fun DeviceHealthDebugCard(
 }
 
 /**
- * DEBUG-only card to drive the [eu.akoos.photos.data.repository.drive.LargeLibrarySimulator].
- * Set N, Populate to generate N synthetic photos that exercise the real decrypt + cache treadmill
- * with no CDN traffic, or Clear to remove them. Only ever rendered behind a BuildConfig.DEBUG guard.
- * Strings are inline English, this surface never ships, so it isn't localized.
+ * DEBUG-only card to drive the [eu.akoos.photos.data.repository.drive.LargeLibrarySimulator] and the
+ * [eu.akoos.photos.data.repository.drive.LargeLibraryDeviceSimulator]. Set N, Populate to generate N
+ * synthetic photos that exercise the real decrypt + cache treadmill with no CDN traffic, or Clear to
+ * remove them. The device part writes real tiny JPEGs into their own folder so the device scan, backup,
+ * tag scan and EXIF walk meet a library of that size, and removes exactly those again. Only ever rendered
+ * behind a BuildConfig.DEBUG guard. Strings are inline English, this surface never ships, so it isn't
+ * localized.
  */
 @Composable
 private fun LargeLibrarySimCard(
@@ -3223,7 +3361,13 @@ private fun LargeLibrarySimCard(
 ) {
     val colors = AppColors.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val device by viewModel.deviceState.collectAsStateWithLifecycle()
     var text by remember(state.count) { mutableStateOf(if (state.count > 0) state.count.toString() else "") }
+    var deviceText by remember(state.deviceTarget) {
+        mutableStateOf(if (state.deviceTarget > 0) state.deviceTarget.toString() else "")
+    }
+    var confirmDeviceRemove by remember { mutableStateOf(false) }
+    val deviceFolder = eu.akoos.photos.data.repository.drive.LargeLibraryDeviceSim.RELATIVE_PATH
 
     SectionLabel("Developer, large library simulator")
     Spacer(Modifier.height(8.dp))
@@ -3276,6 +3420,110 @@ private fun LargeLibrarySimCard(
                 Text(msg, color = colors.fgDim, fontSize = 12.sp)
             }
         }
+    }
+    Spacer(Modifier.height(12.dp))
+    SettingsCard {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Device photos", color = colors.fgPrimary, fontSize = 13.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Write tiny real JPEGs, dated across the years and most with GPS, into $deviceFolder so the " +
+                    "device scan, backup, tag scan and EXIF walk meet a library of that size. Generate tops " +
+                    "the folder up to the target and keeps running after Settings closes. Select the PFP-Sim " +
+                    "folder for backup to exercise reconcile and upload.",
+                color = colors.fgMute, fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = deviceText,
+                onValueChange = { raw ->
+                    val digits = raw.filter { it.isDigit() }.take(7)
+                    deviceText = digits
+                    viewModel.setDeviceTarget(digits.toIntOrNull() ?: 0)
+                },
+                label = { Text("Target photo count (e.g. 110000)") },
+                singleLine = true,
+                enabled = !device.running,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf(110_000, 150_000).forEach { preset ->
+                    TextButton(
+                        onClick = {
+                            deviceText = preset.toString()
+                            viewModel.setDeviceTarget(preset)
+                        },
+                        enabled = !device.running,
+                    ) { Text("${preset / 1000}k") }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Button(
+                    onClick = { viewModel.generateDevicePhotos() },
+                    enabled = !device.running && state.deviceTarget > 0,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Generate") }
+                Spacer(Modifier.width(12.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { confirmDeviceRemove = true },
+                    enabled = !device.running,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Remove all") }
+            }
+            if (device.running) {
+                Spacer(Modifier.height(12.dp))
+                if (device.total > 0) {
+                    LinearProgressIndicator(
+                        progress = { (device.done.toFloat() / device.total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.accent,
+                        trackColor = colors.trackBg,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.accent,
+                        trackColor = colors.trackBg,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        String.format(java.util.Locale.US, "%,d / %,d", device.done, device.total),
+                        color = colors.fgMute, fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { viewModel.cancelDeviceWork() }) { Text("Cancel") }
+                }
+            }
+            if (device.onDevice >= 0) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    String.format(java.util.Locale.US, "On the device: %,d", device.onDevice),
+                    color = colors.fgDim, fontSize = 12.sp,
+                )
+            }
+            device.message?.let { msg ->
+                Spacer(Modifier.height(6.dp))
+                Text(msg, color = colors.fgDim, fontSize = 12.sp)
+            }
+        }
+    }
+    if (confirmDeviceRemove) {
+        eu.akoos.photos.presentation.common.ConfirmDialog(
+            title = "Remove simulated device photos",
+            message = "Deletes every simulator file in $deviceFolder, and nothing else.",
+            confirmLabel = "Remove",
+            dismissLabel = "Cancel",
+            onConfirm = {
+                confirmDeviceRemove = false
+                viewModel.removeDevicePhotos()
+            },
+            onDismiss = { confirmDeviceRemove = false },
+            destructive = true,
+        )
     }
 }
 

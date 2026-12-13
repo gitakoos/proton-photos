@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -62,15 +63,14 @@ import eu.akoos.photos.data.offline.OfflineStorageManager
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.currentShareStripConfig
 import eu.akoos.photos.data.preferences.settingsDataStore
-import eu.akoos.photos.data.transfer.TransferCenter
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.usecase.DeletePhotoUseCase
-import eu.akoos.photos.domain.usecase.DownloadPhotosUseCase
 import eu.akoos.photos.domain.usecase.ForceUploadLocalUrisUseCase
 import eu.akoos.photos.domain.usecase.InvalidateStrippedLocationsUseCase
 import eu.akoos.photos.presentation.util.formatBytes
+import eu.akoos.photos.util.AlbumListEventBus
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.ProtonPhotosStorage
@@ -88,12 +88,26 @@ sealed class MultiStripState {
     data class Failed(val message: String) : MultiStripState()
 }
 
+/** Progress of a share batch. [Working] counts the photos resolved so far, cloud originals
+ *  downloading one by one, so the Share button can ring while it takes no further taps. How the
+ *  batch ended is reported through the chooser and [GalleryItemSelectionController.actionFailure]. */
+sealed class SelectionShareState {
+    data object Idle : SelectionShareState()
+    data class Working(val done: Int, val total: Int) : SelectionShareState()
+}
+
+/** Whether a share press starts a batch: only over a non-empty selection and while no batch runs,
+ *  so a second tap during the downloads cannot start a second job and raise a second chooser. */
+internal fun shareStarts(selectedCount: Int, state: SelectionShareState): Boolean =
+    selectedCount > 0 && state is SelectionShareState.Idle
+
 /**
  * The multi-select action set shared by every [GalleryItem]-keyed grid (the timeline and search).
  * Owns the selection plus share / add-to-album / back-up / download / offline / hide / delete / strip,
  * including the Android 11+ system-trash and write-permission handshakes and the Undo offer, so the
  * grids do not each re-implement them. Constructed per ViewModel with that ViewModel's scope via the
- * assisted [Factory]; every coroutine runs on [scope], so it dies with the ViewModel.
+ * assisted [Factory]; every coroutine runs on [scope], so it dies with the ViewModel. Downloads and
+ * offline pins are the exception: they run on [GalleryDownloads] and only their result is awaited here.
  *
  * Album and device-folder grids key their selection differently (cloud linkId / device URI) and carry
  * scoped actions, so they keep their own logic and only reuse the shared selection widgets.
@@ -101,17 +115,17 @@ sealed class MultiStripState {
 class GalleryItemSelectionController @AssistedInject constructor(
     @Assisted private val scope: CoroutineScope,
     private val deletePhotoUseCase: DeletePhotoUseCase,
-    private val downloadPhotos: DownloadPhotosUseCase,
+    private val downloads: GalleryDownloads,
     private val forceUploadLocalUris: ForceUploadLocalUrisUseCase,
     private val invalidateStrippedLocations: InvalidateStrippedLocationsUseCase,
     private val driveRepo: DrivePhotoRepository,
     private val offlineStore: OfflineStorageManager,
     private val hiddenStorage: HiddenStorageManager,
     private val hiddenVaultJournal: HiddenVaultJournal,
-    private val transferCenter: TransferCenter,
     private val undoController: UndoController,
     private val accountManager: AccountManager,
     private val favoriteWriter: FavoriteWriter,
+    private val albumListEvents: AlbumListEventBus,
     @ApplicationContext private val context: Context,
 ) {
     @AssistedFactory
@@ -134,11 +148,6 @@ class GalleryItemSelectionController @AssistedInject constructor(
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
     val albums: StateFlow<List<Album>> = _albums.asStateFlow()
 
-    init {
-        scope.launch { runCatching { driveRepo.loadAlbumsCached() }.onSuccess { _albums.value = it } }
-    }
-
-    // ── One-shot results the screen consumes ────────────────────────────────────────────────────
     private val _shareIntent = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
     val shareIntent: SharedFlow<Intent> = _shareIntent.asSharedFlow()
 
@@ -167,14 +176,68 @@ class GalleryItemSelectionController @AssistedInject constructor(
         .map { it[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet() }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    // ── Favourite ───────────────────────────────────────────────────────────────────────────────
-
     /** The device-side favourite set, which the dock needs to decide which way its button goes. */
     val favoriteIds: StateFlow<Set<String>> =
         favoriteWriter.favoriteIds.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     private val _favoriteState = MutableStateFlow<FavoriteActionState>(FavoriteActionState.Idle)
     val favoriteState: StateFlow<FavoriteActionState> = _favoriteState.asStateFlow()
+
+    private val _shareState = MutableStateFlow<SelectionShareState>(SelectionShareState.Idle)
+    val zipShare = ZipShareController(
+        scope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _actionFailure.tryEmit(it) },
+        onStarted = { selection.clear() },
+        extraHiddenLinkIds = { driveRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
+    val shareState: StateFlow<SelectionShareState> = _shareState.asStateFlow()
+
+    private val _isDeleting = MutableStateFlow(false)
+    val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
+
+    private val _pendingDeleteIntent = MutableStateFlow<PendingIntent?>(null)
+    val pendingDeleteIntent: StateFlow<PendingIntent?> = _pendingDeleteIntent.asStateFlow()
+
+    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
+
+    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
+     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
+    private var pendingHidePrivateUris: List<String> = emptyList()
+
+    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
+     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
+    private var pendingHideCloudLinkIds: List<String> = emptyList()
+
+    /** How many device files that hide could not copy into the vault. Carried to whichever commit
+     *  path lands so the count is reported once the hide is actually done. */
+    private var pendingHideFailures = 0
+
+    private val _multiStripState = MutableStateFlow<MultiStripState>(MultiStripState.Idle)
+    val multiStripState: StateFlow<MultiStripState> = _multiStripState.asStateFlow()
+
+    private val _pendingStripIntent = MutableStateFlow<PendingIntent?>(null)
+    val pendingStripIntent: StateFlow<PendingIntent?> = _pendingStripIntent.asStateFlow()
+
+    private var pendingStripConfig: MetadataStripConfig? = null
+    private var pendingStripUris: List<String> = emptyList()
+    private var pendingStripStripped = 0
+    private var pendingStripSkipped = 0
+    private var pendingStripFailed = 0
+
+    init {
+        // Follows the cached album rows, so an album made or refreshed anywhere shows in the picker
+        // without a visit to the Albums tab.
+        scope.launch {
+            driveRepo.observeAlbumsCached()
+                .catch { Log.w(TAG, "album list stream failed: ${it.message}") }
+                .collect { _albums.value = it }
+        }
+    }
+
+    // ── One-shot results the screen consumes ────────────────────────────────────────────────────
+
+    // ── Favourite ───────────────────────────────────────────────────────────────────────────────
 
     /**
      * Puts the whole selection into the state [favoriteTurnsOn] picks for it: on if any selected photo
@@ -224,15 +287,18 @@ class GalleryItemSelectionController @AssistedInject constructor(
     }
 
     // ── Share ───────────────────────────────────────────────────────────────────────────────────
+
     fun shareSelected() {
         val items = selection.value.toList()
-        if (items.isEmpty()) return
+        if (!shareStarts(items.size, _shareState.value)) return
+        // Claimed before the launch, so a tap landing before the coroutine first runs finds it taken.
+        _shareState.value = SelectionShareState.Working(0, items.size)
         scope.launch {
             val userId = accountManager.getPrimaryUserId().first()
             // Null when strip-on-share is off, so each resolved URI passes through untouched below.
             val stripConfig = currentShareStripConfig(context)
             val uris = ArrayList<Uri>(items.size)
-            for (item in items) {
+            for ((index, item) in items.withIndex()) {
                 runCatching {
                     val resolved = when (item) {
                         is GalleryItem.LocalOnly -> Uri.parse(item.local.uri)
@@ -241,7 +307,7 @@ class GalleryItemSelectionController @AssistedInject constructor(
                             val uid = userId ?: error("Not signed in")
                             val file = driveRepo.downloadFullResPhoto(uid, item.cloud)
                             FileProvider.getUriForFile(
-                                context, "${context.packageName}.share.fileprovider", file,
+                                context, "${context.packageName}.share.fileprovider", file.storedFile,
                             ).also {
                                 ShareFileProvider.putDisplayName(it, item.cloud.displayName)
                             }
@@ -251,6 +317,7 @@ class GalleryItemSelectionController @AssistedInject constructor(
                     stripForShareOrOriginal(context, resolved, mime, name, stripConfig)
                 }.onSuccess { uris.add(it) }
                     .onFailure { Log.w(TAG, "share resolve failed: ${it.message}") }
+                _shareState.value = SelectionShareState.Working(index + 1, items.size)
             }
             if (uris.isNotEmpty()) {
                 val mime = ShareIntentBuilder.shareableMime(items)
@@ -260,18 +327,35 @@ class GalleryItemSelectionController @AssistedInject constructor(
             shareOutcome(shared = uris.size, failed = items.size - uris.size).message()
                 ?.let { _actionFailure.tryEmit(it.resolve(context)) }
             selection.clear()
+        }.invokeOnCompletion {
+            // The button is guarded on this state, so it is released however the batch ends: done,
+            // thrown or cancelled. Otherwise Share would stay dead for the rest of the session.
+            _shareState.value = SelectionShareState.Idle
         }
     }
 
+    /** Opens the Send as ZIP choice for the selection; each Drive-only photo is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        if (_shareState.value !is SelectionShareState.Idle) return
+        zipShare.offer(selection.value.map { item -> item.toZipShareItem { cloudShareUri(it) } })
+    }
+
+    private suspend fun cloudShareUri(item: GalleryItem.CloudOnly): Uri {
+        val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+        val file = driveRepo.downloadFullResPhoto(uid, item.cloud)
+        return FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
+    }
+
     // ── Add to album ────────────────────────────────────────────────────────────────────────────
-    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int) -> Unit) {
+    fun addSelectedToAlbum(albumLinkId: String, onResult: (joined: Int, queued: Int, already: Int) -> Unit) {
         val items = selection.value.toList()
-        if (items.isEmpty()) return onResult(0, 0)
+        if (items.isEmpty()) return onResult(0, 0, 0)
         scope.launch {
-            val userId = accountManager.getPrimaryUserId().first() ?: return@launch onResult(0, 0)
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch onResult(0, 0, 0)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
+            if (joined > 0) albumListEvents.notifyChanged()
             selection.clear()
-            onResult(joined, queued)
+            onResult(joined, queued, already)
         }
     }
 
@@ -282,35 +366,41 @@ class GalleryItemSelectionController @AssistedInject constructor(
      */
     fun createAlbumThenAddSelected(
         name: String,
-        onResult: (joined: Int, queued: Int, error: String?) -> Unit,
+        onResult: (joined: Int, queued: Int, already: Int, error: String?) -> Unit,
     ) {
         val trimmed = ProtonPhotosStorage.sanitize(name)
-        if (trimmed.isEmpty()) return onResult(0, 0, context.getString(R.string.albums_name_empty))
+        if (trimmed.isEmpty()) return onResult(0, 0, 0, context.getString(R.string.albums_name_empty))
         val items = selection.value.toList()
-        if (items.isEmpty()) return onResult(0, 0, null)
-        scope.launch {
+        if (items.isEmpty()) return onResult(0, 0, 0, null)
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        scope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first()
-                ?: return@launch onResult(0, 0, context.getString(R.string.viewer_not_signed_in))
+                ?: return@launch onResult(0, 0, 0, context.getString(R.string.viewer_not_signed_in))
             val albumLinkId = try {
                 driveRepo.createDriveAlbum(userId, trimmed).linkId
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                onResult(0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
+                onResult(0, 0, 0, context.getString(R.string.gallery_create_album_failed, e.message ?: ""))
                 return@launch
             }
-            val (joined, queued) = addItemsToAlbum(userId, albumLinkId, items)
+            val (joined, queued, already) = addItemsToAlbum(userId, albumLinkId, items)
             selection.clear()
-            onResult(joined, queued, null)
+            onResult(joined, queued, already, null)
+            // The refresh writes the new album into the cached list the picker and the Albums page
+            // read, so both show it at once; the notice makes the open Albums page reload too.
+            runCatching { driveRepo.loadAlbums(userId) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            albumListEvents.notifyChanged()
         }
     }
 
     /** The one add body both album routes share: cloud-backed photos join now, device-only ones are
-     *  queued to upload and join after. Returns (joined now, queued for after). */
+     *  queued to upload and join after. Returns (joined now, queued for after, already in the album). */
     private suspend fun addItemsToAlbum(
         userId: UserId,
         albumLinkId: String,
         items: List<GalleryItem>,
-    ): Pair<Int, Int> {
+    ): Triple<Int, Int, Int> {
         val cloudLinkIds = items.mapNotNull { item ->
             when (item) {
                 is GalleryItem.Synced    -> item.cloud.linkId
@@ -319,10 +409,13 @@ class GalleryItemSelectionController @AssistedInject constructor(
             }
         }
         val localUris = items.mapNotNull { (it as? GalleryItem.LocalOnly)?.local?.uri }
-        val joined = if (cloudLinkIds.isNotEmpty()) {
+        val cloud = if (cloudLinkIds.isNotEmpty()) {
             val outcome = try {
                 val result = driveRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                addToAlbumOutcome(cloudLinkIds.size, result.succeededLinkIds.size, result.failedLinkIds.size, threw = false)
+                addToAlbumOutcome(
+                    cloudLinkIds.size, result.newlyAdded, result.failedLinkIds.size, threw = false,
+                    already = result.alreadyLinkIds.size,
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -334,12 +427,12 @@ class GalleryItemSelectionController @AssistedInject constructor(
                     context.resources.getQuantityString(R.plurals.viewer_add_photos_failed, outcome.failed, outcome.failed),
                 )
             }
-            outcome.added
-        } else 0
+            outcome
+        } else AddToAlbumOutcome(added = 0, failed = 0)
         val queued = if (localUris.isNotEmpty()) {
             forceUploadLocalUris.queueForAlbum(userId, albumLinkId, localUris)
         } else 0
-        return joined to queued
+        return Triple(cloud.added, queued, cloud.already)
     }
 
     // ── Back up (upload the not-yet-backed-up local items) ──────────────────────────────────────
@@ -355,46 +448,26 @@ class GalleryItemSelectionController @AssistedInject constructor(
     }
 
     // ── Download (cloud items to DCIM/Camera, cloud-album photos into their album folder) ───────
+    // The batch runs on [GalleryDownloads], not on [scope]: leaving the screen right after the tap
+    // clears this controller with its ViewModel, and the photos must still reach the device.
     fun downloadSelected(onResult: (succeeded: Int, failed: Int) -> Unit) {
         val items = selection.value.toList()
         if (items.isEmpty()) return
-        var job: kotlinx.coroutines.Job? = null
-        job = scope.launch {
-            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            // One thumbnail URI per selected photo so the Activity screen lists them individually.
-            val thumbUris = items.map { thumbUriFor(it) }
-            val transferId = transferCenter.start(
-                TransferCenter.Kind.DOWNLOAD, items.size, items = thumbUris,
-                onCancel = { job?.cancel() },
-            )
-            _downloadStarted.tryEmit(items.size)
-            val memberships: Map<String, String> = runCatching { driveRepo.getAlbumMemberships(userId) }
-                .getOrElse { emptyMap() }
-                .mapValues { (_, name) -> ProtonPhotosStorage.sanitize(name) }
-            val savedUris = java.util.concurrent.ConcurrentLinkedQueue<String>()
-            val result = try {
-                downloadPhotos.downloadGalleryItems(
-                    userId, items,
-                    folderName = "",
-                    folderByLinkId = memberships,
-                    onSaved = { savedUris.add(it) },
-                ) { progress -> transferCenter.progress(transferId, progress.done) }
-            } finally {
-                transferCenter.finish(transferId)
-            }
-            transferCenter.log(TransferCenter.Kind.DOWNLOAD, result.done - result.failed, uris = savedUris.toList())
+        val batch = downloads.saveToDevice(items)
+        _downloadStarted.tryEmit(items.size)
+        scope.launch {
+            val outcome = batch.await()
             selection.clear()
-            onResult(result.done - result.failed, result.failed)
+            when (outcome) {
+                is GalleryDownloads.Outcome.Finished -> outcome.progress.let { r ->
+                    // Every photo cancelled one by one: nothing was downloaded, so no "0 downloaded" message.
+                    if (r.done > 0 || r.cancelled == 0) onResult(r.done - r.failed, r.failed)
+                }
+                is GalleryDownloads.Outcome.Failed -> onResult(0, items.count { it is GalleryItem.CloudOnly })
+                // Stopped from the Activity screen or by a sign-out, or nobody signed in: nothing to report.
+                GalleryDownloads.Outcome.NotSignedIn, null -> Unit
+            }
         }
-    }
-
-    /** Thumbnail URI for one gallery item: the on-device file for local/synced photos, the cached
-     *  cloud thumbnail (which may not exist yet) for cloud-only ones. */
-    private fun thumbUriFor(item: GalleryItem): String = when (item) {
-        is GalleryItem.LocalOnly -> item.local.uri
-        is GalleryItem.Synced -> item.local.uri
-        is GalleryItem.CloudOnly ->
-            "file://" + java.io.File(context.cacheDir, "thumbnails/thumb_${item.cloud.linkId}.jpg").absolutePath
     }
 
     // ── Make available offline (toggle for the cloud-only items) ────────────────────────────────
@@ -419,70 +492,16 @@ class GalleryItemSelectionController @AssistedInject constructor(
         }
 
         val toPin = cloudItems.filter { it.cloud.linkId !in pinned }
-        val linkIds = toPin.map { it.cloud.linkId }
+        // The pins download on [GalleryDownloads], so leaving the screen does not strand them.
+        val pinning = downloads.pinOffline(toPin.map { it.cloud })
+        selection.clear()
         scope.launch {
-            // Optimistic pin so the badges light up before any byte lands; failures below revert.
-            context.settingsDataStore.edit { prefs ->
-                val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                prefs[SettingsKeys.OFFLINE_PIN_IDS] = current + linkIds
-            }
-            selection.clear()
-            val userId = accountManager.getPrimaryUserId().first()
-            var succeeded = 0
-            val failedLinkIds = mutableListOf<String>()
-            val savedPaths = mutableListOf<String>()
-            val transferId = transferCenter.start(TransferCenter.Kind.OFFLINE, toPin.size)
-            try {
-                for (item in toPin) {
-                    val linkId = item.cloud.linkId
-                    try {
-                        val uid = userId ?: error("Not signed in")
-                        val file = driveRepo.downloadFullResPhoto(uid, item.cloud)
-                        val stored = offlineStore.store(linkId, file)
-                        savedPaths += "file://${stored.absolutePath}"
-                        succeeded++
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        Log.w(TAG, "offline pin failed: ${e.message}")
-                        failedLinkIds += linkId
-                    }
-                    transferCenter.progress(transferId, succeeded + failedLinkIds.size)
-                }
-            } finally {
-                transferCenter.finish(transferId)
-            }
-            if (failedLinkIds.isNotEmpty()) {
-                context.settingsDataStore.edit { prefs ->
-                    val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                    prefs[SettingsKeys.OFFLINE_PIN_IDS] = current - failedLinkIds.toSet()
-                }
-                failedLinkIds.forEach { offlineStore.delete(it) }
-            }
-            transferCenter.log(TransferCenter.Kind.OFFLINE, succeeded, uris = savedPaths)
-            _offlineBatchResult.emit(succeeded)
+            val result = pinning.awaitUnlessStopped() ?: return@launch
+            _offlineBatchResult.emit(result.pinned)
         }
     }
 
     // ── Delete / hide + system-trash permission handshake ───────────────────────────────────────
-    private val _isDeleting = MutableStateFlow(false)
-    val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
-
-    private val _pendingDeleteIntent = MutableStateFlow<PendingIntent?>(null)
-    val pendingDeleteIntent: StateFlow<PendingIntent?> = _pendingDeleteIntent.asStateFlow()
-
-    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
-
-    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
-     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
-    private var pendingHidePrivateUris: List<String> = emptyList()
-
-    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
-     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
-    private var pendingHideCloudLinkIds: List<String> = emptyList()
-
-    /** How many device files that hide could not copy into the vault. Carried to whichever commit
-     *  path lands so the count is reported once the hide is actually done. */
-    private var pendingHideFailures = 0
 
     /**
      * The two halves the current selection's hide would act on, for the confirmation that fronts it.
@@ -507,8 +526,12 @@ class GalleryItemSelectionController @AssistedInject constructor(
                     is DeletePhotoUseCase.Result.Success -> {
                         // No system-trash dialog was needed, so device copies were untouched or removed
                         // permanently (pre-R): only a cloud trash is reversible, localRecoverable = false.
-                        buildDeleteUndoAction(items, freeUpSpace, deleteFromCloud, hide = false, localRecoverable = false)
+                        buildDeleteUndoAction(
+                            result.landed(items), result.ranFreeUpSpace ?: freeUpSpace, result.ranDeleteFromCloud ?: deleteFromCloud,
+                            hide = false, localRecoverable = false,
+                        )
                             ?.let { undoController.offer(it) }
+                        reportKeptOnDevice(result)
                         selection.clear()
                     }
                     is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
@@ -585,6 +608,7 @@ class GalleryItemSelectionController @AssistedInject constructor(
                     val sourceFolder = hiddenStorage.sourceFolderFor(local.uri, local.bucketName)
                     val privateUri = hiddenStorage.store(
                         local.uri, local.displayName, local.mimeType, captureTimeMs = target.captureTimeMs,
+                        sourceFolder = sourceFolder, cloudLinkId = target.cloudLinkId,
                     )
                     if (privateUri != null) {
                         collected += HiddenVaultJournal.Entry(
@@ -691,70 +715,83 @@ class GalleryItemSelectionController @AssistedInject constructor(
         scope.launch {
             if (pending != null) {
                 // A local (device) delete/hide finishes without an account; the use case guards its
-                // own cloud branch. run {} instead of an if-null so a guest's confirmed action commits.
+                // own cloud branch, so a guest's confirmed action commits.
                 val userId = accountManager.getPrimaryUserId().first()
-                run {
-                    // The refusal comes back as an answer rather than an exception, so it was
-                    // being dropped: the device file had gone, the Drive copy had not, and the
-                    // screen said nothing at all. The timeline surface already reports this.
-                    val cloudResult = deletePhotoUseCase.completeAfterPermissionGranted(
-                        userId = userId,
-                        cloudLinkIds = pending.cloudLinkIds,
-                        items = pending.itemsBeingDeleted,
-                        freeUpSpace = pending.freeUpSpace,
-                        hide = pending.hide,
-                    )
-                    if (cloudResult is DeletePhotoUseCase.Result.CloudDeleteFailed) {
-                        _actionFailure.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
-                    }
-                    // Snapshot both halves of the hide before commit clears them, then offer Undo for
-                    // whichever reversible action landed.
-                    val hideUris = pendingHidePrivateUris
-                    val hideCloudIds = pendingHideCloudLinkIds
-                    pendingHideCloudLinkIds = emptyList()
-                    if (pending.hide) {
-                        commitPendingHide()
-                        reportHideFailures()
-                    }
-                    val undo: UndoAction? = when {
-                        pending.hide && hideUris.isNotEmpty() -> buildHideUndoAction(hideUris, hideCloudIds)
-                        !pending.hide ->
-                            // The system trash keeps the local files for ~30 days, so a confirmed delete
-                            // (cloud and/or device) is reversible: localRecoverable = true.
-                            buildDeleteUndoAction(
-                                pending.itemsBeingDeleted,
-                                pending.freeUpSpace,
-                                deleteFromCloud = pending.cloudLinkIds.isNotEmpty(),
-                                hide = false,
-                                localRecoverable = true,
-                            )
-                        else -> null
-                    }
-                    if (undo != null) undoController.offer(undo)
+                // The refusal comes back as an answer rather than an exception, so it was
+                // being dropped: the device file had gone, the Drive copy had not, and the
+                // screen said nothing at all. The timeline surface already reports this.
+                val cloudResult = deletePhotoUseCase.completeAfterPermissionGranted(userId, pending)
+                if (cloudResult is DeletePhotoUseCase.Result.NeedsMediaWritePermission) {
+                    // The next chunk of a delete too large for one request, launched like the first.
+                    pendingPermissionResult = cloudResult
+                    _pendingDeleteIntent.value = cloudResult.pendingIntent
+                    return@launch
                 }
+                if (cloudResult is DeletePhotoUseCase.Result.CloudDeleteFailed) {
+                    _actionFailure.tryEmit(context.getString(R.string.viewer_delete_drive_failed))
+                }
+                if (cloudResult is DeletePhotoUseCase.Result.Success && !pending.hide) reportKeptOnDevice(cloudResult)
+                finishConfirmedDelete(pending, pending.confirmedItems)
             }
             selection.clear()
         }
     }
 
+    /** Settle a delete or hide whose system dialog was confirmed, for the [carriedOut] items it took. */
+    private suspend fun finishConfirmedDelete(
+        pending: DeletePhotoUseCase.Result.NeedsMediaWritePermission,
+        carriedOut: List<GalleryItem>,
+    ) {
+        // Snapshot both halves of the hide before commit clears them, then offer Undo for
+        // whichever reversible action landed. The commit returns any photo whose original is
+        // still on the device to view.
+        val hideUris = pendingHidePrivateUris
+        val hideCloudIds = pendingHideCloudLinkIds
+        pendingHideCloudLinkIds = emptyList()
+        if (pending.hide) {
+            commitPendingHide()
+            reportHideFailures()
+        }
+        val undo: UndoAction? = when {
+            pending.hide && hideUris.isNotEmpty() -> buildHideUndoAction(hideUris, hideCloudIds)
+            !pending.hide ->
+                // The system trash keeps the local files for ~30 days, so a confirmed delete
+                // (cloud and/or device) is reversible: localRecoverable = true.
+                buildDeleteUndoAction(
+                    carriedOut,
+                    pending.freeUpSpace,
+                    deleteFromCloud = pending.deleteFromCloud,
+                    hide = false,
+                    localRecoverable = true,
+                )
+            else -> null
+        }
+        if (undo != null) undoController.offer(undo)
+    }
+
+    /** Say so when a delete left device files in place, which only Android 10 and older do. */
+    private fun reportKeptOnDevice(result: DeletePhotoUseCase.Result.Success) {
+        if (result.keptOnDevice.isEmpty()) return
+        _actionFailure.tryEmit(context.getString(R.string.album_delete_photos_failed))
+    }
+
+    /** A later chunk of a large delete declined leaves the chunks before it carried out, so those
+     *  finish as a landed delete; otherwise nothing happened and a pending hide rolls back. */
     fun clearPendingDeleteIntent() {
+        val pending = pendingPermissionResult
         pendingPermissionResult = null
         _pendingDeleteIntent.value = null
+        if (pending != null && pending.done.isNotEmpty()) {
+            scope.launch {
+                finishConfirmedDelete(pending, pending.done)
+                selection.clear()
+            }
+            return
+        }
         rollbackPendingHide()
     }
 
     // ── Batch EXIF strip (+ Android 11+ write-permission handshake) ─────────────────────────────
-    private val _multiStripState = MutableStateFlow<MultiStripState>(MultiStripState.Idle)
-    val multiStripState: StateFlow<MultiStripState> = _multiStripState.asStateFlow()
-
-    private val _pendingStripIntent = MutableStateFlow<PendingIntent?>(null)
-    val pendingStripIntent: StateFlow<PendingIntent?> = _pendingStripIntent.asStateFlow()
-
-    private var pendingStripConfig: MetadataStripConfig? = null
-    private var pendingStripUris: List<String> = emptyList()
-    private var pendingStripStripped = 0
-    private var pendingStripSkipped = 0
-    private var pendingStripFailed = 0
 
     /** [config] comes straight from the multi-select picker, so this manual strip is independent of
      *  the upload-strip settings. An empty config never reaches here (the picker's confirm is gated on

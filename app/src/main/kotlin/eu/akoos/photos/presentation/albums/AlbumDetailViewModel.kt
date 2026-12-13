@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.presentation.albums
 
+import eu.akoos.photos.util.safeFileId
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -71,11 +72,13 @@ import eu.akoos.photos.data.hidden.HiddenVaultJournal
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.currentShareStripConfig
 import eu.akoos.photos.data.preferences.settingsDataStore
+import eu.akoos.photos.data.db.dao.SyncStateLite
+import eu.akoos.photos.data.repository.SyncStateSnapshot
 import eu.akoos.photos.data.repository.drive.AlbumSharingService
 import eu.akoos.photos.presentation.common.FavoriteActionState
 import eu.akoos.photos.presentation.common.FavoriteWriter
+import eu.akoos.photos.presentation.common.awaitUnlessStopped
 import eu.akoos.photos.presentation.common.buildDeleteUndoAction
-import eu.akoos.photos.presentation.gallery.toPersonUi
 import eu.akoos.photos.presentation.common.buildHideUndoAction
 import eu.akoos.photos.presentation.common.favoriteTurnsOnForCloudPhotos
 import eu.akoos.photos.presentation.common.message
@@ -89,7 +92,8 @@ import eu.akoos.photos.domain.entity.ShareInvitation
 import eu.akoos.photos.domain.entity.ShareMember
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
-import eu.akoos.photos.domain.repository.SyncStateRepository
+import eu.akoos.photos.domain.usecase.LinkSides
+import eu.akoos.photos.domain.usecase.syncedRowsShownAsOne
 import eu.akoos.photos.util.friendlyNetworkError
 import eu.akoos.photos.util.retryOnDbTear
 import eu.akoos.photos.util.stripForShareOrOriginal
@@ -102,6 +106,24 @@ import javax.inject.Inject
  *  cannot succeed at all: that one would otherwise leave the grid on its skeleton with nothing
  *  said. */
 private const val PHOTO_OBSERVE_MAX_RETRIES = 5L
+
+/**
+ * Cloud linkId to device uri for every SYNCED row with a linkId. Only a SYNCED row stands for a file on
+ * the device: a CLOUD_ONLY row can keep the stale uri of a freed-up file. A row resting on a name counts
+ * only while [syncedRowsShownAsOne] shows its file and photo as one on the merge's own [sides], the
+ * check the gallery's pairing makes, so an album never treats as on the device a photo the gallery
+ * shows apart. The album's [members] stand in for a Drive photo the stream does not list. Where two
+ * rows share a linkId, the later row's uri stands.
+ */
+internal fun albumLocalUrisByLinkId(
+    rows: List<SyncStateLite>,
+    sides: LinkSides,
+    members: List<CloudPhoto>,
+): Map<String, String> {
+    val shown = syncedRowsShownAsOne(rows, sides, members)
+    return rows.filter { it.status == SyncStatus.SYNCED && it.cloudFileId != null && shown(it) }
+        .associate { it.cloudFileId!! to it.localUri }
+}
 
 /** Summary of a bulk invite-by-email batch. [failures] is the raw error message per failed email. */
 data class InviteBatchResult(
@@ -147,13 +169,50 @@ sealed class AlbumShareState {
 }
 
 /** Which foreground bulk action is in flight, so the blocking drawer can label it correctly —
- *  delete, remove-from-album, move-to-album and hide all raise [AlbumDetailUiState.isDeletingPhotos]. */
-enum class AlbumBusyOp { None, Deleting, Removing, Moving, Hiding }
+ *  delete, remove-from-album, move-to-album, add-to-album and hide all raise [AlbumDetailUiState.isDeletingPhotos]. */
+enum class AlbumBusyOp { None, Deleting, Removing, Moving, Adding, Hiding }
+
+/** The ids to take out of the source album once the target accepted [addedIds]: all of them for a move,
+ *  none for an add that keeps the photos in both albums. */
+internal fun idsToDropFromSource(removeFromSource: Boolean, addedIds: List<String>): List<String> =
+    if (removeFromSource) addedIds else emptyList()
+
+/** Numbers each pull-to-refresh so an older, overlapped one cannot clear the indicator of a newer one. */
+internal class PullRefreshTracker {
+    private var latest = 0
+
+    fun begin(): Int = ++latest
+
+    fun isLatest(ticket: Int): Boolean = ticket == latest
+}
+
+/** Every photo one album screen has listed, kept across reloads so an undone delete still refreshes it. */
+internal class SeenAlbumMembers {
+    private var albumLinkId: String? = null
+    private val seen = HashSet<String>()
+
+    @Synchronized
+    fun startAlbum(albumLinkId: String) {
+        if (albumLinkId == this.albumLinkId) return
+        this.albumLinkId = albumLinkId
+        seen.clear()
+    }
+
+    @Synchronized
+    fun add(linkIds: Collection<String>) {
+        seen += linkIds
+    }
+
+    @Synchronized
+    fun containsAny(linkIds: Collection<String>): Boolean = linkIds.any { it in seen }
+}
 
 data class AlbumDetailUiState(
     val albumName: String = "",
     val albumLinkId: String = "",
     val isLoading: Boolean = true,
+    /** True only while a user pull-to-refresh is running; background reloads never set it. */
+    val isRefreshing: Boolean = false,
     val photos: List<CloudPhoto> = emptyList(),
     val error: String? = null,
     val selectedPhotos: Set<String> = emptySet(),
@@ -229,8 +288,23 @@ data class AlbumDetailUiState(
     /** True while this album's photos are kept out of the main feed. About the photos alone, which
      *  [hideAlbumDone]'s action is not: that one takes the album out of every list. */
     val isHiddenFromTimeline: Boolean = false,
+    /** True while this album's card is off the Albums grid, which the drawer's row turns into its way back. */
+    val isExcludedFromGrid: Boolean = false,
+    /** Set true once the album is deleted from Drive, so the screen pops back off an album that is gone.
+     *  Same contract as [leaveAlbumDone]: the ViewModel never navigates on its own. */
+    val deleteAlbumDone: Boolean = false,
+    /** True after the server refused a plain delete because the album holds the only copy of some
+     *  photos: the screen asks whether to delete those photos too. */
+    val deleteWouldLosePhotos: Boolean = false,
     /** True when this is a shared-with-me album the sharer granted edit rights on. */
     val sharedAlbumIsEditable: Boolean = false,
+    /** Photos queued to upload and then join this album, counted from the upload queue. Falls as each
+     *  one lands; zero when nothing is on its way or no account is signed in. */
+    val pendingJoinCount: Int = 0,
+    /** How this album lists its photos. */
+    val photoSortMode: AlbumPhotoSortMode = AlbumPhotoSortMode.Default,
+    /** True once the album has a hand-made order, so picking Custom shows it rather than opening arrange mode. */
+    val hasArrangement: Boolean = false,
 ) {
     val isSelectionMode: Boolean get() = selectedPhotos.isNotEmpty()
     val selectedCount: Int get() = selectedPhotos.size
@@ -251,13 +325,14 @@ data class SaveToLibraryResult(
     val totalRequested: Int,
 )
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AlbumDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val accountManager: AccountManager,
     private val driveRepo: DrivePhotoRepository,
     private val albumSharingService: AlbumSharingService,
-    private val syncStateRepo: SyncStateRepository,
+    private val syncStateSnapshot: SyncStateSnapshot,
     private val getUser: GetUser,
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     private val albumListEvents: eu.akoos.photos.util.AlbumListEventBus,
@@ -265,14 +340,16 @@ class AlbumDetailViewModel @Inject constructor(
     private val getGalleryItems: eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase,
     private val publicLink: eu.akoos.photos.presentation.common.PublicLinkController,
     private val offlineStore: eu.akoos.photos.data.offline.OfflineStorageManager,
-    private val transferCenter: eu.akoos.photos.data.transfer.TransferCenter,
+    private val galleryDownloads: eu.akoos.photos.presentation.common.GalleryDownloads,
     private val undoController: eu.akoos.photos.presentation.common.UndoController,
     private val hiddenStorage: HiddenStorageManager,
     private val hiddenVaultJournal: HiddenVaultJournal,
     private val favoriteWriter: FavoriteWriter,
-    private val observePeopleUseCase: eu.akoos.photos.domain.usecase.ObservePeopleUseCase,
-    private val addPhotosToPersonUseCase: eu.akoos.photos.domain.usecase.AddPhotosToPersonUseCase,
     private val resolveCoverGifUseCase: eu.akoos.photos.domain.usecase.ResolveCoverGifUseCase,
+    private val uploadAlbumTargetDao: eu.akoos.photos.data.db.dao.UploadAlbumTargetDao,
+    private val albumOrder: eu.akoos.photos.data.albumorder.AlbumOrderRepository,
+    private val membershipDao: eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao,
+    private val sharedBackup: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AlbumDetailUiState())
@@ -281,6 +358,13 @@ class AlbumDetailViewModel @Inject constructor(
     /** One-shot system-share intents emitted to the screen, which launches the chooser. */
     private val _shareIntent = MutableSharedFlow<Intent>(replay = 0, extraBufferCapacity = 1)
     val shareIntent: SharedFlow<Intent> = _shareIntent.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { msg -> _uiState.update { it.copy(error = msg) } },
+        onStarted = { _uiState.update { it.copy(selectedPhotos = emptySet()) } },
+        extraHiddenLinkIds = { driveRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
 
     /** One-shot offline pin/un-pin outcome: a positive count was pinned, a negative count removed. */
     private val _offlineResult = MutableSharedFlow<Int>(replay = 0, extraBufferCapacity = 1)
@@ -314,11 +398,27 @@ class AlbumDetailViewModel @Inject constructor(
     /** Cached primary userId — same rationale as GalleryViewModel.primaryUserId. */
     @Volatile private var primaryUserId: me.proton.core.domain.entity.UserId? = null
 
-    /** Direction this album lists its members in, from the one global preference every album shares
-     *  (#85). Every place that builds the member list reads it: the list is rebuilt from a cache
-     *  read, a server list and a DB observe, and a direction applied to only some of them would be
+    /** The order this album lists its members in: its mode and, for a custom one, the hand-made
+     *  order. Every place that builds the member list reads it: the list is rebuilt from a cache
+     *  read, a server list and a DB observe, and an order applied to only some of them would be
      *  undone by the next paint. */
-    private val photoSortMode = MutableStateFlow(AlbumPhotoSortMode.Default)
+    private data class PhotoOrder(
+        val mode: AlbumPhotoSortMode = AlbumPhotoSortMode.Default,
+        val arrangement: List<String> = emptyList(),
+    )
+
+    private val photoOrder = MutableStateFlow(PhotoOrder())
+
+    private fun ordered(photos: List<CloudPhoto>, twins: Map<String, eu.akoos.photos.domain.entity.LocalMediaItem>): List<CloudPhoto> =
+        photoOrder.value.let { AlbumPhotoItems.ordered(photos, twins, it.mode, it.arrangement) }
+
+    /** The arrange mode in progress, or null outside it. Held here so a rotation keeps the moves made so far. */
+    private val _arrange = MutableStateFlow<eu.akoos.photos.presentation.common.ArrangeSession?>(null)
+    val arrange: StateFlow<eu.akoos.photos.presentation.common.ArrangeSession?> = _arrange.asStateFlow()
+
+    /** Fires once each time an arrangement is saved, for the confirmation snackbar. */
+    private val _arrangeSaved = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
+    val arrangeSaved: SharedFlow<Unit> = _arrangeSaved.asSharedFlow()
 
     /** One run of the device-twin lookup: the member list it ran over, the twins it paired, and the
      *  order those twins imply. [source] is kept so the result can be discarded if the member list
@@ -350,19 +450,66 @@ class AlbumDetailViewModel @Inject constructor(
         return resolveCoverGifUseCase.resolve(userId, coverLinkId)
     }
 
+    // Cancelled on each new load() call so stale DB observers don't linger.
+    private var albumJob: Job? = null
+
+    // The DB-observe job from load() and the linkIds it is collecting. Promoted to fields so a
+    // remove can re-bind the observe to the surviving ids: observePhotosByLinkIds keeps returning a
+    // removed photo (only its album membership row is deleted; the photo_listing row remains), which
+    // would otherwise fight the optimistic filter and make the removed tiles flicker.
+    private var observeJob: Job? = null
+    private var observedLinkIds: List<String> = emptyList()
+    private val seenMembers = SeenAlbumMembers()
+
+    // True only for the duration of a local remove so the albumListEvents collector skips a racing
+    // full reload while we re-bind the observe to the surviving ids. Cleared in a finally so a later
+    // external change (gallery "Add to album", a cover-set) still refreshes this album.
+    private var suppressSelfRefresh = false
+
+    private val pullRefresh = PullRefreshTracker()
+
+    /** Whether on-device face recognition is on (the AI master and the face switch), which offers Add to
+     *  person on the album selection, the same gate the timeline and Search use. Off until the switches
+     *  resolve, so the action never flashes in. */
+    val faceEnabled: StateFlow<Boolean> = context.settingsDataStore.data
+        .map { it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.FACE_ENABLED] == true }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Deferred cloud-delete work + context, held while the system trash dialog is up. */
+    private var pendingPermissionResult: eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
+    private var pendingDeleteLinkIds: List<String> = emptyList()
+    private var pendingDeleteFromCloud: Boolean = false
+
+    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
+     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
+    private var pendingHidePrivateUris: List<String> = emptyList()
+
+    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
+     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
+    private var pendingHideCloudLinkIds: List<String> = emptyList()
+
+    /** How many device files that hide could not copy into the vault. Carried to whichever commit
+     *  path lands so the count is reported once the hide is actually done. */
+    private var pendingHideFailures = 0
+
+    val publicLinkState: StateFlow<PublicLinkState> = publicLink.state
+
     init {
         viewModelScope.launch { accountManager.getPrimaryUserId().collect { primaryUserId = it } }
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            syncStateRepo.observeAll(userId)
+            // With the merge's own sides, so a row resting on a name is weighed by the gallery's own
+            // check; the members stand in for a photo the stream does not list.
+            combine(
+                syncStateSnapshot.observe(userId),
+                getGalleryItems.linkSides(userId),
+                _uiState.map { it.photos }.distinctUntilChanged(),
+            ) { sync, sides, members -> albumLocalUrisByLinkId(sync.rows, sides, members) }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
                 .retryOnDbTear("AlbumDetailSync")
-                .collect { states ->
-                // Only SYNCED rows = on-device. CLOUD_ONLY rows can keep a stale localUri (freed-up space).
-                val map = states
-                    .filter { it.status == SyncStatus.SYNCED && it.cloudFileId != null }
-                    .associate { it.cloudFileId!! to it.localUri }
-                _uiState.update { it.copy(localUriByLinkId = map) }
-            }
+                .collect { map -> _uiState.update { it.copy(localUriByLinkId = map) } }
         }
         // Device files for this album's members, taken from the same merged library every other
         // surface reads. The merge is the @Singleton GetGalleryItemsUseCase, so this adds no second
@@ -376,12 +523,12 @@ class AlbumDetailViewModel @Inject constructor(
                 // Re-reads only when the member list itself changes: a selection toggle or a progress
                 // tick copies the same list reference through, which this drops.
                 _uiState.map { it.photos }.distinctUntilChanged(),
-                // In the pass rather than read from the field, so a direction change mid-flight can
+                // In the pass rather than read from the field, so an order change mid-flight can
                 // never be overwritten by an order this pass computed before it.
-                photoSortMode,
-            ) { library, photos, mode ->
+                photoOrder,
+            ) { library, photos, order ->
                 val twins = AlbumPhotoItems.twinsFor(photos, library)
-                TwinPass(photos, twins, AlbumPhotoItems.ordered(photos, twins, mode))
+                TwinPass(photos, twins, AlbumPhotoItems.ordered(photos, twins, order.mode, order.arrangement))
             }
                 // A cold listing re-emits the merged library several times a second; an unchanged
                 // pass must not repaint the grid, so it never reaches the state at all.
@@ -401,17 +548,32 @@ class AlbumDetailViewModel @Inject constructor(
                     }
                 }
         }
-        // Newest-first or oldest-first, from the one global preference. Re-orders what is already on
-        // screen so the choice lands immediately instead of waiting for a reload, and holds the value
-        // the cache read, the server list and the DB observe each sort by.
+        // Newest first, oldest first or the hand-made order, this album's own choice, kept in the
+        // album-order store (which other devices write into too) over the older per-album setting.
+        // Re-orders what is already on screen so the choice lands immediately instead of waiting for
+        // a reload, and holds the value the cache read, the server list and the DB observe each sort by.
         viewModelScope.launch {
-            context.settingsDataStore.data
-                .map { AlbumPhotoSortMode.fromOrdinal(it[SettingsKeys.ALBUM_PHOTO_SORT_MODE]) }
+            val albumLinkIds = _uiState.map { it.albumLinkId }.distinctUntilChanged()
+            val stored = combine(albumLinkIds, accountManager.getPrimaryUserId()) { linkId, userId -> linkId to userId }
                 .distinctUntilChanged()
-                .collect { mode ->
-                    photoSortMode.value = mode
+                .flatMapLatest { (linkId, userId) ->
+                    if (linkId.isEmpty() || userId == null) flowOf(eu.akoos.photos.data.albumorder.StoredAlbumOrder())
+                    else albumOrder.observe(userId.id, linkId)
+                        .catch { emit(eu.akoos.photos.data.albumorder.StoredAlbumOrder()) }
+                }
+            combine(albumLinkIds, context.settingsDataStore.data, stored) { linkId, prefs, order ->
+                val mode = AlbumPhotoSortMode.fromWord(order.mode) ?: PhotoViewChoices.from(prefs).sortOfAlbum(linkId)
+                PhotoOrder(mode, order.arrangement)
+            }
+                .distinctUntilChanged()
+                .collect { order ->
+                    photoOrder.value = order
                     _uiState.update {
-                        it.copy(photos = AlbumPhotoItems.ordered(it.photos, it.localItemByLinkId, mode))
+                        it.copy(
+                            photos = AlbumPhotoItems.ordered(it.photos, it.localItemByLinkId, order.mode, order.arrangement),
+                            photoSortMode = order.mode,
+                            hasArrangement = order.arrangement.isNotEmpty(),
+                        )
                     }
                 }
         }
@@ -429,12 +591,29 @@ class AlbumDetailViewModel @Inject constructor(
             combine(
                 _uiState.map { it.albumLinkId }.distinctUntilChanged(),
                 context.settingsDataStore.data
-                    .map { it[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] ?: emptySet() }
+                    .map {
+                        AlbumTimelineHide.Stored(
+                            it[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] ?: emptySet(),
+                            it[SettingsKeys.HIDE_PHOTOS_IN_ALBUMS] == true,
+                        )
+                    }
                     .distinctUntilChanged(),
-            ) { linkId, excluded -> AlbumTimelineHide.isExcluded(excluded, linkId) }
+            ) { linkId, stored -> AlbumTimelineHide.isExcluded(stored.excludedAlbumIds, linkId, stored.hideAll) }
                 .distinctUntilChanged()
                 .catch { emit(false) }
                 .collect { excluded -> _uiState.update { it.copy(isHiddenFromTimeline = excluded) } }
+        }
+        // The same for the album's card on the Albums grid, which the drawer's exclude row ticks.
+        viewModelScope.launch {
+            combine(
+                _uiState.map { it.albumLinkId }.distinctUntilChanged(),
+                context.settingsDataStore.data
+                    .map { it[SettingsKeys.ALBUMS_GRID_EXCLUDED] ?: emptySet() }
+                    .distinctUntilChanged(),
+            ) { linkId, excluded -> AlbumsGridExclusion.isAlbumExcluded(excluded, linkId) }
+                .distinctUntilChanged()
+                .catch { emit(false) }
+                .collect { excluded -> _uiState.update { it.copy(isExcludedFromGrid = excluded) } }
         }
         // Resolve the owner email once for the share-sheet "owner" row; failures are silent.
         viewModelScope.launch {
@@ -453,6 +632,14 @@ class AlbumDetailViewModel @Inject constructor(
                 if (_uiState.value.albumLinkId.isNotBlank()) refresh()
             }
         }
+        // Photos still uploading before they join this album, so an album whose members are on their
+        // way says so rather than reading as empty. The upload pass signals each join on the event
+        // above, which refreshes the grid as this count falls.
+        viewModelScope.launch {
+            observePendingJoinCount().collect { count ->
+                _uiState.update { it.copy(pendingJoinCount = count) }
+            }
+        }
         // A removal undone through the shared bar re-adds the photos server-side; refresh so they
         // reappear in this album's grid.
         viewModelScope.launch {
@@ -462,36 +649,24 @@ class AlbumDetailViewModel @Inject constructor(
                         if (action.albumLinkId == _uiState.value.albumLinkId) refresh()
                     // A delete undone elsewhere restores the cloud copy server-side; refresh so a photo
                     // that belongs to this album reappears in the grid. The observe is bound to a fixed
-                    // linkId set, so it would not otherwise repaint.
+                    // linkId set, so it would not otherwise repaint, and a reload after the delete has
+                    // already dropped the photo from that set.
                     is eu.akoos.photos.presentation.common.UndoAction.Delete ->
-                        if (action.cloudLinkIds.any { it in observedLinkIds }) refresh()
+                        if (seenMembers.containsAny(action.cloudLinkIds)) refresh()
                     else -> Unit
                 }
             }
         }
     }
 
-    // Cancelled on each new load() call so stale DB observers don't linger.
-    private var albumJob: Job? = null
-
-    // The DB-observe job from load() and the linkIds it is collecting. Promoted to fields so a
-    // remove can re-bind the observe to the surviving ids — observePhotosByLinkIds keeps returning a
-    // removed photo (only its album membership row is deleted; the photo_listing row remains), which
-    // would otherwise fight the optimistic filter and make the removed tiles flicker.
-    private var observeJob: Job? = null
-    private var observedLinkIds: List<String> = emptyList()
-
-    // True only for the duration of a local remove so the albumListEvents collector skips a racing
-    // full reload while we re-bind the observe to the surviving ids. Cleared in a finally so a later
-    // external change (gallery "Add to album", a cover-set) still refreshes this album.
-    private var suppressSelfRefresh = false
-
     fun load(albumLinkId: String, albumName: String, shareId: String?, sharedByEmail: String? = null, volumeId: String? = null) {
         albumJob?.cancel()
         observeJob?.cancel()
         observedLinkIds = emptyList()
+        seenMembers.startAlbum(albumLinkId)
         _uiState.update { it.copy(
-            isLoading = true, albumName = albumName, albumLinkId = albumLinkId,
+            isLoading = true, albumName = albumNameOnLoad(it.albumLinkId, it.albumName, albumLinkId, albumName),
+            albumLinkId = albumLinkId,
             shareId = shareId, sharedByEmail = sharedByEmail, volumeId = volumeId, error = null,
         ) }
         albumJob = viewModelScope.launch {
@@ -505,6 +680,7 @@ class AlbumDetailViewModel @Inject constructor(
             }
             // Phase 1: instant cache read so re-opening feels free. Pre-migration rows (parentLinkId == null) miss here.
             val cached = runCatching { driveRepo.loadAlbumPhotosCached(albumLinkId) }.getOrNull().orEmpty()
+            seenMembers.add(cached.map { it.linkId })
             if (cached.isNotEmpty()) {
                 // Drop individually-hidden members from the instant cache read too: without this a
                 // hidden cloud photo flashes back into the album until the reactive observe re-filters.
@@ -512,11 +688,7 @@ class AlbumDetailViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
-                        photos = AlbumPhotoItems.ordered(
-                            cached.filterNot { p -> p.linkId in hidden },
-                            state.localItemByLinkId,
-                            photoSortMode.value,
-                        ),
+                        photos = ordered(cached.filterNot { p -> p.linkId in hidden }, state.localItemByLinkId),
                     )
                 }
             }
@@ -560,7 +732,7 @@ class AlbumDetailViewModel @Inject constructor(
                                 isLoading = false,
                                 // Re-ordered here too: the server list is raw-captureTime order, so a
                                 // sub-floor member would jump back to the tail on the final paint.
-                                photos = AlbumPhotoItems.ordered(
+                                photos = ordered(
                                     photos.filterNot { it.linkId in hiddenNow }.map { server ->
                                         val cached = existingById[server.linkId] ?: return@map server
                                         server.copy(
@@ -568,7 +740,6 @@ class AlbumDetailViewModel @Inject constructor(
                                         )
                                     },
                                     state.localItemByLinkId,
-                                    photoSortMode.value,
                                 ),
                             )
                         }
@@ -615,6 +786,7 @@ class AlbumDetailViewModel @Inject constructor(
     private fun startPhotoObserve(linkIds: List<String>) {
         observeJob?.cancel()
         observedLinkIds = linkIds
+        seenMembers.add(linkIds)
         observeJob = viewModelScope.launch {
             // A large album's full-row read can land mid-chunk-upsert (the album load upserts photos
             // in batches while this observe is live) and throw a transient CursorWindow error, so
@@ -646,10 +818,9 @@ class AlbumDetailViewModel @Inject constructor(
                 }
                 .collect { (dbRows, hidden) ->
                 val byId = dbRows.associateBy { it.linkId }
-                val ordered = AlbumPhotoItems.ordered(
+                val ordered = ordered(
                     linkIds.mapNotNull { byId[it] }.filterNot { it.linkId in hidden },
                     _uiState.value.localItemByLinkId,
-                    photoSortMode.value,
                 )
                 _uiState.update { state ->
                     val existingById = state.photos.associateBy { it.linkId }
@@ -675,10 +846,31 @@ class AlbumDetailViewModel @Inject constructor(
         }
     }
 
+    /** The user's pull: [refresh], and the shared backup is brought up to date as well, in the background. */
+    fun pullRefresh() {
+        sharedBackup.refresh()
+        refresh()
+    }
+
+    /** User pull-to-refresh. Only this path drives [AlbumDetailUiState.isRefreshing]; background
+     *  reloads call [load] directly and never show the indicator. */
     fun refresh() {
         val s = _uiState.value
         if (s.albumLinkId.isBlank()) return
+        val ticket = pullRefresh.begin()
+        _uiState.update { it.copy(isRefreshing = true) }
         load(s.albumLinkId, s.albumName, s.shareId, s.sharedByEmail, s.volumeId)
+        val networkPhase = albumJob
+        viewModelScope.launch {
+            try {
+                networkPhase?.join()
+            } finally {
+                // A newer pull owns the indicator now; only the latest one may clear it.
+                if (pullRefresh.isLatest(ticket)) {
+                    _uiState.update { it.copy(isRefreshing = false) }
+                }
+            }
+        }
     }
 
     fun loadInvitations() {
@@ -795,32 +987,68 @@ class AlbumDetailViewModel @Inject constructor(
 
     fun clearSelection() = _uiState.update { it.copy(selectedPhotos = emptySet()) }
 
-    /** People for the "add to person" sheet, resolved to UI tiles from the merged library so a cover
-     *  renders. Only collected while the sheet observes it. */
-    val people: StateFlow<List<eu.akoos.photos.presentation.gallery.PersonUi>> =
-        accountManager.getPrimaryUserId()
-            .flatMapLatest { userId ->
-                if (userId == null) flowOf(emptyList())
-                else observePeopleUseCase(userId, getGalleryItems.invoke(userId))
-                    .map { list -> list.mapNotNull { it.toPersonUi() } }
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Replace the whole selection — used by the drag-select sweep, which sets the swept range each frame. */
+    fun setSelectedPhotos(linkIds: Set<String>) = _uiState.update { it.copy(selectedPhotos = linkIds) }
 
-    /** Attach the selected album photos to a person, mapping each album linkId to the item's stableId
-     *  (a synced photo keys on its local uri, not the linkId) so the membership matches the person's
-     *  keyspace. Survives a rescan; an unnamed person is a no-op inside the use case. */
-    fun addSelectedToPerson(personId: Long) {
-        val st = _uiState.value
-        val keys = st.selectedPhotos.map { linkId -> st.localUriByLinkId[linkId] ?: linkId }
-        if (keys.isEmpty()) return
+    /** Picks how this album lists its photos, for this album alone; stored with its time so it reaches the other devices. */
+    fun setPhotoSortMode(mode: AlbumPhotoSortMode) {
+        val linkId = _uiState.value.albumLinkId
         viewModelScope.launch {
-            addPhotosToPersonUseCase(personId, keys)
-            clearSelection()
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            runCatching { albumOrder.setMode(userId.id, linkId, mode.word) }
         }
     }
 
-    /** Replace the whole selection — used by the drag-select sweep, which sets the swept range each frame. */
-    fun setSelectedPhotos(linkIds: Set<String>) = _uiState.update { it.copy(selectedPhotos = linkIds) }
+    /** Opens arrange mode on the photos as they are shown now. */
+    fun startArrange() {
+        val photos = _uiState.value.photos
+        if (photos.isEmpty()) return
+        _uiState.update { it.copy(selectedPhotos = emptySet()) }
+        _arrange.value = eu.akoos.photos.presentation.common.ArrangeSession(photos.map { it.linkId })
+    }
+
+    fun arrangeToggle(linkId: String) = _arrange.update { it?.toggled(linkId) }
+
+    fun arrangeReorder(order: List<String>) = _arrange.update { it?.reordered(order) }
+
+    fun arrangeMoveToStart() = _arrange.update { it?.movedToStart() }
+
+    fun arrangeMoveToEnd() = _arrange.update { it?.movedToEnd() }
+
+    fun arrangeMoveNextTo(target: String, after: Boolean) = _arrange.update { it?.movedNextTo(target, after) }
+
+    fun cancelArrange() {
+        _arrange.value = null
+    }
+
+    /**
+     * Keeps the arranged order and switches the album to it. A stored photo the session did not show, a hidden one
+     * or one not listed here yet, keeps its slot; one that has left the album is dropped.
+     */
+    fun finishArrange() {
+        val session = _arrange.value ?: return
+        val linkId = _uiState.value.albumLinkId
+        _arrange.value = null
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            val saved = runCatching {
+                val stored = albumOrder.arrangement(userId.id, linkId)
+                val members = membershipDao.getPhotoLinkIds(linkId).toHashSet().takeIf { it.isNotEmpty() }
+                val next = eu.akoos.photos.domain.usecase.PhotoArrangement.forSave(stored, session.order, members)
+                albumOrder.saveCustom(userId.id, linkId, next)
+                next
+            }.getOrNull() ?: return@launch
+            photoOrder.value = PhotoOrder(AlbumPhotoSortMode.Custom, saved)
+            _uiState.update {
+                it.copy(
+                    photos = AlbumPhotoItems.ordered(it.photos, it.localItemByLinkId, AlbumPhotoSortMode.Custom, saved),
+                    photoSortMode = AlbumPhotoSortMode.Custom,
+                    hasArrangement = saved.isNotEmpty(),
+                )
+            }
+            _arrangeSaved.tryEmit(Unit)
+        }
+    }
 
     /**
      * Puts every selected album photo into the state [favoriteTurnsOnForCloudPhotos] picks for it: on
@@ -907,62 +1135,17 @@ class AlbumDetailViewModel @Inject constructor(
             return
         }
 
-        // Pin only the ones not already offline.
+        // Pin only the ones not already offline. The pins download on [GalleryDownloads], so
+        // leaving the album while they run neither drops them nor leaves them half-pinned.
         val toPin = selected.filter { it.linkId !in pinned }
-        val linkIds = toPin.map { it.linkId }
+        val pinning = galleryDownloads.pinOffline(toPin)
+        _uiState.update { it.copy(selectedPhotos = emptySet()) }
+        _offlineStarted.tryEmit(Unit)
         viewModelScope.launch {
-            context.settingsDataStore.edit { prefs ->
-                val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                prefs[SettingsKeys.OFFLINE_PIN_IDS] = current + linkIds
-            }
-            _uiState.update { it.copy(selectedPhotos = emptySet()) }
-            _offlineStarted.emit(Unit)
-            val userId = primaryUserId ?: accountManager.getPrimaryUserId().first()
-            var succeeded = 0
-            val failedLinkIds = mutableListOf<String>()
-            val savedPaths = mutableListOf<String>()
-            val transferId = transferCenter.start(
-                eu.akoos.photos.data.transfer.TransferCenter.Kind.OFFLINE, toPin.size,
-            )
-            try {
-                for (photo in toPin) {
-                    try {
-                        val uid = userId ?: error("Not signed in")
-                        val file = driveRepo.downloadFullResPhoto(uid, photo)
-                        val stored = offlineStore.store(photo.linkId, file)
-                        savedPaths += "file://${stored.absolutePath}"
-                        succeeded++
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        Log.w("AlbumDetailVM", "offline pin failed: ${e.message}")
-                        failedLinkIds += photo.linkId
-                    }
-                    // Advance once per attempt so the Activity screen's row fills to the total
-                    // either way.
-                    transferCenter.progress(transferId, succeeded + failedLinkIds.size)
-                }
-            } finally {
-                transferCenter.finish(transferId)
-            }
-            // Revert the optimistic pin for anything that didn't download.
-            if (failedLinkIds.isNotEmpty()) {
-                context.settingsDataStore.edit { prefs ->
-                    val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                    prefs[SettingsKeys.OFFLINE_PIN_IDS] = current - failedLinkIds.toSet()
-                }
-                failedLinkIds.forEach { offlineStore.delete(it) }
-            }
-            transferCenter.log(
-                eu.akoos.photos.data.transfer.TransferCenter.Kind.OFFLINE, succeeded, uris = savedPaths,
-            )
-            _offlineResult.emit(succeeded)
+            val result = pinning.awaitUnlessStopped() ?: return@launch
+            _offlineResult.emit(result.pinned)
         }
     }
-
-    /** Deferred cloud-delete work + context, held while the system trash dialog is up. */
-    private var pendingPermissionResult: eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
-    private var pendingDeleteLinkIds: List<String> = emptyList()
-    private var pendingDeleteFromCloud: Boolean = false
 
     /** Resolve selected photos to [GalleryItem]s for delete: [GalleryItem.Synced] if a local twin exists, else CloudOnly. */
     private fun selectedGalleryItems(): List<GalleryItem> {
@@ -998,9 +1181,17 @@ class AlbumDetailViewModel @Inject constructor(
                 is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.Success -> {
                     // No system-trash dialog was needed, so device copies were untouched or removed
                     // permanently (pre-R): only a cloud trash is reversible, localRecoverable = false.
-                    buildDeleteUndoAction(items, freeUpSpace, deleteFromCloud, hide = false, localRecoverable = false)
+                    buildDeleteUndoAction(
+                        result.landed(items), result.ranFreeUpSpace ?: freeUpSpace, result.ranDeleteFromCloud ?: deleteFromCloud,
+                        hide = false, localRecoverable = false,
+                    )
                         ?.let { undoController.offer(it) }
-                    finishDelete(linkIds, deleteFromCloud)
+                    // A photo whose device file Android 10 refused keeps its Drive copy too.
+                    val keptLinks = result.keptOnDevice.mapNotNullTo(HashSet()) { (it as? GalleryItem.Synced)?.cloud?.linkId }
+                    finishDelete(linkIds.filterNot { it in keptLinks }, deleteFromCloud)
+                    if (keptLinks.isNotEmpty()) {
+                        _uiState.update { it.copy(error = context.getString(R.string.album_delete_photos_failed)) }
+                    }
                 }
                 is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
                     pendingPermissionResult = result
@@ -1049,18 +1240,6 @@ class AlbumDetailViewModel @Inject constructor(
      */
     fun hideSplitForSelection(): HiddenFolderRecords.HideSplit =
         HiddenFolderRecords.hideSplit(selectedGalleryItems())
-
-    /** Private vault URIs of a hide whose intent is journalled and whose system delete has not
-     *  confirmed yet. Published into HIDDEN_PHOTO_URIS once it does, discarded if it is cancelled. */
-    private var pendingHidePrivateUris: List<String> = emptyList()
-
-    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
-     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
-    private var pendingHideCloudLinkIds: List<String> = emptyList()
-
-    /** How many device files that hide could not copy into the vault. Carried to whichever commit
-     *  path lands so the count is reported once the hide is actually done. */
-    private var pendingHideFailures = 0
 
     /**
      * Hide the selected album members, running the very body the timeline, search and device-folder
@@ -1121,6 +1300,7 @@ class AlbumDetailViewModel @Inject constructor(
                 }
                 val privateUri = hiddenStorage.store(
                     local.uri, local.displayName, local.mimeType, captureTimeMs = target.captureTimeMs,
+                    sourceFolder = sourceFolder, cloudLinkId = target.cloudLinkId,
                 )
                 if (privateUri != null) {
                     collected += HiddenVaultJournal.Entry(
@@ -1246,44 +1426,90 @@ class AlbumDetailViewModel @Inject constructor(
             // never saw it: the device file had gone, the Drive copy had not, and the screen said
             // nothing at all. The timeline surface already reports this.
             val cloudResult = if (userId != null) runCatching {
-                deletePhotoUseCase.completeAfterPermissionGranted(
-                    userId = userId,
-                    cloudLinkIds = pending.cloudLinkIds,
-                    items = pending.itemsBeingDeleted,
-                    freeUpSpace = pending.freeUpSpace,
-                    hide = pending.hide,
-                )
+                deletePhotoUseCase.completeAfterPermissionGranted(userId, pending)
             }.getOrNull() else null
+            if (cloudResult is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.NeedsMediaWritePermission) {
+                // The next chunk of a delete too large for one request, launched like the first.
+                pendingPermissionResult = cloudResult
+                pendingDeleteLinkIds = linkIds
+                pendingDeleteFromCloud = fromCloud
+                _uiState.update { it.copy(pendingDeleteIntent = cloudResult.pendingIntent) }
+                return@launch
+            }
             if (cloudResult is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.CloudDeleteFailed) {
                 _uiState.update { it.copy(error = context.getString(R.string.viewer_delete_drive_failed)) }
             }
-            if (pending.hide) {
-                // Snapshot both halves before commitPendingHide() clears them, then offer Undo for
-                // the whole hide rather than only the photos that were vaulted.
-                val hideUris = pendingHidePrivateUris
-                val hideCloudIds = pendingHideCloudLinkIds
-                pendingHideCloudLinkIds = emptyList()
-                commitPendingHide()
-                buildHideUndoAction(hideUris, hideCloudIds)?.let { undoController.offer(it) }
-                reportHideFailures()
-                finishHide(linkIds)
-                return@launch
+            val leftOver = when (cloudResult) {
+                is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.Success -> cloudResult.keptOnDevice
+                // A failed Drive half ends the delete, so any later chunk was never asked about.
+                else -> pending.remaining
             }
-            // The system trash keeps the local files for ~30 days, so a confirmed delete is
-            // reversible: localRecoverable = true.
-            buildDeleteUndoAction(pending.itemsBeingDeleted, pending.freeUpSpace, fromCloud, hide = false, localRecoverable = true)
-                ?.let { undoController.offer(it) }
-            finishDelete(linkIds, fromCloud)
+            if (cloudResult is eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.Success &&
+                leftOver.isNotEmpty() && !pending.hide
+            ) {
+                _uiState.update { it.copy(error = context.getString(R.string.album_delete_photos_failed)) }
+            }
+            finishConfirmedDelete(pending, pending.confirmedItems, leftOver, linkIds, fromCloud)
         }
+    }
+
+    /**
+     * Settle a delete or hide whose system dialog was confirmed, for the [carriedOut] items it took.
+     * [linkIds] are the album photos the whole action was asked for; the ones behind [leftOver], the
+     * items it did not reach, stay in view.
+     */
+    private suspend fun finishConfirmedDelete(
+        pending: eu.akoos.photos.domain.usecase.DeletePhotoUseCase.Result.NeedsMediaWritePermission,
+        carriedOut: List<GalleryItem>,
+        leftOver: List<GalleryItem>,
+        linkIds: List<String>,
+        fromCloud: Boolean,
+    ) {
+        val leftLinks = leftOver.mapNotNullTo(HashSet()) {
+            when (it) {
+                is GalleryItem.Synced -> it.cloud.linkId
+                is GalleryItem.CloudOnly -> it.cloud.linkId
+                is GalleryItem.LocalOnly -> null
+            }
+        }
+        val landedLinkIds = if (leftLinks.isEmpty()) linkIds else linkIds.filterNot { it in leftLinks }
+        if (pending.hide) {
+            // Snapshot both halves before commitPendingHide() clears them, then offer Undo for
+            // the whole hide rather than only the photos that were vaulted. The commit returns
+            // any photo whose original is still on the device to view.
+            val hideUris = pendingHidePrivateUris
+            val hideCloudIds = pendingHideCloudLinkIds
+            pendingHideCloudLinkIds = emptyList()
+            commitPendingHide()
+            buildHideUndoAction(hideUris, hideCloudIds)?.let { undoController.offer(it) }
+            reportHideFailures()
+            finishHide(landedLinkIds)
+            return
+        }
+        // The system trash keeps the local files for ~30 days, so a confirmed delete is
+        // reversible: localRecoverable = true.
+        buildDeleteUndoAction(carriedOut, pending.freeUpSpace, fromCloud, hide = false, localRecoverable = true)
+            ?.let { undoController.offer(it) }
+        finishDelete(landedLinkIds, fromCloud)
     }
 
     /** User cancelled the system trash dialog, so drop the deferred cloud work — and, for a hide,
      *  the vault copies it had already written: the originals are untouched, so the photos stay
-     *  exactly where the user can still see them. */
+     *  exactly where the user can still see them. A later chunk of a large delete declined leaves
+     *  the chunks before it carried out, so those finish as a landed delete. */
     fun clearPendingDeleteIntent() {
+        val pending = pendingPermissionResult
         pendingPermissionResult = null
-        rollbackPendingHide()
         _uiState.update { it.copy(isDeletingPhotos = false, busyOp = AlbumBusyOp.None, pendingDeleteIntent = null) }
+        if (pending != null && pending.done.isNotEmpty()) {
+            val linkIds = pendingDeleteLinkIds
+            val fromCloud = pendingDeleteFromCloud
+            viewModelScope.launch {
+                finishConfirmedDelete(pending, pending.done, pending.itemsBeingDeleted + pending.remaining, linkIds, fromCloud)
+            }
+            return
+        }
+        rollbackPendingHide()
     }
 
     /** Drop the selected photos' album reference (they stay in Photos). Reuses [isDeletingPhotos] for the working state. */
@@ -1356,20 +1582,40 @@ class AlbumDetailViewModel @Inject constructor(
      *  target takes the #80 cross-volume copy, flagged back through [MoveToAlbumResult.copiedToSharedTarget].
      *  No Undo is offered: reversing a move must both re-add here and remove there, and the album-remove
      *  undo only re-adds, so a partial undo would leave the photo in both albums. */
-    fun moveSelectedToAlbum(targetLinkId: String, targetName: String, targetIsSharedWithMe: Boolean) {
+    fun moveSelectedToAlbum(targetLinkId: String, targetName: String, targetIsSharedWithMe: Boolean) =
+        addOrMoveSelectedToAlbum(targetLinkId, targetName, targetIsSharedWithMe, removeFromSource = true)
+
+    /** Add the current selection to [targetLinkId] and keep it in this album too: the move without its
+     *  removal step, so the photos end up in both. */
+    fun addSelectedToAlbum(targetLinkId: String, targetName: String, targetIsSharedWithMe: Boolean) =
+        addOrMoveSelectedToAlbum(targetLinkId, targetName, targetIsSharedWithMe, removeFromSource = false)
+
+    private fun addOrMoveSelectedToAlbum(
+        targetLinkId: String,
+        targetName: String,
+        targetIsSharedWithMe: Boolean,
+        removeFromSource: Boolean,
+    ) {
         val sourceLinkId = _uiState.value.albumLinkId.ifBlank { return }
         if (targetLinkId.isBlank() || targetLinkId == sourceLinkId) return
         val linkIds = _uiState.value.selectedPhotos.toList()
         if (linkIds.isEmpty()) return
         viewModelScope.launch {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            performMoveToAlbum(userId, sourceLinkId, targetLinkId, targetName, targetIsSharedWithMe, linkIds)
+            performMoveToAlbum(
+                userId, sourceLinkId, targetLinkId, targetName, targetIsSharedWithMe, linkIds, removeFromSource,
+            )
         }
     }
 
     /** Inline create-then-move: make a new own album, then move the selection into it. A freshly
      *  created album is always own-volume, so the move is a plain membership move. */
-    fun createAlbumThenMoveSelected(name: String) {
+    fun createAlbumThenMoveSelected(name: String) = createAlbumThenAddOrMoveSelected(name, removeFromSource = true)
+
+    /** Inline create-then-add: make a new own album and add the selection to it, keeping it here too. */
+    fun createAlbumThenAddSelected(name: String) = createAlbumThenAddOrMoveSelected(name, removeFromSource = false)
+
+    private fun createAlbumThenAddOrMoveSelected(name: String, removeFromSource: Boolean) {
         val sourceLinkId = _uiState.value.albumLinkId.ifBlank { return }
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
@@ -1378,9 +1624,12 @@ class AlbumDetailViewModel @Inject constructor(
         }
         val linkIds = _uiState.value.selectedPhotos.toList()
         if (linkIds.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            _uiState.update { it.copy(isDeletingPhotos = true, busyOp = AlbumBusyOp.Moving) }
+            _uiState.update {
+                it.copy(isDeletingPhotos = true, busyOp = if (removeFromSource) AlbumBusyOp.Moving else AlbumBusyOp.Adding)
+            }
             val newAlbumLinkId = runCatching { driveRepo.createDriveAlbum(userId, trimmed).linkId }
                 .getOrElse { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1394,7 +1643,9 @@ class AlbumDetailViewModel @Inject constructor(
                     }
                     return@launch
                 }
-            performMoveToAlbum(userId, sourceLinkId, newAlbumLinkId, trimmed, targetIsSharedWithMe = false, linkIds)
+            performMoveToAlbum(
+                userId, sourceLinkId, newAlbumLinkId, trimmed, targetIsSharedWithMe = false, linkIds, removeFromSource,
+            )
         }
     }
 
@@ -1405,8 +1656,11 @@ class AlbumDetailViewModel @Inject constructor(
         targetName: String,
         targetIsSharedWithMe: Boolean,
         linkIds: List<String>,
+        removeFromSource: Boolean,
     ) {
-        _uiState.update { it.copy(isDeletingPhotos = true, busyOp = AlbumBusyOp.Moving) }
+        _uiState.update {
+            it.copy(isDeletingPhotos = true, busyOp = if (removeFromSource) AlbumBusyOp.Moving else AlbumBusyOp.Adding)
+        }
         suppressSelfRefresh = true
         try {
             val added = runCatching { driveRepo.addPhotosToAlbum(userId, targetLinkId, linkIds) }
@@ -1436,7 +1690,10 @@ class AlbumDetailViewModel @Inject constructor(
             }
             // Drop only the ids the target accepted, so a crypto-failed entry stays in this album
             // instead of vanishing from both.
-            val removed = runCatching { driveRepo.removePhotosFromAlbum(userId, sourceLinkId, addedIds) }
+            val toDrop = idsToDropFromSource(removeFromSource, addedIds)
+            val removed = if (toDrop.isEmpty()) emptyList() else runCatching {
+                driveRepo.removePhotosFromAlbum(userId, sourceLinkId, toDrop)
+            }
                 .getOrElse { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Log.e("AlbumDetailVM", "moveSelectedToAlbum remove failed", e)
@@ -1472,7 +1729,10 @@ class AlbumDetailViewModel @Inject constructor(
             val userId = accountManager.getPrimaryUserId().first() ?: return@launch
             runCatching { driveRepo.renameAlbum(userId, albumLinkId, trimmed) }
                 .fold(
-                    onSuccess = { _uiState.update { it.copy(albumName = trimmed, error = null) } },
+                    onSuccess = {
+                        _uiState.update { it.copy(albumName = trimmed, error = null) }
+                        albumListEvents.notifyRenamed(albumLinkId, trimmed)
+                    },
                     onFailure = { e ->
                         Log.e("AlbumDetailVM", "renameAlbum failed", e)
                         val friendly = friendlyNetworkError(e, networkObserver.isOnline.value, context)
@@ -1512,7 +1772,7 @@ class AlbumDetailViewModel @Inject constructor(
                         // and Coil paints the new image without a cache bust.
                         val resolvedCover = _uiState.value.photos
                             .firstOrNull { it.linkId == coverLinkId }?.thumbnailUrl
-                            ?: java.io.File(java.io.File(context.cacheDir, "thumbnails"), "thumb_$coverLinkId.jpg")
+                            ?: java.io.File(java.io.File(context.cacheDir, "thumbnails"), "thumb_${safeFileId(coverLinkId)}.jpg")
                                 .takeIf { it.exists() && it.length() > 0 }
                                 ?.let { "file://${it.absolutePath}" }
                         _uiState.update {
@@ -1836,7 +2096,7 @@ class AlbumDetailViewModel @Inject constructor(
                         val uid = userId ?: error("Not signed in")
                         val file = driveRepo.downloadFullResPhoto(uid, photo)
                         androidx.core.content.FileProvider.getUriForFile(
-                            context, "${context.packageName}.share.fileprovider", file,
+                            context, "${context.packageName}.share.fileprovider", file.storedFile,
                         ).also {
                             // Report the real filename to the receiver, not the linkId.
                             eu.akoos.photos.util.ShareFileProvider.putDisplayName(it, photo.displayName)
@@ -1866,10 +2126,30 @@ class AlbumDetailViewModel @Inject constructor(
         }
     }
 
+    /** Opens the Send as ZIP choice for the selected photos; one with no copy on the phone is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        val state = _uiState.value
+        if (state.shareState !is AlbumShareState.Idle) return
+        val items = state.photos.filter { it.linkId in state.selectedPhotos }.map { photo ->
+            val local = state.localUriByLinkId[photo.linkId]
+            eu.akoos.photos.util.ZipShareItem(
+                photo.displayName, photo.mimeType, photo.captureTimeMs, photo.sizeBytes, local, photo.linkId,
+            ) {
+                if (local != null) {
+                    Uri.parse(local)
+                } else {
+                    val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+                    val file = driveRepo.downloadFullResPhoto(uid, photo)
+                    androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
+                }
+            }
+        }
+        zipShare.offer(items)
+    }
+
     // ── Public link for the single selected photo — delegated to the shared [PublicLinkController]
     // so the album selection behaves identically to the timeline and viewer. Only share metadata is
     // touched, never photo content. ────────────────────────────────────────────────────────────────
-    val publicLinkState: StateFlow<PublicLinkState> = publicLink.state
 
     /** The single selected album photo's linkId, or null when 0 or >1 are selected. */
     fun singleSelectedLinkId(): String? =
@@ -1882,6 +2162,8 @@ class AlbumDetailViewModel @Inject constructor(
     fun revokePublicLink() = publicLink.revoke(viewModelScope)
 
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
+
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
 
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
 
@@ -1939,10 +2221,7 @@ class AlbumDetailViewModel @Inject constructor(
         if (albumLinkId.isBlank()) return
         viewModelScope.launch {
             runCatching {
-                context.settingsDataStore.edit { prefs ->
-                    val current = prefs[SettingsKeys.HIDDEN_ALBUM_IDS] ?: emptySet()
-                    prefs[SettingsKeys.HIDDEN_ALBUM_IDS] = current + albumLinkId
-                }
+                HiddenCloudPhotos.hideAlbums(context, listOf(albumLinkId))
             }.onSuccess {
                 _uiState.update { it.copy(hideAlbumDone = true) }
             }.onFailure { e ->
@@ -1966,10 +2245,18 @@ class AlbumDetailViewModel @Inject constructor(
         if (albumLinkId.isBlank()) return
         viewModelScope.launch {
             runCatching {
+                // Only the hide-all switch needs the other albums, to keep them excluded one by one.
+                val allAlbumIds = if (context.settingsDataStore.data.first()[SettingsKeys.HIDE_PHOTOS_IN_ALBUMS] == true) {
+                    driveRepo.loadAlbumsCached().mapTo(HashSet()) { it.linkId }
+                } else emptySet()
                 context.settingsDataStore.edit { prefs ->
-                    val current = prefs[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] ?: emptySet()
-                    prefs[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] =
-                        AlbumTimelineHide.toggled(current, albumLinkId)
+                    val stored = AlbumTimelineHide.Stored(
+                        prefs[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] ?: emptySet(),
+                        prefs[SettingsKeys.HIDE_PHOTOS_IN_ALBUMS] == true,
+                    )
+                    val next = AlbumTimelineHide.toggled(stored, albumLinkId, allAlbumIds)
+                    prefs[SettingsKeys.TIMELINE_EXCLUDED_ALBUM_IDS] = next.excludedAlbumIds
+                    if (stored.hideAll && !next.hideAll) prefs[SettingsKeys.HIDE_PHOTOS_IN_ALBUMS] = false
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1977,6 +2264,63 @@ class AlbumDetailViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * Take this album's card off the Albums grid, or put it back. Grid only: the album, its photos and
+     * every other list stay exactly as they are, and this screen stays open.
+     */
+    fun toggleExcludedFromGrid() {
+        val albumLinkId = _uiState.value.albumLinkId
+        if (albumLinkId.isBlank()) return
+        val exclude = !_uiState.value.isExcludedFromGrid
+        viewModelScope.launch {
+            runCatching {
+                context.settingsDataStore.edit { prefs ->
+                    prefs[SettingsKeys.ALBUMS_GRID_EXCLUDED] = AlbumsGridExclusion.withAlbum(
+                        prefs[SettingsKeys.ALBUMS_GRID_EXCLUDED] ?: emptySet(), albumLinkId, exclude,
+                    )
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.e("AlbumDetailVM", "toggleExcludedFromGrid failed", e)
+            }
+        }
+    }
+
+    /**
+     * Delete this album from Drive. [deletePhotosToo] false is the safe first attempt: the server refuses
+     * it when the album holds the only copy of some photos, and that refusal is raised as a question
+     * (the delete-would-lose-photos flag) rather than an error. Passing true is that decision,
+     * made knowingly. The pop-back signal goes up once the delete has landed.
+     */
+    fun deleteAlbum(deletePhotosToo: Boolean = false) {
+        val albumLinkId = _uiState.value.albumLinkId
+        if (albumLinkId.isBlank()) return
+        viewModelScope.launch {
+            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
+            try {
+                driveRepo.deleteAlbum(userId, albumLinkId, deletePhotosToo)
+                albumListEvents.notifyChanged()
+                _uiState.update { it.copy(deleteWouldLosePhotos = false, deleteAlbumDone = true) }
+            } catch (e: eu.akoos.photos.domain.entity.AlbumDeleteWouldLosePhotos) {
+                _uiState.update { it.copy(deleteWouldLosePhotos = true) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _uiState.update {
+                    it.copy(
+                        deleteWouldLosePhotos = false,
+                        error = context.getString(
+                            R.string.albums_delete_failed,
+                            e.message?.let { m -> eu.akoos.photos.util.sanitizeErrorMessage(m) }
+                                ?: context.getString(R.string.viewer_unknown_error),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissDeleteWouldLosePhotos() = _uiState.update { it.copy(deleteWouldLosePhotos = false) }
 
     /** Recipient-side "Leave album": resolve the user's membership + POST the delete, then signal a pop-back. */
     fun leaveSharedAlbum() {
@@ -2154,6 +2498,21 @@ class AlbumDetailViewModel @Inject constructor(
                 else observeUniqueWork(AlbumDownloadWorker.uniqueName(albumLinkId))
             }
 
+    /** How many photos the signed-in account has queued to join the loaded album. Follows [load] and an
+     *  account switch through flatMapLatest; zero before an album is loaded or with no account. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun observePendingJoinCount(): Flow<Int> =
+        combine(
+            _uiState.map { it.albumLinkId }.distinctUntilChanged(),
+            accountManager.getPrimaryUserId().distinctUntilChanged(),
+        ) { albumLinkId, userId -> albumLinkId to userId }
+            .flatMapLatest { (albumLinkId, userId) ->
+                if (albumLinkId.isBlank() || userId == null) flowOf(0)
+                else uploadAlbumTargetDao.observePendingCount(albumLinkId, userId.id)
+            }
+            .distinctUntilChanged()
+            .catch { emit(0) }
+
     /** Empty stand-in so [flatMapLatest] has a flow to switch to before an album is loaded. */
     private fun emptyFlowOfWorkInfo(): Flow<WorkInfo?> = callbackFlow {
         trySend(null)
@@ -2172,28 +2531,20 @@ class AlbumDetailViewModel @Inject constructor(
         awaitClose { liveData.removeObserver(observer) }
     }.flowOn(Dispatchers.Main)
 
-    /** Hand the download off to [AlbumDownloadWorker] and set [AlbumDownloadState.Enqueued] once for the snackbar. */
+    /** Hand the download off to [AlbumDownloadWorker] and set [AlbumDownloadState.Enqueued] once for the snackbar.
+     *  The hand-off runs on [GalleryDownloads], so leaving the album right after the tap still queues it. */
     private fun enqueueAlbumDownload(
         folderName: String,
         photoLinkIds: List<String>,
         clearSelectionOnEnqueue: Boolean,
     ) {
+        val albumLinkId = _uiState.value.albumLinkId
+        // Record the requested count before enqueuing so the progress observer reads it the
+        // instant WorkManager reports the work enqueued, never flashing the whole-album size.
+        _uiState.update { it.copy(downloadRequestedTotal = photoLinkIds.size) }
+        val enqueued = galleryDownloads.enqueueAlbumDownload(albumLinkId, folderName, photoLinkIds)
         viewModelScope.launch {
-            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            val albumLinkId = _uiState.value.albumLinkId
-            // Record the requested count before enqueuing so the progress observer reads it the
-            // instant WorkManager reports the work enqueued, never flashing the whole-album size.
-            _uiState.update { it.copy(downloadRequestedTotal = photoLinkIds.size) }
-            // enqueue() spills the id list to a cache file, so run it off the main thread.
-            withContext(Dispatchers.IO) {
-                AlbumDownloadWorker.enqueue(
-                    context = context,
-                    albumLinkId = albumLinkId,
-                    albumName = folderName,
-                    photoLinkIds = photoLinkIds,
-                    userIdString = userId.id,
-                )
-            }
+            if (enqueued.awaitUnlessStopped() != true) return@launch
             _uiState.update {
                 it.copy(
                     downloadState = AlbumDownloadState.Enqueued,
@@ -2248,3 +2599,11 @@ class AlbumDetailViewModel @Inject constructor(
         }
     }
 }
+
+/**
+ * The name [AlbumDetailViewModel.load] shows. Coming back to the same album (from the photo picker, say) runs
+ * the load again with the name the screen was opened with, while the one on screen may be newer after a
+ * rename here, so the shown name is kept; another album takes the name it was opened with.
+ */
+internal fun albumNameOnLoad(shownLinkId: String, shownName: String, linkId: String, openedWithName: String): String =
+    if (shownLinkId == linkId && shownName.isNotBlank()) shownName else openedWithName

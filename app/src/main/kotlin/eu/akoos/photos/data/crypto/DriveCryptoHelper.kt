@@ -24,6 +24,7 @@ package eu.akoos.photos.data.crypto
 
 import android.util.Base64
 import android.util.Log
+import eu.akoos.photos.util.toLowerHex
 import me.proton.core.crypto.common.context.CryptoContext
 import me.proton.core.crypto.common.pgp.PGPHeader
 import me.proton.core.crypto.common.pgp.PacketType
@@ -60,15 +61,37 @@ private const val TAG = "DriveCrypto"
 /**
  * Extracts (latitude, longitude) from a plaintext XAttr JSON blob produced by [DriveCryptoHelper].
  * The Location block is optional (absent when the photo had no GPS), so a missing/malformed block
- * returns null. Coordinates outside the valid WGS84 ranges are rejected. Pure and main-process safe.
+ * returns null. Coordinates outside the valid WGS84 ranges, and the 0, 0 written for no fix, are rejected.
+ * Pure and main-process safe.
  */
 fun parsePhotoLocation(xAttrJson: String): Pair<Double, Double>? = runCatching {
     val location = JSONObject(xAttrJson).optJSONObject("Location") ?: return@runCatching null
     if (!location.has("Latitude") || !location.has("Longitude")) return@runCatching null
     val lat = location.getDouble("Latitude")
     val lon = location.getDouble("Longitude")
-    if (lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+    if (eu.akoos.photos.data.db.entity.isUsableGpsFix(lat, lon)) lat to lon else null
 }.getOrNull()
+
+/**
+ * Whether a plaintext XAttr JSON blob carries a Camera block. This app writes one for every image upload
+ * and for the metadata editor's replacement copy, with a Location whenever it means the photo to have a
+ * place. Pure and main-process safe.
+ */
+fun xAttrRecordsCamera(xAttrJson: String): Boolean =
+    runCatching { JSONObject(xAttrJson).optJSONObject("Camera") != null }.getOrDefault(false)
+
+/**
+ * Whether a cloud photo's own file may give the map a place its XAttr does not hold. Not for an image whose
+ * XAttr records a Camera block without a Location: a fix still in its file may be one the user removed, or
+ * stripped at upload, where the file itself could not be rewritten, and a removed place always wins. Nor
+ * for an image whose XAttr exists but could not be decrypted ([hasXAttr] with a null [xAttrJson]). Pure.
+ */
+fun fileMayFillPlace(mimeType: String, hasXAttr: Boolean, xAttrJson: String?): Boolean = when {
+    !mimeType.startsWith("image/") -> true
+    !hasXAttr -> true
+    xAttrJson == null -> false
+    else -> !xAttrRecordsCamera(xAttrJson)
+}
 
 /**
  * Extracts a video's duration, in MILLISECONDS, from the Media block of a plaintext XAttr JSON blob
@@ -89,6 +112,124 @@ fun parsePhotoDuration(xAttrJson: String): Long? = runCatching {
     if (seconds <= 0.0) return@runCatching null
     Math.round(seconds * 1000.0)
 }.getOrNull()
+
+/**
+ * The plaintext size an upload declared for its file, the Common.Size of a plaintext XAttr JSON blob: the
+ * byte count the uploading client set out to send (the SDK reports it as the revision's claimed size). Drive
+ * stores the encrypted blocks apart from it, and the link's own Size counts encrypted storage. A missing,
+ * malformed or non-positive value returns null. Pure and main-process safe.
+ */
+fun parseXAttrClaimedSize(xAttrJson: String): Long? = runCatching {
+    val common = JSONObject(xAttrJson).optJSONObject("Common") ?: return@runCatching null
+    if (!common.has("Size")) return@runCatching null
+    common.getLong("Size").takeIf { it > 0L }
+}.getOrNull()
+
+/**
+ * The xAttr section a photo uploaded to take another's place carries beside Common, Media, Location and
+ * Camera: `"PhotosForProton": {"Replaces": "<link id>"}`, naming the link it replaced. The desktop app writes
+ * and reads the same section; Drive keeps it as claimed additional metadata.
+ */
+const val REPLACES_MARK_SECTION = "PhotosForProton"
+const val REPLACES_MARK_KEY = "Replaces"
+
+/** The link id a plaintext XAttr JSON blob says its photo replaced, or null when it carries no mark. Pure. */
+fun parseReplacesMark(xAttrJson: String): String? = runCatching {
+    val mark = JSONObject(xAttrJson).optJSONObject(REPLACES_MARK_SECTION) ?: return@runCatching null
+    (mark.opt(REPLACES_MARK_KEY) as? String)?.takeIf { it.isNotEmpty() }
+}.getOrNull()
+
+/** The SHA-1 a plaintext XAttr JSON blob records for its file (Common.Digests.SHA1), lower-cased; null when absent. Pure. */
+fun parseXAttrSha1(xAttrJson: String): String? = runCatching {
+    val digests = JSONObject(xAttrJson).optJSONObject("Common")?.optJSONObject("Digests") ?: return@runCatching null
+    (digests.opt("SHA1") as? String)?.takeIf { it.isNotEmpty() }?.lowercase()
+}.getOrNull()
+
+/**
+ * The plaintext xAttr JSON of a photo or video upload. Mirrors Drive Android's `XAttrPhotoAdditionalMetadata`
+ * field-for-field: Common (ModificationTime/Size/BlockSizes/Digests), Media (Width/Height/Duration), optional
+ * Location (Latitude/Longitude) and Camera (CaptureTime/Device/Orientation/SubjectCoordinates), and, for a
+ * photo uploaded to take another's place, the [REPLACES_MARK_SECTION] naming the link it replaces. Pure.
+ */
+internal fun photoXAttrJson(
+    modificationTimeIso: String,
+    sizeBytes: Long,
+    blockSizes: List<Long>,
+    width: Int,
+    height: Int,
+    durationMillis: Long,
+    sha1HexDigest: String? = null,
+    latitude: Double? = null,
+    longitude: Double? = null,
+    cameraOrientation: Int? = null,
+    cameraCaptureTimeIso: String? = null,
+    cameraDevice: String? = null,
+    subjectCoordinates: IntArray? = null,
+    replacesLinkId: String? = null,
+): String {
+    val blockSizesJson = blockSizes.joinToString(",", "[", "]")
+    // Common.Digests.SHA1 is required: Drive rejects payloads omitting it ("Cannot build photo
+    // payload without a content hash"), and it's the same digest the wire ContentHash HMAC uses.
+    val digestsClause = if (!sha1HexDigest.isNullOrEmpty()) {
+        ""","Digests":{"SHA1":"$sha1HexDigest"}"""
+    } else ""
+    // Drive's duration is seconds; MediaStore.DURATION is milliseconds. Convert, or every video
+    // renders 1000× (a 7 s clip shows as "2:03:45" on the Drive web grid).
+    val durationSeconds = durationMillis / 1000.0
+    val durationLiteral = if (durationMillis == 0L) "0" else "%.3f".format(java.util.Locale.US, durationSeconds).trimEnd('0').trimEnd('.')
+    // Location block, only when the caller supplied coords (i.e. GPS not stripped).
+    val locationClause = if (latitude != null && longitude != null &&
+        eu.akoos.photos.data.db.entity.isUsableGpsFix(latitude, longitude)
+    ) {
+        val lat = "%s".format(java.util.Locale.US, latitude)
+        val lon = "%s".format(java.util.Locale.US, longitude)
+        ""","Location":{"Latitude":$lat,"Longitude":$lon}"""
+    } else ""
+    // Camera block: Orientation is the raw EXIF orientation int (1..8), NOT degrees, matching
+    // XAttr.Camera. Device/CaptureTime/SubjectCoordinates are each optional.
+    val cameraClause = if (cameraOrientation != null || cameraCaptureTimeIso != null ||
+        cameraDevice != null || subjectCoordinates != null) {
+        buildString {
+            append(""","Camera":{""")
+            val parts = mutableListOf<String>()
+            cameraCaptureTimeIso?.let { parts.add(""""CaptureTime":"${jsonEscape(it)}"""") }
+            cameraDevice?.let { parts.add(""""Device":"${jsonEscape(it)}"""") }
+            cameraOrientation?.let { parts.add(""""Orientation":$it""") }
+            subjectCoordinates?.takeIf { it.size == 4 }?.let { rect ->
+                parts.add(
+                    """"SubjectCoordinates":{"Top":${rect[0]},"Left":${rect[1]},"Bottom":${rect[2]},"Right":${rect[3]}}"""
+                )
+            }
+            append(parts.joinToString(","))
+            append("}")
+        }
+    } else ""
+    val replacesClause = replacesLinkId?.takeIf { it.isNotEmpty() }
+        ?.let { ""","$REPLACES_MARK_SECTION":{"$REPLACES_MARK_KEY":"${jsonEscape(it)}"}""" }
+        .orEmpty()
+    return buildString {
+        append("""{"Common":{"ModificationTime":"$modificationTimeIso","Size":$sizeBytes,"BlockSizes":$blockSizesJson""")
+        append(digestsClause)
+        append("""},"Media":{"Width":$width,"Height":$height,"Duration":$durationLiteral}""")
+        append(locationClause)
+        append(cameraClause)
+        append(replacesClause)
+        append("}")
+    }
+}
+
+/** Escapes a string for embedding in a manually-built JSON literal (Device names can carry
+ *  quotes/backslashes). Covers the control chars that would otherwise break xAttr parsing. */
+private fun jsonEscape(s: String): String = buildString {
+    for (c in s) when (c) {
+        '\\' -> append("\\\\")
+        '"' -> append("\\\"")
+        '\n' -> append("\\n")
+        '\r' -> append("\\r")
+        '\t' -> append("\\t")
+        else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+    }
+}
 
 data class NodeKeyMaterial(
     val armoredPrivateKey: String,
@@ -357,13 +498,11 @@ class DriveCryptoHelper @Inject constructor(
         }
     }
 
-    fun decryptFileToDestination(sessionKey: SessionKey, encryptedFile: File, destFile: File): File = cryptoLock.withLock {
-        // Empty/missing bytes trigger the same [:-1] Go panic/SIGABRT — validate in Kotlin first.
-        require(encryptedFile.exists() && encryptedFile.length() > 0) {
-            "decryptFileToDestination: encryptedFile is empty or missing"
-        }
-        val result = cryptoContext.pgpCrypto.decryptFile(encryptedFile, destFile, sessionKey)
-        result.file
+    /** Decrypts [data] (a Drive block or thumbnail) with [sessionKey] in memory, writing no file. */
+    fun decryptWithSessionKey(sessionKey: SessionKey, data: ByteArray): ByteArray = cryptoLock.withLock {
+        // Empty bytes trigger the same [:-1] Go panic/SIGABRT, so they are refused in Kotlin first.
+        require(data.isNotEmpty()) { "decryptWithSessionKey: encrypted bytes are empty" }
+        cryptoContext.pgpCrypto.decryptData(data, sessionKey)
     }
 
     /**
@@ -400,6 +539,15 @@ class DriveCryptoHelper @Inject constructor(
             ?: addresses.filter { it.enabled && it.keys.isNotEmpty() }.minByOrNull { it.order }
             ?: error("No active address for userId=${userId.id}")
         return unlockAddressAsSigningKey(resolved)
+    }
+
+    /** The mail-primary address's signing key, for creating a Photos volume, which has no owner yet. */
+    suspend fun getPrimaryAddressSigningKey(userId: UserId): AddressSigningKey {
+        val address = userAddressRepository.getAddresses(userId, false)
+            .filter { it.enabled && it.keys.isNotEmpty() }
+            .minByOrNull { it.order }
+            ?: error("No active address for userId=${userId.id}")
+        return unlockAddressAsSigningKey(address)
     }
 
     /**
@@ -719,18 +867,29 @@ class DriveCryptoHelper @Inject constructor(
     fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
 
     /** Hex-encoded SHA-256. */
-    fun sha256Hex(data: ByteArray): String = sha256(data).joinToString("") { "%02x".format(it) }
+    fun sha256Hex(data: ByteArray): String = sha256(data).toLowerHex()
 
     /**
      * HMAC-SHA256 of the plaintext name with the raw NodeHashKey bytes — the Hash field in album /
      * link creation, letting the server look up links by name without learning the plaintext.
      */
     fun computeNameHash(plaintextName: String, nodeHashKeyBytes: ByteArray): String {
-        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
-        mac.init(javax.crypto.spec.SecretKeySpec(nodeHashKeyBytes, "HmacSHA256"))
-        val hmac = mac.doFinal(plaintextName.toByteArray(Charsets.UTF_8))
-        return hmac.joinToString("") { "%02x".format(it) }
+        val mac = nameHashMac(nodeHashKeyBytes)
+        return mac.doFinal(plaintextName.toByteArray(Charsets.UTF_8)).toLowerHex()
     }
+
+    /** This thread's HMAC for [keyBytes], set up once per key: reconcile hashes every photo of the library
+     *  with the same key on every pass. A Mac is not thread-safe, hence one per thread; doFinal resets it. */
+    private fun nameHashMac(keyBytes: ByteArray): javax.crypto.Mac {
+        val held = nameHashMacs.get()
+        if (held != null && held.first.contentEquals(keyBytes)) return held.second
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(keyBytes, "HmacSHA256"))
+        nameHashMacs.set(keyBytes.copyOf() to mac)
+        return mac
+    }
+
+    private val nameHashMacs = ThreadLocal<Pair<ByteArray, javax.crypto.Mac>?>()
 
     /**
      * Signs the revision manifest — the raw SHA-256 bytes of every block (32 × count) concatenated
@@ -764,9 +923,7 @@ class DriveCryptoHelper @Inject constructor(
     }
 
     /**
-     * Photo/video xAttr. Mirrors Drive Android's `XAttrPhotoAdditionalMetadata` field-for-field:
-     * Common (ModificationTime/Size/BlockSizes/Digests), Media (Width/Height/Duration), optional
-     * Location (Latitude/Longitude) and Camera (CaptureTime/Device/Orientation/SubjectCoordinates).
+     * Photo/video xAttr, the JSON of [photoXAttrJson] encrypted to the node and signed.
      *
      * [width]/[height] must already be DISPLAY dimensions (caller swaps for rotated media).
      * Camera/Location are gated by the caller against the strip config so xAttr never re-leaks a
@@ -788,50 +945,12 @@ class DriveCryptoHelper @Inject constructor(
         cameraCaptureTimeIso: String? = null,
         cameraDevice: String? = null,
         subjectCoordinates: IntArray? = null,
+        replacesLinkId: String? = null,
     ): String {
-        val blockSizesJson = blockSizes.joinToString(",", "[", "]")
-        // Common.Digests.SHA1 is required — Drive rejects payloads omitting it ("Cannot build photo
-        // payload without a content hash"), and it's the same digest the wire ContentHash HMAC uses.
-        val digestsClause = if (!sha1HexDigest.isNullOrEmpty()) {
-            ""","Digests":{"SHA1":"$sha1HexDigest"}"""
-        } else ""
-        // Drive's duration is seconds; MediaStore.DURATION is milliseconds. Convert, or every video
-        // renders 1000× (a 7 s clip shows as "2:03:45" on the Drive web grid).
-        val durationSeconds = durationMillis / 1000.0
-        val durationLiteral = if (durationMillis == 0L) "0" else "%.3f".format(java.util.Locale.US, durationSeconds).trimEnd('0').trimEnd('.')
-        // Location block — only when the caller supplied coords (i.e. GPS not stripped).
-        val locationClause = if (latitude != null && longitude != null) {
-            val lat = "%s".format(java.util.Locale.US, latitude)
-            val lon = "%s".format(java.util.Locale.US, longitude)
-            ""","Location":{"Latitude":$lat,"Longitude":$lon}"""
-        } else ""
-        // Camera block — Orientation is the raw EXIF orientation int (1..8), NOT degrees, matching
-        // XAttr.Camera. Device/CaptureTime/SubjectCoordinates are each optional.
-        val cameraClause = if (cameraOrientation != null || cameraCaptureTimeIso != null ||
-            cameraDevice != null || subjectCoordinates != null) {
-            buildString {
-                append(""","Camera":{""")
-                val parts = mutableListOf<String>()
-                cameraCaptureTimeIso?.let { parts.add(""""CaptureTime":"${jsonEscape(it)}"""") }
-                cameraDevice?.let { parts.add(""""Device":"${jsonEscape(it)}"""") }
-                cameraOrientation?.let { parts.add(""""Orientation":$it""") }
-                subjectCoordinates?.takeIf { it.size == 4 }?.let { rect ->
-                    parts.add(
-                        """"SubjectCoordinates":{"Top":${rect[0]},"Left":${rect[1]},"Bottom":${rect[2]},"Right":${rect[3]}}"""
-                    )
-                }
-                append(parts.joinToString(","))
-                append("}")
-            }
-        } else ""
-        val json = buildString {
-            append("""{"Common":{"ModificationTime":"$modificationTimeIso","Size":$sizeBytes,"BlockSizes":$blockSizesJson""")
-            append(digestsClause)
-            append("""},"Media":{"Width":$width,"Height":$height,"Duration":$durationLiteral}""")
-            append(locationClause)
-            append(cameraClause)
-            append("}")
-        }
+        val json = photoXAttrJson(
+            modificationTimeIso, sizeBytes, blockSizes, width, height, durationMillis, sha1HexDigest,
+            latitude, longitude, cameraOrientation, cameraCaptureTimeIso, cameraDevice, subjectCoordinates, replacesLinkId,
+        )
         // Must use encryptAndSignTextWithCompression (text-mode + ZIP-deflate), NOT
         // encryptAndSignData: Drive web verifies xAttr via decryptAndVerifyText, and a binary `b`
         // blob drops to "unknown signer", tainting the album trust chain → "Failed to decrypt node".
@@ -841,19 +960,6 @@ class DriveCryptoHelper @Inject constructor(
             signerKeyBytes,
             null,
         )
-    }
-
-    /** Escapes a string for embedding in a manually-built JSON literal (Device names can carry
-     *  quotes/backslashes). Covers the control chars that would otherwise break xAttr parsing. */
-    private fun jsonEscape(s: String): String = buildString {
-        for (c in s) when (c) {
-            '\\' -> append("\\\\")
-            '"' -> append("\\\"")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
-        }
     }
 
     /**

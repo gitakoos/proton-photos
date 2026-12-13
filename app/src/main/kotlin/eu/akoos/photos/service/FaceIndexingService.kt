@@ -45,6 +45,8 @@ import eu.akoos.photos.data.face.FaceIndexingScheduler
 import eu.akoos.photos.data.face.FaceIndexingState
 import eu.akoos.photos.data.notification.NotificationIds
 import eu.akoos.photos.data.notification.ensureNotificationChannel
+import eu.akoos.photos.util.BackgroundJob
+import eu.akoos.photos.util.BackgroundWorkDiagnostics
 import eu.akoos.photos.util.FaceDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,12 +74,18 @@ import javax.inject.Inject
  * The walk legitimately parks while the device is a poor state for heavy work, which shows here as the
  * progress count standing still. The notification then reads a waiting line rather than a frozen count,
  * and if no progress lands within [GRACE_STOP_MS] the service stops itself and lets a later launch or
- * trigger resume, so a park never holds an idle foreground service forever.
+ * trigger resume, so a park never holds an idle foreground service forever. A walk that is not running at
+ * all has nothing to wait for: paused (by the user, or by a restore from Drive standing it down), finished,
+ * idle or without its model, it ends the service and its notification at once ([faceServiceHostsWalk]), and
+ * the scheduler starts the service again with the next large walk.
  */
 @AndroidEntryPoint
 class FaceIndexingService : Service() {
 
     @Inject lateinit var scheduler: FaceIndexingScheduler
+
+    /** When this service went to the foreground, or 0 while it is not, for the hourly diagnostics line. */
+    private var foregroundSinceMs = 0L
 
     /** Service-scoped scope for the trigger and the progress watcher; cancelled in [onDestroy]. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -86,15 +94,40 @@ class FaceIndexingService : Service() {
      *  stack watchers or extra triggers on the same instance. */
     private var started = false
 
+    /** Held around every notification post and around [stopping]'s write, so no post from the watcher's
+     *  thread can land once the stop has begun and outlive the service as a plain ongoing notification. */
+    private val postLock = Any()
+
+    /** Set once the service is stopping; guarded by [postLock]. */
+    private var stopping = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
+        // First, ahead of injection: see startForegroundEarly.
+        promoteEarly()
         super.onCreate()
         ensureChannel(this)
     }
 
+    private fun promoteEarly() {
+        ensureChannel(this)
+        startForegroundEarly(
+            NOTIFICATION_ID,
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(getString(R.string.face_index_service_title))
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setProgress(0, 0, true)
+                .build(),
+        )
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Stop action: pause the walk so it stays off until the user resumes it, then drop the service.
+        // Stop action: pause the walk so it stays off until the user resumes it from the face recognition
+        // screen, then drop the service.
         if (intent?.action == ACTION_STOP) {
             scope.launch { runCatching { scheduler.setPaused(true) } }
             stopIndexingService()
@@ -102,6 +135,9 @@ class FaceIndexingService : Service() {
         }
 
         intent?.getStringExtra(EXTRA_USER_ID)?.let { lastUserId = it }
+        // A start that only hosts a grouping the scheduler is running must not begin a walk of its own: that walk
+        // would publish its own progress over the grouping's, and settling to Idle would end this host mid-grouping.
+        val triggersWalk = intent?.getBooleanExtra(EXTRA_TRIGGERS_WALK, true) ?: true
 
         // Promote immediately: Android kills the service within seconds otherwise, and on Android 12+ a
         // background start cannot foreground at all, so fall back to stopping rather than crash-looping.
@@ -119,6 +155,7 @@ class FaceIndexingService : Service() {
         // Note the foreground start once per session (a re-kick does not reset it), so the copied
         // diagnostics can show how long this dataSync service has run against the platform's daily budget.
         FaceDiagnostics.recordFgsStart()
+        if (foregroundSinceMs == 0L) foregroundSinceMs = SystemClock.elapsedRealtime()
 
         if (!started) {
             started = true
@@ -127,7 +164,7 @@ class FaceIndexingService : Service() {
             // just hosts the one already going.
             // A guest walk carries the local sentinel, never a fabricated UserId (that would poison the
             // per-UserId flow + crypto caches), so map it back to a null userId for indexAll.
-            lastUserId?.let { uid ->
+            lastUserId?.takeIf { triggersWalk }?.let { uid ->
                 scope.launch {
                     runCatching {
                         scheduler.indexAll(if (uid == PhotoLocationEntity.LOCAL_USER) null else UserId(uid))
@@ -155,32 +192,39 @@ class FaceIndexingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        synchronized(postLock) { stopping = true }
         scope.cancel()
+        // Whatever still carries this service's id goes with it.
+        runCatching { NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID) }
         // The foreground session ended, so the diagnostics runtime reads "off" until the next start.
         FaceDiagnostics.recordFgsStop()
+        if (foregroundSinceMs != 0L) BackgroundWorkDiagnostics.record(BackgroundJob.FOREGROUND_SERVICE, SystemClock.elapsedRealtime() - foregroundSinceMs, 0)
     }
 
     /**
      * Poll the scheduler's progress and keep the notification honest: a moving count reads "N of M", a
-     * count that has stood still past [STALE_AFTER_MS] (a health park or a pause) reads the waiting line,
-     * and a walk that finished or was never running stops the service. Polling rather than collecting the
-     * flow, because a park emits nothing, yet the service still has to notice the stall to switch text and
-     * to stop itself after the grace window.
+     * count that has stood still past [STALE_AFTER_MS] (a health park) reads the waiting line, and a walk
+     * that is not running (paused, finished, idle, or waiting for its model) stops the service at once.
+     * Polling rather than collecting the flow, because a park emits nothing, yet the service still has to
+     * notice the stall to switch text and to stop itself after the grace window. A grouping that works with
+     * the count standing still beats a heartbeat instead ([faceHostSawProgress]), which counts as progress.
      */
     private fun observeProgress() {
         scope.launch {
             var lastIndexed = -1
+            var lastHeartbeat = 0L
             var lastAdvanceAt = SystemClock.elapsedRealtime()
             var lastText: String? = null
             while (isActive) {
                 val p = scheduler.progress.value
-                if (p.state == FaceIndexingState.Done || p.state == FaceIndexingState.Idle) {
+                if (!faceServiceHostsWalk(p.state)) {
                     stopIndexingService()
                     return@launch
                 }
                 val now = SystemClock.elapsedRealtime()
-                if (p.indexed > lastIndexed) {
-                    lastIndexed = p.indexed
+                if (faceHostSawProgress(p, lastIndexed, lastHeartbeat)) {
+                    lastIndexed = maxOf(lastIndexed, p.indexed)
+                    lastHeartbeat = maxOf(lastHeartbeat, p.heartbeat)
                     lastAdvanceAt = now
                 }
                 val staleFor = now - lastAdvanceAt
@@ -205,10 +249,12 @@ class FaceIndexingService : Service() {
 
     private fun startForegroundWith(p: FaceIndexingProgress) {
         val advancing = p.state == FaceIndexingState.Running && p.total > 0
-        val text = if (advancing) {
-            getString(R.string.face_index_service_progress, p.indexed, p.total)
-        } else {
-            getString(R.string.face_index_service_waiting)
+        // A walk that is not running gets no line at all: the watcher ends the service on its first look,
+        // and a paused walk is not waiting to continue.
+        val text = when {
+            advancing -> getString(R.string.face_index_service_progress, p.indexed, p.total)
+            faceServiceHostsWalk(p.state) -> getString(R.string.face_index_service_waiting)
+            else -> null
         }
         val notification = buildNotification(advancing, p.indexed, p.total, text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -218,7 +264,7 @@ class FaceIndexingService : Service() {
         }
     }
 
-    private fun buildNotification(advancing: Boolean, indexed: Int, total: Int, text: String): Notification {
+    private fun buildNotification(advancing: Boolean, indexed: Int, total: Int, text: String?): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.face_index_service_title))
@@ -241,10 +287,14 @@ class FaceIndexingService : Service() {
     }
 
     private fun postNotification(notification: Notification) {
-        // Wrapped: a denied POST_NOTIFICATIONS grant must not crash the update, the notification being
-        // informational and the service best-effort.
-        @android.annotation.SuppressLint("MissingPermission")
-        runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+        synchronized(postLock) {
+            // A stop has begun: a post now would outlive the service it describes.
+            if (stopping) return
+            // Wrapped: a denied POST_NOTIFICATIONS grant must not crash the update, the notification being
+            // informational and the service best-effort.
+            @android.annotation.SuppressLint("MissingPermission")
+            runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+        }
     }
 
     private fun stopPendingIntent(): PendingIntent {
@@ -257,8 +307,15 @@ class FaceIndexingService : Service() {
         )
     }
 
+    /**
+     * Ends the service and its notification. Called from the main thread (the Stop action, the platform's
+     * timeout) as well as from the watcher's, so the stop first shuts [postNotification] out, and then also
+     * cancels the id, in case a post landed in between and some OEMs keep it past the foreground removal.
+     */
     private fun stopIndexingService() {
+        synchronized(postLock) { stopping = true }
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID) }
         stopSelf()
     }
 
@@ -268,6 +325,7 @@ class FaceIndexingService : Service() {
         const val NOTIFICATION_ID = NotificationIds.FACE_INDEXING
         const val ACTION_STOP = "eu.akoos.photos.action.STOP_FACE_INDEX"
         const val EXTRA_USER_ID = "user_id"
+        const val EXTRA_TRIGGERS_WALK = "triggers_walk"
 
         /** How often the watcher samples progress. */
         private const val POLL_MS = 2_000L
@@ -284,13 +342,15 @@ class FaceIndexingService : Service() {
          *  resume with while the process lives. */
         @Volatile private var lastUserId: String? = null
 
-        /** Idempotently start the host for [userId]. Repeated calls route through onStartCommand and stay
+        /** Idempotently start the host for [userId]; [triggersWalk] is false when only a grouping is hosted and no
+         *  walk should begin. Repeated calls route through onStartCommand and stay
          *  running; a background-start refusal on Android 12+ is swallowed since the caller cannot know it
          *  is foreground. */
-        fun start(context: Context, userId: UserId?) {
+        fun start(context: Context, userId: UserId?, triggersWalk: Boolean = true) {
             lastUserId = userId?.id ?: PhotoLocationEntity.LOCAL_USER
             val intent = Intent(context, FaceIndexingService::class.java)
                 .putExtra(EXTRA_USER_ID, userId?.id ?: PhotoLocationEntity.LOCAL_USER)
+                .putExtra(EXTRA_TRIGGERS_WALK, triggersWalk)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.onFailure {
@@ -312,3 +372,20 @@ class FaceIndexingService : Service() {
         }
     }
 }
+
+/**
+ * Whether the foreground host stays up for a walk in [state]: only a running walk has anything to host, a
+ * health park included, as the scheduler reports it running. A paused walk does not continue on its own, so
+ * it never shows as waiting to continue; it ends the host and its notification like a finished, idle or
+ * model-less one. Pure so it is unit-tested without Android.
+ */
+internal fun faceServiceHostsWalk(state: FaceIndexingState): Boolean = state == FaceIndexingState.Running
+
+/**
+ * Whether the host saw the work it hosts move since its last look, which keeps it from stopping itself: the
+ * scanned count climbed past [lastIndexed], or the heartbeat a grouping beats while that count stands still
+ * (a batch placed, a closing step under way) climbed past [lastHeartbeat]. Pure so it is unit-tested without
+ * Android.
+ */
+internal fun faceHostSawProgress(progress: FaceIndexingProgress, lastIndexed: Int, lastHeartbeat: Long): Boolean =
+    progress.indexed > lastIndexed || progress.heartbeat > lastHeartbeat

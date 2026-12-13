@@ -22,6 +22,7 @@
 
 package eu.akoos.photos.presentation.settings
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -51,31 +52,55 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.edit
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import eu.akoos.photos.R
+import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.presentation.settings.components.CollapsibleSection
 import eu.akoos.photos.presentation.settings.components.NavRow
 import eu.akoos.photos.presentation.settings.components.RowDivider
+import eu.akoos.photos.presentation.settings.components.SectionLabel
 import eu.akoos.photos.presentation.settings.components.SettingsCard
 import eu.akoos.photos.presentation.settings.components.SettingsSubPageScaffold
 import eu.akoos.photos.presentation.settings.components.ToggleRow
 import eu.akoos.photos.presentation.theme.AppColors
 import eu.akoos.photos.presentation.theme.paletteAccent
+import eu.akoos.photos.presentation.util.AppLanguages
+import eu.akoos.photos.presentation.util.ClockFormat
+import javax.inject.Inject
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /**
  * Appearance hub — menu rows to the theme/palette and language sub-pages, plus the photo
- * timeline page. Kept thin so each concern lives on its own focused page instead of one
- * long mixed scroll.
+ * timeline page and the Albums tab's page. Kept thin so each concern lives on its own focused
+ * page instead of one long mixed scroll.
  */
 @Composable
 fun AppearanceSettingsScreen(
     onBack: () -> Unit,
     onThemeClick: () -> Unit = {},
+    onAppIconClick: () -> Unit = {},
     onLanguageClick: () -> Unit = {},
+    onTimeFormatClick: () -> Unit = {},
     onTimelineFilterClick: () -> Unit = {},
+    onAlbumsSettingsClick: () -> Unit = {},
+    onPeopleSettingsClick: () -> Unit = {},
+    onLandingTabClick: () -> Unit = {},
+    onViewerClick: () -> Unit = {},
 ) {
     SettingsSubPageScaffold(title = stringResource(R.string.settings_appearance), onBack = onBack) {
+        SectionLabel(stringResource(R.string.settings_section_look))
+        Spacer(Modifier.height(8.dp))
         SettingsCard {
             NavRow(
                 label = stringResource(R.string.settings_theme_palette),
@@ -83,15 +108,78 @@ fun AppearanceSettingsScreen(
             )
             RowDivider()
             NavRow(
+                label = stringResource(R.string.settings_app_icon),
+                onClick = onAppIconClick,
+            )
+            RowDivider()
+            NavRow(
                 label = stringResource(R.string.language_section),
                 onClick = onLanguageClick,
             )
             RowDivider()
-            // Photos timeline page: the single home for the timeline display settings
-            // (layout, category bar, albums, device folders, and the landing tab).
+            NavRow(
+                label = stringResource(R.string.settings_time_format),
+                onClick = onTimeFormatClick,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        // The photo library's own settings: the timeline's display (layout, category bar, albums,
+        // device folders), the Albums tab's page and the tab the app opens on.
+        SectionLabel(stringResource(R.string.settings_section_library))
+        Spacer(Modifier.height(8.dp))
+        SettingsCard {
             NavRow(
                 label = stringResource(R.string.settings_timeline),
                 onClick = onTimelineFilterClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.gallery_tab_albums),
+                onClick = onAlbumsSettingsClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.gallery_category_people),
+                onClick = onPeopleSettingsClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.settings_viewer),
+                onClick = onViewerClick,
+            )
+            RowDivider()
+            NavRow(
+                label = stringResource(R.string.settings_landing_tab),
+                onClick = onLandingTabClick,
+            )
+        }
+    }}
+
+/** How the photo viewer reacts to touch. Each choice of the viewer gets its own section here. */
+@Composable
+fun ViewerSettingsScreen(
+    onBack: () -> Unit,
+    viewModel: ViewerLongPressViewModel = hiltViewModel(),
+) {
+    val opensMenu by viewModel.opensMenu.collectAsStateWithLifecycle()
+    SettingsSubPageScaffold(title = stringResource(R.string.settings_viewer), onBack = onBack) {
+        SectionLabel(stringResource(R.string.settings_viewer_long_press))
+        Spacer(Modifier.height(8.dp))
+        SettingsCard {
+            ChoiceRow(
+                label = stringResource(R.string.viewer_select_text),
+                description = null,
+                selected = !opensMenu,
+                onClick = { viewModel.set(opensMenu = false) },
+            )
+            RowDivider()
+            ChoiceRow(
+                label = stringResource(R.string.settings_viewer_long_press_menu),
+                description = stringResource(R.string.settings_viewer_long_press_menu_desc),
+                selected = opensMenu,
+                onClick = { viewModel.set(opensMenu = true) },
             )
         }
     }
@@ -161,10 +249,32 @@ fun ThemeSettingsScreen(
         SettingsCard {
             ToggleRow(
                 label = stringResource(R.string.settings_tint_cloud),
-                description = stringResource(R.string.settings_tint_cloud_summary),
                 checked = state.tintCloudWithAccent,
                 onCheckedChange = { viewModel.setTintCloudWithAccent(it) },
             )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        SettingsCard {
+            ToggleRow(
+                label = stringResource(R.string.settings_seasonal_logo),
+                description = stringResource(R.string.settings_seasonal_logo_desc),
+                checked = state.seasonalLogo,
+                onCheckedChange = { viewModel.setSeasonalLogo(it) },
+            )
+        }
+
+        // Frosted pills blur a layer of the screen, which Android 11 and older cannot do.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            Spacer(Modifier.height(20.dp))
+            SettingsCard {
+                ToggleRow(
+                    label = stringResource(R.string.settings_liquid_glass),
+                    description = stringResource(R.string.settings_liquid_glass_desc),
+                    checked = state.liquidGlass,
+                    onCheckedChange = { viewModel.setLiquidGlass(it) },
+                )
+            }
         }
 
         // ── AMOLED pure-black toggle — only takes effect in dark mode, so it shows only when the
@@ -176,7 +286,6 @@ fun ThemeSettingsScreen(
             SettingsCard {
                 ToggleRow(
                     label = stringResource(R.string.settings_amoled_black),
-                    description = stringResource(R.string.settings_amoled_black_summary),
                     checked = state.amoledBlack,
                     onCheckedChange = { viewModel.setAmoledBlack(it) },
                 )
@@ -196,7 +305,7 @@ fun LanguageSettingsScreen(
     val colors = AppColors.current
 
     SettingsSubPageScaffold(title = stringResource(R.string.language_section), onBack = onBack) {
-        val options = remember_languageOptions()
+        val options = AppLanguages.all
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -217,23 +326,70 @@ fun LanguageSettingsScreen(
     }
 }
 
-private data class LanguageOption(val tag: String, val labelRes: Int)
+/** The clock choice's saved state and its one write. */
+@HiltViewModel
+class ClockFormatViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
 
+    val choice: StateFlow<ClockFormat> = context.settingsDataStore.data
+        .map { ClockFormat.fromKey(it[SettingsKeys.CLOCK_FORMAT]) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ClockFormat.AUTO)
+
+    fun set(format: ClockFormat) {
+        viewModelScope.launch { context.settingsDataStore.edit { it[SettingsKeys.CLOCK_FORMAT] = format.key } }
+    }
+}
+
+/** What a long press on the photo in the viewer does: select its text, or open the menu. */
+@HiltViewModel
+class ViewerLongPressViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
+
+    val opensMenu: StateFlow<Boolean> = context.settingsDataStore.data
+        .map { it[SettingsKeys.VIEWER_LONG_PRESS_OPENS_MENU] == true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    fun set(opensMenu: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[SettingsKeys.VIEWER_LONG_PRESS_OPENS_MENU] = opensMenu }
+        }
+    }
+}
+
+/** How the time of day is written, chosen apart from the display language. */
 @Composable
-private fun remember_languageOptions(): List<LanguageOption> = listOf(
-    LanguageOption("system", R.string.settings_language_system),
-    LanguageOption("en",     R.string.language_en),
-    LanguageOption("de",     R.string.language_de),
-    LanguageOption("es",     R.string.language_es),
-    LanguageOption("fr",     R.string.language_fr),
-    LanguageOption("hu",     R.string.language_hu),
-    LanguageOption("it",     R.string.language_it),
-    LanguageOption("nl",     R.string.language_nl),
-    LanguageOption("pl",     R.string.language_pl),
-    LanguageOption("sk",     R.string.language_sk),
-    LanguageOption("sl",     R.string.language_sl),
-    LanguageOption("cs",     R.string.language_cs),
-)
+fun ClockFormatScreen(
+    onBack: () -> Unit,
+    viewModel: ClockFormatViewModel = hiltViewModel(),
+) {
+    val choice by viewModel.choice.collectAsStateWithLifecycle()
+    val colors = AppColors.current
+    val options = listOf(
+        Triple(ClockFormat.AUTO, R.string.settings_time_format_auto, stringResource(R.string.settings_time_format_auto_desc)),
+        Triple(ClockFormat.H24, R.string.settings_time_format_24h, "13:45"),
+        Triple(ClockFormat.H12, R.string.settings_time_format_12h, "1:45 PM"),
+    )
+    SettingsSubPageScaffold(title = stringResource(R.string.settings_time_format), onBack = onBack) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.cardBg, RoundedCornerShape(12.dp))
+                .border(0.5.dp, colors.cardBorder, RoundedCornerShape(12.dp)),
+        ) {
+            options.forEachIndexed { index, (format, labelRes, description) ->
+                ChoiceRow(
+                    label = stringResource(labelRes),
+                    description = description,
+                    selected = choice == format,
+                    onClick = { viewModel.set(format) },
+                )
+                if (index < options.lastIndex) RowDivider()
+            }
+        }
+    }
+}
 
 @Composable
 private fun ThemeModePill(

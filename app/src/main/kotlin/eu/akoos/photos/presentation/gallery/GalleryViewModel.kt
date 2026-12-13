@@ -20,7 +20,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
 
 package eu.akoos.photos.presentation.gallery
 
@@ -34,6 +34,7 @@ import eu.akoos.photos.presentation.common.buildDeleteUndoAction
 import eu.akoos.photos.presentation.common.buildHideUndoAction
 import eu.akoos.photos.presentation.common.message
 import eu.akoos.photos.presentation.common.stripOutcome
+import eu.akoos.photos.presentation.common.toZipShareItem
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -51,8 +52,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -62,11 +63,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -76,6 +80,7 @@ import me.proton.core.accountmanager.domain.AccountManager
 import me.proton.core.user.domain.usecase.ObserveUser
 import eu.akoos.photos.R
 import eu.akoos.photos.data.hidden.HiddenCloudPhotos
+import eu.akoos.photos.data.hidden.HiddenSyncTimes
 import eu.akoos.photos.data.hidden.HiddenFolderProgress
 import eu.akoos.photos.data.hidden.HiddenFolderRecords
 import eu.akoos.photos.data.hidden.HiddenStorageManager
@@ -91,22 +96,30 @@ import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.model.PersonSummary
-import eu.akoos.photos.data.repository.drive.PhotoStreamService
+import eu.akoos.photos.data.repository.SyncStateSnapshot
+import eu.akoos.photos.data.repository.TimelineScreen
+import eu.akoos.photos.data.repository.TimelineScreenCache
+import eu.akoos.photos.data.repository.timelineScreenKey
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.repository.LocalMediaRepository
 import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.util.ProtonPhotosStorage
 import eu.akoos.photos.domain.usecase.CategorizeItem
 import eu.akoos.photos.domain.usecase.DeletePhotoUseCase
-import eu.akoos.photos.domain.usecase.DownloadPhotosUseCase
+import eu.akoos.photos.presentation.common.GalleryDownloads
+import eu.akoos.photos.presentation.common.awaitUnlessStopped
+import eu.akoos.photos.domain.entity.LinkBasis
 import eu.akoos.photos.domain.entity.SyncStatus
 import eu.akoos.photos.domain.usecase.GetGalleryItemsUseCase
+import eu.akoos.photos.domain.usecase.QuickStartList
 import eu.akoos.photos.domain.usecase.InvalidateStrippedLocationsUseCase
 import eu.akoos.photos.domain.usecase.MIN_FACES_TO_SHOW_PERSON
 import eu.akoos.photos.domain.usecase.MoveToFolderUseCase
 import eu.akoos.photos.domain.usecase.PendingMove
 import eu.akoos.photos.domain.usecase.ReconcileSyncStateUseCase
 import eu.akoos.photos.domain.usecase.UploadPendingUseCase
+import eu.akoos.photos.domain.usecase.LinkSides
+import eu.akoos.photos.domain.usecase.syncedRowsShownAsOne
 import eu.akoos.photos.domain.usecase.ForceUploadLocalUrisUseCase
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.StripResult
@@ -114,11 +127,14 @@ import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.looksLikeNetworkError
 import eu.akoos.photos.util.sanitizeErrorMessage
 import eu.akoos.photos.util.computeOnThisDay
+import eu.akoos.photos.util.onThisDayWindowDays
 import eu.akoos.photos.util.isBatteryLow
 import eu.akoos.photos.util.retryOnDbTear
 import eu.akoos.photos.worker.SyncWorker
+import java.text.SimpleDateFormat
 import java.util.Date
 import javax.inject.Inject
+import eu.akoos.photos.presentation.people.PeopleVisibility
 
 /** Internal bag for the flows the gallery `combine` chain produces. Lives at top
  *  level so distinctUntilChanged downstream can do structural equality on it. */
@@ -128,59 +144,205 @@ private data class GallerySources(
     val hiddenCloudLinkIds: Set<String>,
     val cloudInAlbum: Set<String>,
     val timelineExcludedBuckets: Set<String>,
+    // A full list equal to the first list still ends the partial state, so it must not compare equal.
+    val partial: Boolean = items is QuickStartList,
 )
 
 /**
- * Bucket [items] into ("MMMM yyyy", items) pairs in first-seen order. One [SimpleDateFormat] and one
- * reused [Date] (set via [Date.setTime]) for the whole list — at 52k items the previous
- * `Date(item.captureTimeMs)` per element churned the allocator on every recompute. Label format,
- * locale and first-seen order are identical to the prior inline grouping, so the timeline is
- * unchanged. groupBy yields a LinkedHashMap, preserving encounter order.
+ * Bucket [items] into ([monthYearFormat] label, items) pairs in first-seen order. Label format, locale and
+ * first-seen order are identical to a per-photo `format`, so the timeline is unchanged; see
+ * [groupByLabel] for why each day is formatted only once.
  */
-private fun groupByMonth(items: List<GalleryItem>): List<Pair<String, List<GalleryItem>>> {
-    val fmt = monthYearFormat()
-    val scratch = Date()
-    return items
-        .groupBy { item -> scratch.time = item.captureTimeMs; fmt.format(scratch) }
-        .entries.map { it.key to it.value }
-}
+internal fun groupByMonth(items: List<GalleryItem>): List<Pair<String, List<GalleryItem>>> =
+    groupByLabel(items, monthYearFormat())
 
 /**
- * Bucket [items] into ("d MMMM yyyy", items) pairs in first-seen order. Same one-format, one-Date
- * shape as [groupByMonth]; the "d MMMM yyyy" label matches the grid's prior inline Day format, so
- * the 3-column default headers are unchanged. groupBy yields a LinkedHashMap, preserving order.
+ * Bucket [items] into ("d MMMM yyyy", items) pairs in first-seen order. The "d MMMM yyyy" label
+ * matches the grid's Day format, so the 3-column default headers are unchanged.
  */
-private fun groupByDay(items: List<GalleryItem>): List<Pair<String, List<GalleryItem>>> {
-    val fmt = dayMonthYearFormat()
+internal fun groupByDay(items: List<GalleryItem>): List<Pair<String, List<GalleryItem>>> =
+    groupByLabel(items, dayMonthYearFormat())
+
+/**
+ * Bucket [items] by [fmt]'s label in first-seen order, formatting each local calendar day once: both
+ * header patterns read only the day, month and year, so every instant of a day yields the same label.
+ * The day is taken in [fmt]'s own zone, with the offset that zone has at that instant, so it is
+ * exactly the day the formatter would print. A library of a hundred thousand photos spans a few
+ * thousand days, so this is a few thousand formats per pass instead of one per photo, on a pass that
+ * runs on every list change.
+ */
+private fun groupByLabel(items: List<GalleryItem>, fmt: SimpleDateFormat): List<Pair<String, List<GalleryItem>>> {
+    if (items.isEmpty()) return emptyList()
+    val zone = fmt.timeZone
     val scratch = Date()
-    return items
-        .groupBy { item -> scratch.time = item.captureTimeMs; fmt.format(scratch) }
-        .entries.map { it.key to it.value }
+    val labelByDay = HashMap<Long, String>()
+    val groups = LinkedHashMap<String, MutableList<GalleryItem>>()
+    for (item in items) {
+        val ms = item.captureTimeMs
+        val localDay = Math.floorDiv(ms + zone.getOffset(ms), DAY_MS)
+        val label = labelByDay.getOrPut(localDay) { scratch.time = ms; fmt.format(scratch) }
+        groups.getOrPut(label) { ArrayList() }.add(item)
+    }
+    return groups.map { (label, members) -> label to members }
 }
+
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** Whether this process has timed its first read of the settings for the timeline. */
+private val settingsFirstReadMarked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** The first value at once, then the latest at most once per [periodMs], and the last one when the flow ends. */
+internal fun <T> kotlinx.coroutines.flow.Flow<T>.sampleAfterFirst(periodMs: Long): kotlinx.coroutines.flow.Flow<T> =
+    kotlinx.coroutines.flow.channelFlow {
+        val rest = kotlinx.coroutines.channels.Channel<T>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        var first = true
+        collect { value ->
+            if (first) {
+                first = false
+                send(value)
+                launch {
+                    delay(periodMs)
+                    for (next in rest) {
+                        send(next)
+                        delay(periodMs)
+                    }
+                }
+            } else {
+                rest.send(value)
+            }
+        }
+        rest.close()
+    }
+
+/**
+ * Whether [dir] holds at least one decrypted thumbnail (`thumb_<id>.jpg`). Stops at the first one: the
+ * cache of a large library holds tens of thousands of files, and listing them all built an object per
+ * file on every gallery start just to learn whether the list was empty. A folder that is missing or
+ * cannot be read holds none.
+ */
+internal fun holdsCachedThumbnail(dir: java.io.File): Boolean = runCatching {
+    java.nio.file.Files.newDirectoryStream(dir.toPath()).use { stream ->
+        stream.any { path ->
+            val name = path.fileName.toString()
+            name.startsWith("thumb_") && name.endsWith(".jpg")
+        }
+    }
+}.getOrDefault(false)
 
 /** Output of the off-main gallery computation: the hidden/bucket-filtered list (→ items), the
  *  tab/content-filtered list (→ filteredItems), the local-only pending count, and the month + day +
  *  "On this day" groupings now produced here instead of inside Compose composition. */
+/** How many of the timeline's top photos are kept for the next cold start's first paint. */
+private const val TIMELINE_SCREEN_ITEMS = 600
+
+/** The longest a changed timeline waits before its top is kept again, when no photo left it. */
+private const val TIMELINE_SCREEN_WRITE_EVERY_MS = 5_000L
+
+/** Whether a kept screen may paint over [state]: nothing shown yet and the plain, unfiltered timeline. */
+internal fun showsKeptScreen(state: GalleryUiState): Boolean =
+    state.items.isEmpty() && state.selectedFilter == GalleryFilter.All &&
+        state.contentFilter == ContentFilter() && state.selectedPersonId == null
+
+/** The cloud-only photos of a kept [screen]: the only cells that paint from the thumbnail store. */
+internal fun keptScreenCloudOnlyIds(screen: TimelineScreen): Set<String> =
+    (screen.items.asSequence() + screen.onThisDay.asSequence())
+        .mapNotNullTo(LinkedHashSet()) { (it as? GalleryItem.CloudOnly)?.cloud?.linkId }
+
+/** Whether a photo of the [kept] top is gone from [next] within the span [next] covers; true when nothing is kept yet. */
+internal fun screenLostAny(kept: List<GalleryItem>?, next: List<GalleryItem>): Boolean {
+    if (kept == null) return true
+    val floor = next.lastOrNull()?.captureTimeMs ?: return kept.isNotEmpty()
+    val nextIds = next.mapTo(HashSet()) { it.stableId }
+    return kept.any { it.captureTimeMs >= floor && it.stableId !in nextIds }
+}
+
 private data class GalleryComputed(
     val items: List<GalleryItem>,
     val filtered: List<GalleryItem>,
     val monthGroups: List<Pair<String, List<GalleryItem>>>,
     val dayGroups: List<Pair<String, List<GalleryItem>>>,
     val onThisDay: List<Pair<Int, List<GalleryItem>>>,
+    val onThisDaySource: List<GalleryItem>,
 )
+
+/**
+ * Cloud ids of the SYNCED rows that name a device file: the backed-up photos this device also holds.
+ * A row with a blank uri names no file and leaves its id out. A row resting on a name counts only
+ * while [syncedRowsShownAsOne] shows its file and photo as one on the merge's own [sides], the check the
+ * gallery's pairing makes, so the badge never says "on device" for a photo the gallery shows apart.
+ * With neither kind of row the answer is the snapshot's own
+ * [SyncStateSnapshot.Rows.syncedCloudIds], shared with its other readers.
+ */
+internal fun syncedCloudIdsOnDevice(sync: SyncStateSnapshot.Rows, sides: LinkSides): Set<String> =
+    if (sync.rows.none {
+            it.status == SyncStatus.SYNCED && (it.localUri.isBlank() || it.linkBasis != LinkBasis.PROVEN)
+        }
+    ) {
+        sync.syncedCloudIds
+    } else {
+        val shown = syncedRowsShownAsOne(sync.rows, sides)
+        sync.rows.asSequence()
+            .filter { it.status == SyncStatus.SYNCED && it.localUri.isNotBlank() && shown(it) }
+            .mapNotNull { it.cloudFileId }
+            .toSet()
+    }
+
+/**
+ * Runs [wake] only when [userId] has an upload queued: the worker shows its "Checking for new photos"
+ * notification the moment it starts, so waking it with nothing to upload flashed that notification every
+ * time the gallery was entered again (for instance on leaving the search). Returns whether it woke it.
+ */
+internal suspend fun wakeSyncIfUploadQueued(
+    syncStateRepo: SyncStateRepository,
+    userId: me.proton.core.domain.entity.UserId,
+    wake: suspend () -> Unit,
+): Boolean {
+    if (syncStateRepo.countPendingUploads(userId).first() <= 0) return false
+    wake()
+    return true
+}
+
+/**
+ * Holds a back-up's end back for [holdMs]. Between two photos the pipeline reports Done and then the next one
+ * starting, which flipped the back-up pill off and on again for every photo (it vanished and slid back in with
+ * a new count each time). A start reaches [apply] at once and drops a pending end; the end reaches it only
+ * once nothing has started for [holdMs].
+ */
+internal class UploadEndHold(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val holdMs: Long,
+    private val apply: (syncing: Boolean, evt: eu.akoos.photos.domain.usecase.UploadProgress) -> Unit,
+) {
+    private var endJob: Job? = null
+
+    fun onProgress(syncing: Boolean, evt: eu.akoos.photos.domain.usecase.UploadProgress) {
+        if (syncing) {
+            endJob?.cancel()
+            endJob = null
+            apply(true, evt)
+        } else if (endJob == null) {
+            endJob = scope.launch {
+                delay(holdMs)
+                endJob = null
+                apply(false, evt)
+            }
+        }
+    }
+}
 
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val peopleVisibility: PeopleVisibility,
+    private val sameNamedPeopleMerge: eu.akoos.photos.domain.usecase.SameNamedPeopleMerge,
     private val getGalleryItems: GetGalleryItemsUseCase,
     private val cloudRepo: DrivePhotoRepository,
-    private val photoStreamService: PhotoStreamService,
     private val thumbnailUrlStore: eu.akoos.photos.data.repository.drive.ThumbnailUrlStore,
     private val localRepo: LocalMediaRepository,
     private val accountManager: AccountManager,
     private val observeUser: ObserveUser,
     private val deletePhotoUseCase: DeletePhotoUseCase,
-    private val downloadPhotos: DownloadPhotosUseCase,
+    private val galleryDownloads: GalleryDownloads,
     private val reconcile: ReconcileSyncStateUseCase,
     private val upload: UploadPendingUseCase,
     private val forceUploadLocalUris: ForceUploadLocalUrisUseCase,
@@ -191,6 +353,7 @@ class GalleryViewModel @Inject constructor(
     private val transferCenter: TransferCenter,
     private val undoController: eu.akoos.photos.presentation.common.UndoController,
     private val syncStateRepo: SyncStateRepository,
+    private val syncStateSnapshot: SyncStateSnapshot,
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
     private val albumPhotoMembershipDao: eu.akoos.photos.data.db.dao.AlbumPhotoMembershipDao,
     private val photoListingDao: eu.akoos.photos.data.db.dao.PhotoListingDao,
@@ -202,12 +365,32 @@ class GalleryViewModel @Inject constructor(
     private val cryptoServiceClient: eu.akoos.photos.crypto.CryptoServiceClient,
     private val faceDao: eu.akoos.photos.data.db.dao.FaceDao,
     private val observePeopleUseCase: eu.akoos.photos.domain.usecase.ObservePeopleUseCase,
-    private val addPhotosToPersonUseCase: eu.akoos.photos.domain.usecase.AddPhotosToPersonUseCase,
     private val moveToFolder: MoveToFolderUseCase,
+    private val folderDelete: eu.akoos.photos.presentation.folders.DeviceFolderDeleteController,
+    private val sharedBackup: eu.akoos.photos.data.sharedbackup.SharedBackupScheduler,
+    private val labelRepo: eu.akoos.photos.data.label.PhotoLabelRepository,
+    private val startupWorkGate: eu.akoos.photos.util.StartupWorkGate,
+    private val readHold: eu.akoos.photos.util.StartupReadHold,
+    private val screenCache: TimelineScreenCache,
+    @eu.akoos.photos.di.AppScope private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
+
+    /** [uiState] without the back-up ticks: it changes only when something the screen body shows
+     *  changes, so an upload progress frame does not recompose the screen. The list fields keep their
+     *  instances, which keeps the equality check cheap. */
+    val screenState: StateFlow<GalleryUiState> = _uiState
+        .map { it.withoutProgress() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _uiState.value.withoutProgress())
+
+    /** The back-up and transfer ticks [screenState] leaves out, for the avatar and the progress pill. */
+    val progress: StateFlow<GalleryProgress> = _uiState
+        .map { it.progress() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _uiState.value.progress())
 
     /**
      * One-shot carrier for the multi-select share intent. A ViewModel can't call startActivity,
@@ -228,6 +411,13 @@ class GalleryViewModel @Inject constructor(
      *  (the hearts do), so only a refused write emits here. */
     private val _favoriteFailure = MutableSharedFlow<String>(replay = 0, extraBufferCapacity = 1)
     val favoriteFailure: SharedFlow<String> = _favoriteFailure.asSharedFlow()
+    val zipShare = eu.akoos.photos.presentation.common.ZipShareController(
+        viewModelScope, context,
+        onIntent = { _shareIntent.tryEmit(it) },
+        onMessage = { _favoriteFailure.tryEmit(it) },
+        onStarted = { clearSelection() },
+        extraHiddenLinkIds = { cloudRepo.observeHiddenAlbumMemberLinkIds().first() },
+    )
 
     /** Existing device folders the "Move to folder" picker offers as targets, grouped from the local
      *  photos already in the feed (device-only + synced), most-populated first, one row per bucket.
@@ -303,6 +493,18 @@ class GalleryViewModel @Inject constructor(
         .map { it > 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Whether on-device face recognition is on (the AI master and the face switch), which offers Add to
+     *  person on the selection, for a guest as for an account. Off until the switches resolve, so the
+     *  action never flashes in. */
+    val faceEnabled: StateFlow<Boolean> = context.settingsDataStore.data
+        .map { it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.FACE_ENABLED] == true }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** The user's "days either side" choice for the "On this day" carousel. */
+    private val onThisDayWindow: StateFlow<Int> = context.onThisDayWindowDays()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
     /** Avatar dot tap → re-run a check, which re-opens the update dialog if an update is still
      *  available (the Activity's UpdaterHost renders it). Works after a relaunch where the in-memory
      *  pending update was lost but the dot is lit from the persisted marker. */
@@ -317,14 +519,13 @@ class GalleryViewModel @Inject constructor(
     val downloadedCloudLinkIds: StateFlow<Set<String>> = accountManager.getPrimaryUserId()
         .flatMapLatest { userId ->
             if (userId == null) flowOf(emptySet())
-            else syncStateRepo.observeAll(userId).map { states ->
-                states.asSequence()
-                    .filter { it.status == SyncStatus.SYNCED }
-                    .filter { it.cloudFileId != null && it.localUri.isNotBlank() }
-                    .map { it.cloudFileId!! }
-                    .toSet()
-            }
+            // With the merge's own sides, so a row resting on a name is weighed by the check the
+            // gallery's pairing makes.
+            else combine(syncStateSnapshot.observe(userId), getGalleryItems.linkSides(userId)) { sync, sides ->
+                syncedCloudIdsOnDevice(sync, sides)
+            }.distinctUntilChanged()
         }
+        .flowOn(Dispatchers.Default)
         .retryOnDbTear("GalleryDownloadedIds")
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
@@ -333,11 +534,130 @@ class GalleryViewModel @Inject constructor(
      *  pass the `if (isSyncing) return` gate before either has set it to true. */
     private val syncInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** Applies the back-up's progress, its end once no new photo has started for [UPLOAD_END_HOLD_MS]. */
+    private val uploadEndHold = UploadEndHold(viewModelScope, UPLOAD_END_HOLD_MS, ::applyUploadProgress)
+
+    /** Each labelled photo's label keys, which [applyContentFilter] matches a picked label against. */
+    @Volatile
+    private var labelIndex: Map<String, Set<String>> = emptyMap()
+
+    /**
+     * Cached primary userId for synchronous use by PhotoCell's thumbnail decrypt
+     * lambdas. Compose can't suspend on a Flow inside its body without forcing
+     * recomposition on every emission, so we stash the resolved value here and let
+     * cells read it cheaply during the grid scroll. Null until the first emission
+     * lands. In that window the cells just won't request thumbnails (the next
+     * recomposition triggered by the userId update will queue them).
+     */
+    @Volatile private var primaryUserId: me.proton.core.domain.entity.UserId? = null
+
+    // The avatar's UP arrow has two independent sources: the backup pipeline (upload.progress) and
+    // any TransferCenter UPLOAD transfer (an editor edit-upload). Each is tracked separately and the
+    // two are ORed into hasActiveUpload, so a frame from one source never clears what the other set.
+    private var backupUploading = false
+    private var transferUploading = false
+
+    /** The in-flight off-main month + day re-bucket from a filter toggle; cancelled when a newer
+     *  toggle supersedes it so the last filter always wins. */
+    private var monthGroupsJob: kotlinx.coroutines.Job? = null
+
+    /** The write-consent request stashed while the user approves the system dialog, replayed by
+     *  [onMovePermissionGranted] and dropped by [clearPendingMove]. */
+    private var stashedMove: PendingMove? = null
+
+    /** Holds the cloud-delete work that was deferred until the user confirms the Android 11+
+     *  system trash dialog. Cleared on commit OR on cancel. */
+    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
+
+    /** Private URIs of a hide whose intent is journalled and whose system delete has not confirmed
+     *  yet. Published into HIDDEN_PHOTO_URIS once it does. */
+    private var pendingHidePrivateUris: List<String> = emptyList()
+
+    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
+     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
+    private var pendingHideCloudLinkIds: List<String> = emptyList()
+
+    /** The device photos the running hide claimed, released once it is published or undone. */
+    private var pendingHideSources: Set<String> = emptySet()
+
+    /** done/total of a device folder moving into the vault, or null when none is. Drives the pill
+     *  this screen already shows background work in: a folder can hold thousands and each file is
+     *  copied on its own, so the user watches the count and stops it from where they pressed. */
+    private val _folderHideProgress = MutableStateFlow<HiddenFolderProgress?>(null)
+    val folderHideProgress: StateFlow<HiddenFolderProgress?> = _folderHideProgress.asStateFlow()
+
+    /** The running folder hide, so a second tap cannot start a parallel one. */
+    private var folderHideJob: kotlinx.coroutines.Job? = null
+
+    /** Raised by [cancelFolderHide] and polled between photos. A flag rather than a job cancel, so a
+     *  stopped hide still records and deletes the originals of everything it already copied. */
+    private val stopFolderHide = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private val _folderHideRequest = MutableStateFlow<FolderHideRequest?>(null)
+    /** The folder hide awaiting confirmation, or null when none is. */
+    val folderHideRequest: StateFlow<FolderHideRequest?> = _folderHideRequest.asStateFlow()
+
+    /** The device folder delete awaiting confirmation, or null when none is. */
+    val folderDeleteRequest: StateFlow<eu.akoos.photos.presentation.folders.DeviceFolderDeleteRequest?> =
+        folderDelete.request
+
+    /** The folder a running hide flagged as hidden, cleared once that hide has landed. Null when no
+     *  folder hide is in flight, which is every selection hide. */
+    private var pendingHideFolderName: String? = null
+
+    /** The photos another device hid that the hide now running moves into the vault, by link id. */
+    private var remoteHideBatch: Set<String> = emptySet()
+
+    /** Single-photo public-link state surfaced in the manage-link sheet, owned by [publicLink]. */
+    val publicLinkState: StateFlow<eu.akoos.photos.presentation.viewer.PublicLinkState> = publicLink.state
+
+    /** Strip config + counters carried across an Android 10+ write-permission dialog so the
+     *  granted retry strips the deferred foreign URIs and folds them into the final tally. */
+    private var pendingStripConfig: MetadataStripConfig? = null
+    private var pendingStripUris: List<String> = emptyList()
+    private var pendingStripStripped = 0
+    private var pendingStripSkipped = 0
+    private var pendingStripFailed = 0
+
+    /** The photos "On this day" was last read from: the list on screen, or a first list's own older photos. */
+    @Volatile private var onThisDaySource: List<GalleryItem> = emptyList()
+
+    private val screenCacheTried = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var screenWrite: Job? = null
+    private val screenWriter = LatestScreenWriter<KeptScreen>(
+        keyOf = { screenKey(it.userId) },
+        write = { key, kept -> screenCache.write(key, kept.screen) },
+    )
+    @Volatile private var keptScreenItems: List<GalleryItem>? = null
+
+    /** Writes the waiting screen when the app leaves the foreground, before the process may go. */
+    private val screenFlushOnStop = object : androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+            if (!screenWriter.hasPending) return
+            screenWrite?.cancel()
+            screenWrite = appScope.launch(Dispatchers.IO) { writePendingScreen() }
+        }
+    }.also { androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(it) }
+
     init {
+        readHold.arm()
+        watchRemoteHides()
+        // A change of the range regroups the carousel from the library already on screen.
+        viewModelScope.launch {
+            onThisDayWindow.collect { days ->
+                val items = onThisDaySource
+                if (items.isEmpty()) return@collect
+                val groups = withContext(Dispatchers.Default) { computeOnThisDay(items, days) }
+                _uiState.update { it.copy(onThisDayGroups = groups) }
+            }
+        }
         // A photo stranded between hidden and visible is missing from THIS screen, and the person
         // looking for it has no reason to open the hidden area, which was the only place the repair
         // ran. It belongs where the absence shows.
-        viewModelScope.launch { runCatching { hiddenVaultJournal.reconcile() } }
+        viewModelScope.launch {
+            startupWorkGate.awaitRelease()
+            runCatching { hiddenVaultJournal.reconcile() }
+        }
         observeGallery()
         observePendingUploadCount()
         observeUserInitial()
@@ -345,6 +665,7 @@ class GalleryViewModel @Inject constructor(
         observeFolderSettings()
         observeGridPreferences()
         observeFavorites()
+        observeLabels()
         observeOfflinePins()
         observeUndoRestores()
         observeBackgroundUploadProgress()
@@ -355,17 +676,30 @@ class GalleryViewModel @Inject constructor(
         observePeople()
         resumeFaceIndexingOnLaunch()
         resumeSemanticIndexingOnLaunch()
+        scanNewPhotosAsTheyArrive()
     }
 
     /**
-     * Cached primary userId for synchronous use by PhotoCell's thumbnail decrypt
-     * lambdas. Compose can't suspend on a Flow inside its body without forcing
-     * recomposition on every emission, so we stash the resolved value here and let
-     * cells read it cheaply during the grid scroll. Null until the first emission
-     * lands — in that window the cells just won't request thumbnails (the next
-     * recomposition triggered by the userId update will queue them).
+     * Starts the face and photo-search scans when photos arrive while the app is running (taken, saved,
+     * or come in from another device), once the library has stayed as it is for a moment, so a new photo
+     * joins People and search without a restart or a pull. Same switches and battery gate as at start-up;
+     * a scan already running takes them in on its own.
      */
-    @Volatile private var primaryUserId: me.proton.core.domain.entity.UserId? = null
+    private fun scanNewPhotosAsTheyArrive() {
+        viewModelScope.launch(Dispatchers.Default) {
+            var seen: LibraryMark? = null
+            var owed = false
+            _uiState.map { libraryMarkOf(it.items) }.distinctUntilChanged().collectLatest { mark ->
+                if (libraryGained(seen, mark)) owed = true
+                seen = mark
+                if (!owed) return@collectLatest
+                delay(NEW_PHOTOS_SCAN_DELAY_MS)
+                owed = false
+                resumeFaceIndexingOnLaunch()
+                resumeSemanticIndexingOnLaunch()
+            }
+        }
+    }
 
     private fun observePrimaryUserId() {
         viewModelScope.launch {
@@ -418,20 +752,6 @@ class GalleryViewModel @Inject constructor(
         cloudRepo.requestThumbnailDecrypt(userId, linkIds)
     }
 
-    /**
-     * Mirror [UploadPendingUseCase.progress] into [GalleryUiState.isSyncing] so the avatar
-     * spinner reflects ALL upload activity — not just the foreground [doSync] calls. Without
-     * this, a SyncWorker tick that started from the MediaStore ContentObserver (camera fired)
-     * uploads silently and the user has no in-app indicator that anything is happening.
-     *
-     * Idle frames clear the flag; per-file Uploading/Queued frames set it.
-     */
-    // The avatar's UP arrow has two independent sources: the backup pipeline (upload.progress) and
-    // any TransferCenter UPLOAD transfer (an editor edit-upload). Each is tracked separately and the
-    // two are ORed into hasActiveUpload, so a frame from one source never clears what the other set.
-    private var backupUploading = false
-    private var transferUploading = false
-
     /** Drives the avatar's DOWN arrow from the TransferCenter (downloads + offline pins), and folds a
      *  TransferCenter UPLOAD transfer into the UP arrow alongside the backup pipeline. */
     private fun observeActiveTransfers() {
@@ -448,6 +768,14 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Mirror [UploadPendingUseCase.progress] into [GalleryUiState.isSyncing] so the avatar
+     * spinner reflects ALL upload activity, not just the foreground [doSync] calls. Without
+     * this, a SyncWorker tick that started from the MediaStore ContentObserver (camera fired)
+     * uploads silently and the user has no in-app indicator that anything is happening.
+     *
+     * Idle frames clear the flag; per-file Uploading/Queued frames set it.
+     */
     private fun observeBackgroundUploadProgress() {
         viewModelScope.launch {
             upload.progress.collect { evt ->
@@ -458,6 +786,7 @@ class GalleryViewModel @Inject constructor(
                 // Idle / Done / Failed all flip it back off.
                 val syncing = when (evt.status) {
                     eu.akoos.photos.domain.usecase.UploadStatus.Queued -> true
+                    eu.akoos.photos.domain.usecase.UploadStatus.Compressing -> true
                     eu.akoos.photos.domain.usecase.UploadStatus.Encrypting -> true
                     eu.akoos.photos.domain.usecase.UploadStatus.Uploading -> true
                     eu.akoos.photos.domain.usecase.UploadStatus.Done -> false
@@ -466,19 +795,27 @@ class GalleryViewModel @Inject constructor(
                     eu.akoos.photos.domain.usecase.UploadStatus.WaitingForWifi -> false
                     eu.akoos.photos.domain.usecase.UploadStatus.PreparingBackup -> false
                     eu.akoos.photos.domain.usecase.UploadStatus.StorageFull -> false
+                    eu.akoos.photos.domain.usecase.UploadStatus.Cancelled -> false
                 }
-                backupUploading = syncing
-                _uiState.update {
-                    it.copy(
-                        isSyncing = syncing,
-                        // The up arrow ORs the backup pipeline with any TransferCenter UPLOAD (an
-                        // editor edit-upload); downloads/offline come from observeActiveTransfers.
-                        hasActiveUpload = backupUploading || transferUploading,
-                        uploadDoneIdx = if (syncing) evt.doneIdx else 0,
-                        uploadTotalCount = if (syncing) evt.totalCount else 0,
-                    )
-                }
+                // Between two photos the pipeline reports Done and then the next one starting, which flipped this
+                // off and on again for every photo (the back-up pill vanished and slid back in with a new
+                // count each time). The end is applied only once nothing has started for a moment.
+                uploadEndHold.onProgress(syncing, evt)
             }
+        }
+    }
+
+    private fun applyUploadProgress(syncing: Boolean, evt: eu.akoos.photos.domain.usecase.UploadProgress) {
+        backupUploading = syncing
+        _uiState.update {
+            it.copy(
+                isSyncing = syncing,
+                // The up arrow ORs the backup pipeline with any TransferCenter UPLOAD (an
+                // editor edit-upload); downloads/offline come from observeActiveTransfers.
+                hasActiveUpload = backupUploading || transferUploading,
+                uploadDoneIdx = if (syncing) evt.doneIdx else 0,
+                uploadTotalCount = if (syncing) evt.totalCount else 0,
+            )
         }
     }
 
@@ -494,14 +831,45 @@ class GalleryViewModel @Inject constructor(
                     // gallery emission re-applied it — a visible flicker while "Hide photos in
                     // albums" is on.
                     val filtered = applyFilter(
-                        applyContentFilter(state.items, state.contentFilter),
+                        applyContentFilter(state.items, state.contentFilter, state.offlinePinIds),
                         state.selectedFilter,
                         favIds,
                         state.albumHideCloudIds,
                         state.offlinePinIds,
+                        labelFiltered = LabelFilter.bypassesAlbumHide(state.contentFilter),
                     )
                     _uiState.update { it.copy(favoriteIds = favIds, filteredItems = filtered) }
                     recomputeMonthGroups(filtered)
+                }
+        }
+    }
+
+    /**
+     * The account's labels (a guest's own when signed out): their names and counts for the filter sheet and the
+     * pill, and each photo's label keys for the label filter. A picked label the account no longer has leaves the
+     * filter, and the timeline is filtered again whenever the labels change while one is picked.
+     */
+    private fun observeLabels() {
+        viewModelScope.launch {
+            labelRepo.observeLabelUsage()
+                .catch { }
+                .collect { usage ->
+                    val state = _uiState.value
+                    _uiState.update { it.copy(labelUsage = usage) }
+                    val pruned = LabelFilter.prune(state.contentFilter, usage)
+                    if (pruned != state.contentFilter) setContentFilter(pruned)
+                }
+        }
+        viewModelScope.launch {
+            labelRepo.observeLabelsByPhoto()
+                .map { LabelFilter.index(it) }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
+                .catch { }
+                .collect { index ->
+                    labelIndex = index
+                    val filter = _uiState.value.contentFilter
+                    if (filter.labelKeys.isNotEmpty()) setContentFilter(filter)
                 }
         }
     }
@@ -517,13 +885,16 @@ class GalleryViewModel @Inject constructor(
                 .distinctUntilChanged()
                 .collect { ids ->
                     val state = _uiState.value
-                    if (state.selectedFilter == GalleryFilter.Offline) {
+                    if (state.selectedFilter == GalleryFilter.Offline ||
+                        state.contentFilter.syncStatus == SyncStatusFilter.Offline
+                    ) {
                         val filtered = applyFilter(
-                            applyContentFilter(state.items, state.contentFilter),
+                            applyContentFilter(state.items, state.contentFilter, ids),
                             state.selectedFilter,
                             state.favoriteIds,
                             state.albumHideCloudIds,
                             ids,
+                            labelFiltered = LabelFilter.bypassesAlbumHide(state.contentFilter),
                         )
                         _uiState.update { it.copy(offlinePinIds = ids, filteredItems = filtered) }
                         recomputeMonthGroups(filtered)
@@ -546,14 +917,12 @@ class GalleryViewModel @Inject constructor(
      */
     private fun observePeople() {
         val peopleFlow = combine(
-            context.settingsDataStore.data
-                .map { it[SettingsKeys.AI_FEATURES_ENABLED] == true && it[SettingsKeys.FACE_ENABLED] == true }
-                .distinctUntilChanged(),
+            peopleVisibility.visible(),
             accountManager.getPrimaryUserId(),
         ) { aiOn, userId -> aiOn to userId }
             .flatMapLatest { (aiOn, userId) ->
                 if (!aiOn) flowOf(emptyList<PersonSummary>())
-                else observePeopleUseCase(userId, uiState.map { it.items }.distinctUntilChanged())
+                else observePeopleUseCase(userId, uiState.map { it.items }.distinctUntilChanged(), namedOnly = true)
             }
         viewModelScope.launch {
             peopleFlow.collectLatest { summaries ->
@@ -617,11 +986,12 @@ class GalleryViewModel @Inject constructor(
     private fun recomputeFilteredForPerson() {
         val state = _uiState.value
         val filtered = applyFilter(
-            applyContentFilter(state.items, state.contentFilter),
+            applyContentFilter(state.items, state.contentFilter, state.offlinePinIds),
             state.selectedFilter,
             state.favoriteIds,
             state.albumHideCloudIds,
             state.offlinePinIds,
+            labelFiltered = LabelFilter.bypassesAlbumHide(state.contentFilter),
         )
         _uiState.update { it.copy(filteredItems = filtered) }
         recomputeMonthGroups(filtered)
@@ -696,9 +1066,7 @@ class GalleryViewModel @Inject constructor(
      */
     private suspend fun reconcileThumbnailCacheThenSeed(userId: me.proton.core.domain.entity.UserId) {
         val thumbsDir = java.io.File(context.cacheDir, "thumbnails")
-        val cacheEmpty = thumbsDir.listFiles { f ->
-            f.name.startsWith("thumb_") && f.name.endsWith(".jpg")
-        }?.isEmpty() ?: true // null = dir missing/unreadable, treat as empty
+        val cacheEmpty = !holdsCachedThumbnail(thumbsDir)
         if (cacheEmpty) {
             val hasSeedRows = runCatching { photoListingDao.getThumbnailUrlSeed(userId.id).isNotEmpty() }
                 .getOrDefault(false)
@@ -713,27 +1081,121 @@ class GalleryViewModel @Inject constructor(
         thumbnailUrlStore.seed(userId)
     }
 
+    /** The key the timeline's kept screen is read and written under; null when the media access is unknown. */
+    private suspend fun screenKey(userId: me.proton.core.domain.entity.UserId?): String? {
+        val environment = localRepo.currentMediaEnvironment() ?: return null
+        val settings = runCatching { context.settingsDataStore.data.first() }.getOrNull() ?: return null
+        return timelineScreenKey(userId?.id, environment, settings.asMap().mapKeys { it.key.name })
+    }
+
+    /** Paints the screen kept by the last run until the first real list replaces it; once per screen. */
+    private suspend fun showKeptScreen(userId: me.proton.core.domain.entity.UserId?) {
+        if (!screenCacheTried.compareAndSet(false, true)) return
+        val screen = withContext(Dispatchers.IO) {
+            screenKey(userId)?.let(screenCache::read)?.also { screen ->
+                if (userId != null) {
+                    thumbnailUrlStore.seedFromDisk(keptScreenCloudOnlyIds(screen), java.io.File(context.cacheDir, "thumbnails"))
+                }
+            }
+        } ?: return
+        val shown = withContext(Dispatchers.Default) {
+            Triple(groupByMonth(screen.items), groupByDay(screen.items), computeOnThisDay(screen.onThisDay, onThisDayWindow.value))
+        }
+        var applied = false
+        _uiState.update { state ->
+            if (!showsKeptScreen(state)) return@update state
+            applied = true
+            state.copy(
+                isLoading = false,
+                isPartialList = true,
+                isScreenCache = true,
+                items = screen.items,
+                filteredItems = screen.items,
+                monthGroups = shown.first,
+                dayGroups = shown.second,
+                onThisDayGroups = shown.third,
+                hiddenCloudLinkIds = screen.hiddenCloudLinkIds,
+                albumHideCloudIds = screen.albumHideCloudIds,
+            )
+        }
+        if (applied) {
+            onThisDaySource = screen.onThisDay
+            eu.akoos.photos.util.PerfDiagnostics.mark("quickstart:screen-cache", screen.items.size)
+        }
+    }
+
+    /** Keeps the top of the full timeline for the next cold start: at once when a photo left it, else at most every few seconds. */
+    private fun keepScreen(userId: me.proton.core.domain.entity.UserId?, computed: GalleryComputed, sources: GallerySources) {
+        val state = _uiState.value
+        if (state.selectedFilter != GalleryFilter.All || state.contentFilter != ContentFilter() || state.selectedPersonId != null) return
+        val head = computed.filtered.take(TIMELINE_SCREEN_ITEMS)
+        val onThisDay = computed.onThisDay.flatMap { it.second }
+        val links = (head + onThisDay).mapNotNullTo(HashSet()) { item ->
+            when (item) {
+                is GalleryItem.Synced -> item.cloud.linkId
+                is GalleryItem.CloudOnly -> item.cloud.linkId
+                is GalleryItem.LocalOnly -> null
+            }
+        }
+        screenWriter.offer(
+            KeptScreen(
+                userId,
+                TimelineScreen(
+                    head,
+                    onThisDay,
+                    sources.hiddenCloudLinkIds.filterTo(HashSet()) { it in links },
+                    sources.cloudInAlbum.filterTo(HashSet()) { it in links },
+                ),
+            ),
+        )
+        if (screenLostAny(keptScreenItems, head)) {
+            screenWrite?.cancel()
+            screenWrite = appScope.launch(Dispatchers.IO) { writePendingScreen() }
+        } else if (screenWrite?.isActive != true) {
+            screenWrite = appScope.launch(Dispatchers.IO) {
+                delay(TIMELINE_SCREEN_WRITE_EVERY_MS)
+                writePendingScreen()
+            }
+        }
+    }
+
+    private class KeptScreen(val userId: me.proton.core.domain.entity.UserId?, val screen: TimelineScreen)
+
+    private suspend fun writePendingScreen() {
+        screenWriter.flush()?.let { keptScreenItems = it.screen.items }
+    }
+
     private fun observeGallery() {
         viewModelScope.launch {
             // Re-subscribe when the primary account changes rather than capturing the first value: a
             // signed-in user emits one stable id (the pipeline below is unchanged), but a no-account
             // session starts null and a later sign-in swaps the feed in place. collectLatest cancels the
             // previous run and rebuilds against the new id.
+            var shownUser: me.proton.core.domain.entity.UserId? = null
             accountManager.getPrimaryUserId().distinctUntilChanged().collectLatest { userId ->
+                // A screen kept for one account never shows after its sign-out or for another one.
+                if (shownUser != null && userId != shownUser) withContext(Dispatchers.IO) { screenCache.drop() }
+                shownUser = userId
                 observeGalleryForUser(userId)
             }
         }
     }
 
     private suspend fun observeGalleryForUser(userId: me.proton.core.domain.entity.UserId?) = coroutineScope {
+        launch { showKeptScreen(userId) }
         // Prime the thumbnail-URL store from the DB once, off the Main thread, so cells decrypted in
         // a previous session paint immediately (the timeline projection no longer carries the URL).
         // Detached so it never delays the item stream below; the DAO read is off-Main already.
         if (userId != null) launch(Dispatchers.Default) {
+            // A file check per row, so not while the first list is drawn.
+            startupWorkGate.awaitFirstFrame()
             runCatching { reconcileThumbnailCacheThenSeed(userId) }
         }
 
         val hiddenUrisFlow = context.settingsDataStore.data.map {
+            if (settingsFirstReadMarked.compareAndSet(false, true)) {
+                eu.akoos.photos.util.PerfDiagnostics.mark("settings:firstread", 0)
+            }
             it[SettingsKeys.HIDDEN_PHOTO_URIS] ?: emptySet()
         }.catch {
             // A DataStore read hiccup degrades to "nothing hidden" rather than
@@ -742,18 +1204,17 @@ class GalleryViewModel @Inject constructor(
             emit(emptySet())
         }
 
-        // SyncStateRepo rows with HIDDEN status carry the cloud linkId of a photo whose
+        // Sync rows with HIDDEN status carry the cloud linkId of a photo whose
         // local twin lives in the Hidden vault. The gallery shows those cloud photos but
         // marks them with a crossed-out eye overlay so the user can see which cloud
         // entries are "hidden on this device" without opening the Hidden screen.
-        val hiddenCloudLinkIdsFlow = if (userId != null) syncStateRepo.observeAll(userId).map { states ->
-            states.asSequence()
-                .filter { it.status == SyncStatus.HIDDEN && it.cloudFileId != null }
-                .map { it.cloudFileId!! }
-                .toSet()
-        }.catch {
-            // A transient DAO read during a write burst degrades to "no overlays"
-            // instead of throwing into combine.
+        val hiddenCloudLinkIdsFlow = if (userId != null) syncStateSnapshot.observe(userId).map { sync ->
+            sync.hiddenCloudIds
+        }.onStart {
+            // The vaulted rows alone, so the first list does not wait for the whole table.
+            emit(syncStateSnapshot.hiddenRows(userId).mapNotNullTo(HashSet()) { it.cloudFileId })
+        }.flowOn(Dispatchers.Default).catch {
+            // A failure here degrades to "no overlays" instead of throwing into combine.
             android.util.Log.w("GalleryVM", "hiddenCloudLinkIds source failed: ${it.message}")
             emit(emptySet())
         } else flowOf(emptySet())
@@ -796,19 +1257,16 @@ class GalleryViewModel @Inject constructor(
             emit(emptySet())
         }
 
-        // Coalesce bursts of single-row DAO mutations (e.g. 50 thumbnail decrypts
-        // landing during a Gallery first-load) into one emit per ~300 ms. Without this,
-        // every decrypt completion re-emits the full items list, invalidates the
-        // LazyVerticalGrid, and recomposes every cell — scroll stutters until decrypts
-        // quiet down. `sample` (not `debounce`) is required: a debounce only emits after
-        // a quiet gap, so a continuous decrypt burst (a completion every ~100-200 ms)
-        // keeps resetting the timer and the grid never repaints until the burst ends or
-        // an unrelated recomposition forces it. `sample` emits the latest snapshot every
-        // 300 ms regardless, so freshly-decrypted thumbnails appear live throughout the
-        // burst. It sits on the items flow ALONE, not the combined result: the
-        // hidden-vault, hide-in-albums toggle and album-membership flows propagate
-        // immediately so flipping the toggle re-filters the grid in the very next pass.
-        val itemsFlow = if (userId != null) getGalleryItems.invoke(userId).sample(300) else getGalleryItems.invokeLocalOnly().sample(300)
+        // Rate cap, not debounce, so a decrypt burst still repaints; on the items alone so filter toggles apply at once.
+        val itemsFlow = getGalleryItems.withQuickStart(
+            userId,
+            if (userId != null) getGalleryItems.invoke(userId) else getGalleryItems.invokeLocalOnly(),
+        ).sampleAfterFirst(300)
+
+        // Numbers-only timing of the first pass of the process: the gap from this mark to the first
+        // source value is the device scan plus the merge, then the filter pass and the first state.
+        var firstPassMarked = false
+        eu.akoos.photos.util.PerfDiagnostics.mark("gallerystream:start", 0)
 
         combine(
             itemsFlow,
@@ -850,8 +1308,11 @@ class GalleryViewModel @Inject constructor(
                 // state — the dedicated filter-change handlers recompute filteredItems
                 // themselves, so last-writer-wins here is unchanged from the inline version.
                 val snapshot = _uiState.value
+                val markFirst = !firstPassMarked
+                firstPassMarked = true
+                if (markFirst) eu.akoos.photos.util.PerfDiagnostics.mark("galleryvm:start", sources.items.size)
                 val computed = withContext(Dispatchers.Default) {
-                    val items = sources.items.filter { item ->
+                    fun shown(item: GalleryItem): Boolean {
                         // Both the hidden-vault and the timeline-folder filters read off the
                         // local twin; CloudOnly has neither a local URI nor a bucket so it's
                         // never dropped by either. The folder filter is display-only — excluded
@@ -868,14 +1329,16 @@ class GalleryViewModel @Inject constructor(
                         // you uploaded from a hidden folder would force un-hiding the whole folder.
                         val notExcludedBucket = item is GalleryItem.Synced ||
                             bucket == null || bucket !in sources.timelineExcludedBuckets
-                        notHidden && notExcludedBucket
+                        return notHidden && notExcludedBucket
                     }
+                    val items = sources.items.filter(::shown)
                     val filtered = applyFilter(
-                        applyContentFilter(items, snapshot.contentFilter),
+                        applyContentFilter(items, snapshot.contentFilter, snapshot.offlinePinIds),
                         snapshot.selectedFilter,
                         snapshot.favoriteIds,
                         sources.cloudInAlbum,
                         snapshot.offlinePinIds,
+                        labelFiltered = LabelFilter.bypassesAlbumHide(snapshot.contentFilter),
                     )
                     // Month- and day-bucket the filtered list and compute "On this day" here, off
                     // the Main thread, rather than inside Compose composition on every list
@@ -888,15 +1351,23 @@ class GalleryViewModel @Inject constructor(
                     // filter-independent source (the grid binds allItems = state.items).
                     val monthGroups = groupByMonth(filtered)
                     val dayGroups = groupByDay(filtered)
-                    val onThisDay = computeOnThisDay(items)
-                    GalleryComputed(items, filtered, monthGroups, dayGroups, onThisDay)
+                    // A first list of only the newest photos carries the older ones the row needs, so the row shows with it.
+                    val onThisDaySource = (sources.items as? QuickStartList)?.onThisDay?.filter(::shown) ?: items
+                    val onThisDay = computeOnThisDay(onThisDaySource, onThisDayWindow.value)
+                    GalleryComputed(items, filtered, monthGroups, dayGroups, onThisDay, onThisDaySource)
                 }
                 // Feed the library size into the perf diagnostics buffer (count only, no content)
                 // so a tester's copied diagnostics show the heap against the library it walked.
                 eu.akoos.photos.util.PerfDiagnostics.libraryPhotoCount = computed.items.size
+                onThisDaySource = computed.onThisDaySource
+                if (markFirst) eu.akoos.photos.util.PerfDiagnostics.mark("galleryvm:end", computed.items.size)
+                val partial = sources.items is QuickStartList
+                if (!partial) keepScreen(userId, computed, sources)
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
+                        isPartialList = partial,
+                        isScreenCache = false,
                         items = computed.items,
                         filteredItems = computed.filtered,
                         monthGroups = computed.monthGroups,
@@ -905,6 +1376,10 @@ class GalleryViewModel @Inject constructor(
                         hiddenCloudLinkIds = sources.hiddenCloudLinkIds,
                         albumHideCloudIds = sources.cloudInAlbum,
                     )
+                }
+                if (markFirst) {
+                    eu.akoos.photos.util.PerfDiagnostics.mark("galleryready:end", computed.filtered.size)
+                    startupWorkGate.firstFrameShown()
                 }
             }
     }
@@ -975,13 +1450,9 @@ class GalleryViewModel @Inject constructor(
     }
 
     private fun syncOnLaunch() {
-        // The gallery is now on screen, so the early refresh started at app launch no longer
-        // needs the gentle (first-screen) cadence — flip the live signal off so any in-flight
-        // full refresh speeds back up to the normal pace on its next chunk. Done before the
-        // userId await so it takes effect immediately on arrival. The refresh below coalesces
-        // onto that same in-flight one (the walk is single-flighted) — no second refresh.
-        photoStreamService.setGentleSync(false)
+        // doSync joins the launch refresh walk, which runs at full pace from the release.
         viewModelScope.launch {
+            startupWorkGate.awaitRelease()
             accountManager.getPrimaryUserId().filterNotNull().distinctUntilChanged().collectLatest { userId ->
                 doSync(userId)
             }
@@ -1008,8 +1479,7 @@ class GalleryViewModel @Inject constructor(
             // button would be a no-op against it. Routing every trigger through the worker keeps
             // cancellation working (mirrors the download worker design). Count only queued rows: an
             // out-of-scope LOCAL_ONLY row is not upload work, so it must not keep waking the worker.
-            val pending = syncStateRepo.observeAll(userId).first()
-                .count { it.status == SyncStatus.LOCAL_ONLY && it.queued }
+            val pending = syncStateRepo.countPendingUploads(userId).first()
             if (pending > 0) {
                 val wifiOnly = context.settingsDataStore.data
                     .map { it[SettingsKeys.SYNC_WIFI_ONLY] != false }.first()
@@ -1035,12 +1505,15 @@ class GalleryViewModel @Inject constructor(
      */
     private fun resumeFaceIndexingOnLaunch() {
         viewModelScope.launch(Dispatchers.IO) {
+            startupWorkGate.awaitRelease()
             try {
                 val facePrefs = context.settingsDataStore.data.first()
                 if (facePrefs[SettingsKeys.AI_FEATURES_ENABLED] != true ||
                     facePrefs[SettingsKeys.FACE_ENABLED] != true
                 ) return@launch
                 val userId = accountManager.getPrimaryUserId().first()
+                runCatching { sameNamedPeopleMerge.runOnce(userId?.id ?: eu.akoos.photos.data.db.entity.PhotoLocationEntity.LOCAL_USER) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 // Guest (no account) rescans the local partition with no battery gate; the signed-in
                 // walk reuses the refresh path's gate so a low battery defers it.
                 if (userId != null && context.isBatteryLow()) return@launch
@@ -1062,6 +1535,7 @@ class GalleryViewModel @Inject constructor(
      */
     private fun resumeSemanticIndexingOnLaunch() {
         viewModelScope.launch(Dispatchers.IO) {
+            startupWorkGate.awaitRelease()
             try {
                 val prefs = context.settingsDataStore.data.first()
                 if (prefs[SettingsKeys.AI_FEATURES_ENABLED] != true ||
@@ -1078,16 +1552,14 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Observe folder-selection changes. When the user configures backup folders and comes back,
-     * immediately trigger a reconcile+upload without requiring an app restart.
-     */
+    /** Runs a reconcile and upload once a changed backup folder choice has settled, without an app restart. */
     private fun observeFolderSettings() {
         viewModelScope.launch {
             context.settingsDataStore.data
                 .map { it[SettingsKeys.SYNC_FOLDER_NAMES] }
                 .distinctUntilChanged()
                 .drop(1) // skip the initial emission already handled by syncOnLaunch
+                .debounce(eu.akoos.photos.data.preferences.BackupScopeChanges.SETTLE_MS)
                 .collect { folders ->
                     val userId = accountManager.getPrimaryUserId().first() ?: return@collect
                     if (folders != null && folders.isNotEmpty()) {
@@ -1096,10 +1568,6 @@ class GalleryViewModel @Inject constructor(
                 }
         }
     }
-
-    /** The in-flight off-main month + day re-bucket from a filter toggle; cancelled when a newer
-     *  toggle supersedes it so the last filter always wins. */
-    private var monthGroupsJob: kotlinx.coroutines.Job? = null
 
     /** Re-bucket the date-grouped zoom levels off the main thread after a filter toggle updates
      *  [GalleryUiState.filteredItems]. The streaming combine keeps month + day groups in lockstep
@@ -1120,11 +1588,12 @@ class GalleryViewModel @Inject constructor(
     fun onFilterSelected(filter: GalleryFilter) {
         val state = _uiState.value
         val filtered = applyFilter(
-            applyContentFilter(state.items, state.contentFilter),
+            applyContentFilter(state.items, state.contentFilter, state.offlinePinIds),
             filter,
             state.favoriteIds,
             state.albumHideCloudIds,
             state.offlinePinIds,
+            labelFiltered = LabelFilter.bypassesAlbumHide(state.contentFilter),
         )
         _uiState.update { it.copy(selectedFilter = filter, filteredItems = filtered) }
         recomputeMonthGroups(filtered)
@@ -1166,17 +1635,20 @@ class GalleryViewModel @Inject constructor(
     fun setContentFilter(filter: ContentFilter) {
         val state = _uiState.value
         val filtered = applyFilter(
-            applyContentFilter(state.items, filter),
+            applyContentFilter(state.items, filter, state.offlinePinIds),
             state.selectedFilter,
             state.favoriteIds,
             state.albumHideCloudIds,
             state.offlinePinIds,
+            labelFiltered = LabelFilter.bypassesAlbumHide(filter),
         )
         _uiState.update { it.copy(contentFilter = filter, filteredItems = filtered) }
         recomputeMonthGroups(filtered)
     }
 
-    fun onPermissionResult(granted: Boolean, permanentlyDenied: Boolean) {
+    /** [alreadyHeld]: the access was granted before this request went out, so the device list was already
+     *  read with it and needs no new scan. */
+    fun onPermissionResult(granted: Boolean, permanentlyDenied: Boolean, alreadyHeld: Boolean = false) {
         _uiState.update {
             it.copy(
                 permissionState = when {
@@ -1189,13 +1661,19 @@ class GalleryViewModel @Inject constructor(
         // MediaStore ContentObserver does NOT fire on a permission grant; explicitly trigger a
         // re-query so the gallery populates immediately without requiring an app restart.
         if (granted) {
-            localRepo.notifyMediaChanged()
+            if (alreadyHeld) localRepo.refreshIfAccessChanged() else localRepo.notifyMediaChanged()
             // Also kick off the first sync, which couldn't read local media before the grant.
             viewModelScope.launch {
                 val userId = accountManager.getPrimaryUserId().first() ?: return@launch
                 doSync(userId)
             }
         }
+    }
+
+    /** The user's pull: the shared backup is brought up to date as well, in the background. */
+    fun pullRefresh() {
+        sharedBackup.refresh()
+        refresh()
     }
 
     fun refresh(force: Boolean = true) {
@@ -1257,6 +1735,10 @@ class GalleryViewModel @Inject constructor(
             // to observeBackgroundUploadProgress so it only spins during real uploads, not the
             // long full cloud listing this refresh kicks off.
             _uiState.update { it.copy(isRefreshing = true) }
+            // The change feed first: it lands what changed elsewhere (a new photo, a favourite) in seconds,
+            // where the whole listing below takes minutes on a big library.
+            runCatching { cloudRepo.refreshCloudPhotosIncremental(userId) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             runCatching {
                 cloudRepo.refreshCloudPhotos(userId, force = force)
                 // Battery gate covers ONLY the whole-library walks below: they run on
@@ -1281,6 +1763,8 @@ class GalleryViewModel @Inject constructor(
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching { cloudRepo.backfillLocalExif(userId) }
                     }
+                    // The cloud photos' places for the map, on the walk's own scope and behind the health gate.
+                    cloudRepo.startCloudGpsBackfill(userId, respectHealthGate = true)
                     // Index faces for the People grouping. The scheduler no-ops when the AI features
                     // are off, paused, or the models are absent; gate on the master and face switches
                     // here so the common (faces-off) path never even launches a coroutine that returns
@@ -1306,10 +1790,15 @@ class GalleryViewModel @Inject constructor(
                 }
                 reconcile(userId).collect {}
                 // Enqueue the upload on the worker rather than running it inline in viewModelScope:
-                // the worker is the sole upload owner so the in-app cancel can actually stop it.
-                val wifiOnly = context.settingsDataStore.data
-                    .map { it[SettingsKeys.SYNC_WIFI_ONLY] != false }.first()
-                SyncWorker.runNow(context, wifiOnly)
+                // the worker is the sole upload owner so the in-app cancel can actually stop it. Only
+                // when something is queued: the worker shows its "Checking for new photos" notification
+                // the moment it starts, so waking it with nothing to upload flashed that notification
+                // every time the gallery was entered again (for instance on leaving the search).
+                wakeSyncIfUploadQueued(syncStateRepo, userId) {
+                    val wifiOnly = context.settingsDataStore.data
+                        .map { it[SettingsKeys.SYNC_WIFI_ONLY] != false }.first()
+                    SyncWorker.runNow(context, wifiOnly)
+                }
             }.onFailure { e ->
                 // Silent-swallow for network-shaped failures — the avatar offline dot
                 // and the dismissible offline banner already tell the user what's wrong;
@@ -1329,17 +1818,10 @@ class GalleryViewModel @Inject constructor(
         _uiState.update { it.copy(error = null) }
     }
 
-    /** Stop the in-flight background back-up from the in-app progress pill. Cooperative: the photo
-     *  currently in transit finishes and backs up, remaining queued items are not started and stay
-     *  pending for a later trigger. Never cancels the worker, so the in-flight native crypto is never
-     *  interrupted. Scheduled backups stay armed. */
-    fun cancelUpload() {
-        upload.requestStop()
-    }
-
     // ── Multi-select ──────────────────────────────────────────────────────────
 
     fun toggleSelection(item: GalleryItem) {
+        if (_uiState.value.isScreenCache) return
         _uiState.update { state ->
             val newSet = if (item in state.selectedItems)
                 state.selectedItems - item
@@ -1357,7 +1839,7 @@ class GalleryViewModel @Inject constructor(
      *  drop the whole group; otherwise add the missing ones so a partially-selected group fills
      *  to complete on the first tap. */
     fun toggleGroup(items: List<GalleryItem>) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || _uiState.value.isScreenCache) return
         _uiState.update { state ->
             val allSelected = items.all { it in state.selectedItems }
             val newSet = if (allSelected) state.selectedItems - items.toSet()
@@ -1377,10 +1859,6 @@ class GalleryViewModel @Inject constructor(
     // ── Move to a device folder ───────────────────────────────────────────────
     // Physically relocates the selected device photos into DCIM/<name>/ so other gallery apps see
     // them there. Works signed-in and out; cloud-only photos have no device file and are skipped.
-
-    /** The write-consent request stashed while the user approves the system dialog, replayed by
-     *  [onMovePermissionGranted] and dropped by [clearPendingMove]. */
-    private var stashedMove: PendingMove? = null
 
     /** Move the selected device photos (device-only + synced, cloud-only skipped) into [folderName]
      *  under DCIM/. A blank name or a selection with no device file is a no-op. */
@@ -1465,12 +1943,13 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
-    /** Holds the cloud-delete work that was deferred until the user confirms the Android 11+
-     *  system trash dialog. Cleared on commit OR on cancel. */
-    private var pendingPermissionResult: DeletePhotoUseCase.Result.NeedsMediaWritePermission? = null
-
     fun deleteSelected(freeUpSpace: Boolean, deleteFromCloud: Boolean) {
-        val items = _uiState.value.selectedItems.toList()
+        runDelete(_uiState.value.selectedItems.toList(), freeUpSpace, deleteFromCloud)
+    }
+
+    /** The one delete body the selection and a whole device folder share, so both raise the same
+     *  blocking sheet, the same system trash dialog and the same failure snackbar. */
+    private fun runDelete(items: List<GalleryItem>, freeUpSpace: Boolean, deleteFromCloud: Boolean) {
         if (items.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(multiDeleteState = MultiDeleteState.Working) }
@@ -1489,11 +1968,14 @@ class GalleryViewModel @Inject constructor(
                     // No system-trash dialog was needed, so any device copies were either untouched or
                     // removed permanently (pre-R). Only a cloud trash is reversible, so the undo carries
                     // no local URIs: localRecoverable = false.
-                    buildDeleteUndoAction(items, freeUpSpace, deleteFromCloud, hide = false, localRecoverable = false)
+                    buildDeleteUndoAction(
+                        result.landed(items), result.ranFreeUpSpace ?: freeUpSpace, result.ranDeleteFromCloud ?: deleteFromCloud,
+                        hide = false, localRecoverable = false,
+                    )
                         ?.let { undoController.offer(it) }
                     _uiState.update { it.copy(
                         selectedItems    = emptySet(),
-                        multiDeleteState = MultiDeleteState.Done,
+                        multiDeleteState = deleteOutcome(result),
                     ) }
                 }
                 is DeletePhotoUseCase.Result.CloudDeleteFailed ->
@@ -1515,86 +1997,98 @@ class GalleryViewModel @Inject constructor(
         // would end up BOTH in Hidden and in MediaStore — the worst of both worlds).
         // Unguarded: rollback owns both halves and no-ops when there is nothing pending, so a
         // condition on the private copies alone would skip a cloud-only half that is still hidden.
+        val pending = pendingPermissionResult
         pendingPermissionResult = null
-        rollbackPendingHide()
         _uiState.update { it.copy(pendingDeleteIntent = null) }
+        // A later chunk of a large delete was declined. The chunks before it already went, so they
+        // finish as a landed delete, whose hide commit keeps every photo still on the device in view.
+        if (pending != null && pending.done.isNotEmpty()) {
+            viewModelScope.launch { finishConfirmedDelete(pending, pending.done, DeletePhotoUseCase.Result.Success()) }
+            return
+        }
+        rollbackPendingHide()
     }
 
+    /** "Couldn't delete the photos" when [result] left device files in place, else done. */
+    private fun deleteOutcome(result: DeletePhotoUseCase.Result.Success): MultiDeleteState =
+        if (result.keptOnDevice.isEmpty()) MultiDeleteState.Done
+        else MultiDeleteState.Failed(context.getString(R.string.album_delete_photos_failed))
 
     fun onDeletePermissionGranted() {
         val pending = pendingPermissionResult
         pendingPermissionResult = null
+        _uiState.update { it.copy(pendingDeleteIntent = null) }
         viewModelScope.launch {
             // Run the deferred cloud delete first; surface failure as a multi-delete error.
             val cloudResult = if (pending != null) {
                 // No account is needed to finish a local delete; the use case guards its own cloud
                 // branch, returning CloudDeleteFailed only when there are cloud links and no session.
                 val userId = accountManager.getPrimaryUserId().first()
-                deletePhotoUseCase.completeAfterPermissionGranted(
-                    userId          = userId,
-                    cloudLinkIds    = pending.cloudLinkIds,
-                    items           = pending.itemsBeingDeleted,
-                    freeUpSpace     = pending.freeUpSpace,
-                    hide            = pending.hide,
-                )
-            } else DeletePhotoUseCase.Result.Success
-            if (cloudResult is DeletePhotoUseCase.Result.CloudDeleteFailed) {
-                _uiState.update { it.copy(
+                deletePhotoUseCase.completeAfterPermissionGranted(userId, pending)
+            } else DeletePhotoUseCase.Result.Success()
+            when (cloudResult) {
+                is DeletePhotoUseCase.Result.NeedsMediaWritePermission -> {
+                    // The next chunk of a delete too large for one request, launched like the first.
+                    pendingPermissionResult = cloudResult
+                    _uiState.update { it.copy(pendingDeleteIntent = cloudResult.pendingIntent) }
+                }
+                is DeletePhotoUseCase.Result.CloudDeleteFailed -> _uiState.update { it.copy(
                     multiDeleteState    = MultiDeleteState.Failed(context.getString(R.string.viewer_delete_drive_failed)),
                     pendingDeleteIntent = null,
                 ) }
-                return@launch
+                is DeletePhotoUseCase.Result.Success ->
+                    finishConfirmedDelete(pending, pending?.confirmedItems.orEmpty(), cloudResult)
             }
-            // If a multi-hide flow was waiting on this permission, commit the private URIs now
-            // so the photos start appearing in the Hidden album. No-op if no hide was pending.
-            // Snapshot the URIs first — commitPendingHide() clears the pending list.
-            val hideUris = pendingHidePrivateUris
-            val hideCloudIds = pendingHideCloudLinkIds
-            // The cloud-only half is the whole hide here and it landed, so the folder stays
-            // hidden and its pending name is released rather than rolled back. Left set, it
-            // outlives this hide on a long-lived screen and the next rollback for anything
-            // else reads it as its own, revealing a folder the user never asked to reveal.
-            pendingHideCloudLinkIds = emptyList()
-            pendingHideFolderName = null
-            if (hideUris.isNotEmpty()) commitPendingHide()
-            // Offer Undo for whichever reversible action just landed: a hide (restore the
-            // vault URIs and drop the client-side filter) or a cloud-trash delete (restore the
-            // Drive linkIds). A plain local free-up-space delete carries no undo. A cancelled
-            // dialog never reaches here.
-            val undo: UndoAction? = when {
-                hideUris.isNotEmpty() -> buildHideUndoAction(hideUris, hideCloudIds)
-                pending != null && !pending.hide ->
-                    // The system trash keeps the local files for ~30 days, so a confirmed delete (cloud
-                    // and/or device) is reversible: localRecoverable = true.
-                    buildDeleteUndoAction(
-                        pending.itemsBeingDeleted,
-                        pending.freeUpSpace,
-                        deleteFromCloud = pending.cloudLinkIds.isNotEmpty(),
-                        hide = false,
-                        localRecoverable = true,
-                    )
-                else -> null
-            }
-            if (undo != null) undoController.offer(undo)
-            _uiState.update { it.copy(
-                selectedItems       = emptySet(),
-                multiDeleteState    = MultiDeleteState.Done,
-                pendingDeleteIntent = null,
-            ) }
         }
+    }
+
+    /** Settle a delete or hide whose system dialog was confirmed, for the [carriedOut] items it took. */
+    private fun finishConfirmedDelete(
+        pending: DeletePhotoUseCase.Result.NeedsMediaWritePermission?,
+        carriedOut: List<GalleryItem>,
+        result: DeletePhotoUseCase.Result.Success,
+    ) {
+        // If a multi-hide flow was waiting on this permission, commit the private URIs now
+        // so the photos start appearing in the Hidden album. No-op if no hide was pending.
+        // Snapshot the URIs first: commitPendingHide() clears the pending list.
+        val hideUris = pendingHidePrivateUris
+        val hideCloudIds = pendingHideCloudLinkIds
+        // The cloud-only half is the whole hide here and it landed, so the folder stays
+        // hidden and its pending name is released rather than rolled back. Left set, it
+        // outlives this hide on a long-lived screen and the next rollback for anything
+        // else reads it as its own, revealing a folder the user never asked to reveal.
+        pendingHideCloudLinkIds = emptyList()
+        pendingHideFolderName = null
+        if (hideUris.isNotEmpty()) commitPendingHide()
+        // Offer Undo for whichever reversible action just landed: a hide (restore the
+        // vault URIs and drop the client-side filter) or a cloud-trash delete (restore the
+        // Drive linkIds). A plain local free-up-space delete carries no undo.
+        val undo: UndoAction? = when {
+            hideUris.isNotEmpty() -> buildHideUndoAction(hideUris, hideCloudIds)
+            pending != null && !pending.hide ->
+                // The system trash keeps the local files for ~30 days, so a confirmed delete (cloud
+                // and/or device) is reversible: localRecoverable = true.
+                buildDeleteUndoAction(
+                    carriedOut,
+                    pending.freeUpSpace,
+                    deleteFromCloud = pending.deleteFromCloud,
+                    hide = false,
+                    localRecoverable = true,
+                )
+            else -> null
+        }
+        if (undo != null) undoController.offer(undo)
+        _uiState.update { it.copy(
+            selectedItems       = emptySet(),
+            // A hide's commit already returns any photo still on the device to view.
+            multiDeleteState    = if (pending?.hide == true) MultiDeleteState.Done else deleteOutcome(result),
+            pendingDeleteIntent = null,
+        ) }
     }
 
     fun resetMultiDeleteState() {
         _uiState.update { it.copy(multiDeleteState = MultiDeleteState.Idle, hideFailureCount = 0) }
     }
-
-    /** Private URIs of a hide whose intent is journalled and whose system delete has not confirmed
-     *  yet. Published into HIDDEN_PHOTO_URIS once it does. */
-    private var pendingHidePrivateUris: List<String> = emptyList()
-
-    /** The client-side half of the same in-flight hide, held so the Undo offered once the delete
-     *  confirms reverses the whole hide rather than only the photos that were vaulted. */
-    private var pendingHideCloudLinkIds: List<String> = emptyList()
 
     /**
      * The two halves the current selection's hide would act on, for the confirmation that fronts it.
@@ -1645,7 +2139,14 @@ class GalleryViewModel @Inject constructor(
      * after the stop is left untouched on the device.
      */
     private suspend fun runHide(split: HiddenFolderRecords.HideSplit, reportProgress: Boolean) {
-        val vaultable = split.vaultable
+        // One run per photo across every live screen: a photo another run is already moving into the vault
+        // is left to it, so the photo is copied once and its original is asked for once.
+        val owned = hiddenVaultJournal.claimSources(this, split.vaultable.map { it.local.uri })
+        pendingHideSources = owned
+        val vaultable = split.vaultable.filter { it.local.uri in owned }
+        // A copy an earlier run of the same photo left pending, its screen gone before the delete answered,
+        // is moved as it is instead of copied again.
+        val reusable = hiddenVaultJournal.pendingCopiesOf(owned)
         HiddenVaultDiagnostics.hideStarted(split)
         // Client-side hide for the cloud-only members: add their linkIds to the hidden set so the
         // shared merge filter drops them from every listing. They have no device file at all, so
@@ -1659,6 +2160,8 @@ class GalleryViewModel @Inject constructor(
             // stays reversible whichever kind of photo it was pressed on.
             pendingHideCloudLinkIds = emptyList()
             pendingHideFolderName = null
+            pendingHideSources = emptySet()
+            remoteHideBatch = emptySet()
             buildHideUndoAction(emptyList(), split.cloudLinkIds)?.let { undoController.offer(it) }
             _uiState.update { it.copy(
                 selectedItems          = emptySet(),
@@ -1670,7 +2173,9 @@ class GalleryViewModel @Inject constructor(
         // Step 1: refuse up front when the copies cannot fit. A hide holds both the originals and
         // the vault copies at once, so a volume that runs out mid-batch fails per file with
         // nothing the user can act on.
-        val shortfall = hiddenVaultJournal.spaceShortfallBytes(vaultable.sumOf { it.sizeBytes })
+        val shortfall = hiddenVaultJournal.spaceShortfallBytes(
+            vaultable.filter { it.local.uri !in reusable }.sumOf { it.sizeBytes },
+        )
         if (shortfall > 0L) {
             rollbackPendingHide()
             _uiState.update { it.copy(multiHideState = MultiDeleteState.Failed(
@@ -1688,10 +2193,13 @@ class GalleryViewModel @Inject constructor(
         }
         for (target in vaultable) {
             if (reportProgress && stopFolderHide.get()) break
+            // A sign-out refuses the journal below, so every further copy would only be dropped again.
+            if (hiddenVaultJournal.signingOut()) break
             val local = target.local
             val sourceFolder = hiddenStorage.sourceFolderFor(local.uri, local.bucketName)
-            val privateUri = hiddenStorage.store(
+            val privateUri = reusable[local.uri] ?: hiddenStorage.store(
                 local.uri, local.displayName, local.mimeType, captureTimeMs = target.captureTimeMs,
+                sourceFolder = sourceFolder, cloudLinkId = target.cloudLinkId,
             )
             if (privateUri != null) {
                 collected += HiddenVaultJournal.Entry(
@@ -1719,7 +2227,9 @@ class GalleryViewModel @Inject constructor(
         // Step 3: record the intent BEFORE anything is deleted, so an interruption during the
         // delete leaves a recoverable state rather than orphaned bytes.
         if (!hiddenVaultJournal.journal(collected)) {
-            hiddenVaultJournal.discard(collected.map { it.privateUri })
+            // A taken-over copy keeps the journal entry its own run wrote, so only the copies made here go.
+            val reused = reusable.values.toSet()
+            hiddenVaultJournal.discard(collected.map { it.privateUri }.filter { it !in reused })
             rollbackPendingHide()
             _uiState.update { it.copy(multiHideState = MultiDeleteState.Failed(context.getString(R.string.gallery_move_to_hidden_failed))) }
             return
@@ -1777,19 +2287,6 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
-    /** done/total of a device folder moving into the vault, or null when none is. Drives the pill
-     *  this screen already shows background work in: a folder can hold thousands and each file is
-     *  copied on its own, so the user watches the count and stops it from where they pressed. */
-    private val _folderHideProgress = MutableStateFlow<HiddenFolderProgress?>(null)
-    val folderHideProgress: StateFlow<HiddenFolderProgress?> = _folderHideProgress.asStateFlow()
-
-    /** The running folder hide, so a second tap cannot start a parallel one. */
-    private var folderHideJob: kotlinx.coroutines.Job? = null
-
-    /** Raised by [cancelFolderHide] and polled between photos. A flag rather than a job cancel, so a
-     *  stopped hide still records and deletes the originals of everything it already copied. */
-    private val stopFolderHide = java.util.concurrent.atomic.AtomicBoolean(false)
-
     /**
      * A folder hide the user has been asked about and has not answered yet.
      *
@@ -1801,10 +2298,6 @@ class GalleryViewModel @Inject constructor(
         val bucketName: String,
         val split: HiddenFolderRecords.HideSplit? = null,
     )
-
-    private val _folderHideRequest = MutableStateFlow<FolderHideRequest?>(null)
-    /** The folder hide awaiting confirmation, or null when none is. */
-    val folderHideRequest: StateFlow<FolderHideRequest?> = _folderHideRequest.asStateFlow()
 
     /**
      * Ask about hiding [bucketName], and start reading what that would move.
@@ -1881,6 +2374,27 @@ class GalleryViewModel @Inject constructor(
     }
 
     /**
+     * Ask about deleting [bucketName] with everything it holds on the device, and start reading what
+     * that would take. Nothing is deleted until [confirmDeleteFolder]. Held off while a folder hide
+     * runs, the same guard [requestHideFolder] keeps: that hide ends in a delete of its own, and the
+     * two would share the one system dialog a delete waits on.
+     */
+    fun requestDeleteFolder(bucketName: String) {
+        if (folderHideJob?.isActive == true) return
+        folderDelete.ask(viewModelScope, bucketName)
+    }
+
+    /** Drop the question. The folder is untouched. */
+    fun dismissDeleteFolderRequest() = folderDelete.dismiss()
+
+    /** Delete the photos the confirmation named, through the path a selection delete takes. Only the
+     *  device copies go: a backed-up photo keeps its Drive copy and becomes cloud-only. */
+    fun confirmDeleteFolder() {
+        val items = folderDelete.take() ?: return
+        runDelete(items, freeUpSpace = true, deleteFromCloud = false)
+    }
+
+    /**
      * Both halves of a hide of [bucketName]: the photos that move into the vault, and the cloud
      * linkIds that hide client-side.
      *
@@ -1921,17 +2435,91 @@ class GalleryViewModel @Inject constructor(
     }
 
     /** Publish the journalled hide now that the delete has confirmed, and clear the pending state. */
-    /** The folder a running hide flagged as hidden, cleared once that hide has landed. Null when no
-     *  folder hide is in flight, which is every selection hide. */
-    private var pendingHideFolderName: String? = null
-
     private fun commitPendingHide() {
         val uris = pendingHidePrivateUris
+        val sources = pendingHideSources
         pendingHidePrivateUris = emptyList()
+        pendingHideSources = emptySet()
+        remoteHideBatch = emptySet()
         // The hide landed, so the folder keeps the flag this run wrote.
         pendingHideFolderName = null
-        if (uris.isEmpty()) return
-        viewModelScope.launch { hiddenVaultJournal.confirm(uris) }
+        // The claim holds until the journal has published, so no other run reads these copies as left over.
+        settleThenRelease(sources) { hiddenVaultJournal.confirm(uris) }
+    }
+
+    /**
+     * Runs [settle] to the end even when this screen goes away meanwhile, then ends the claim on [sources]. Half a
+     * settle would leave copies another run could take over while their records still change underneath it.
+     */
+    private fun settleThenRelease(sources: Set<String>, settle: suspend () -> Unit) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                try {
+                    settle()
+                } finally {
+                    hiddenVaultJournal.releaseSources(this@GalleryViewModel, sources)
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(screenFlushOnStop)
+        // A hide still waiting on its delete prompt keeps its journalled copies; the next run of the same photo,
+        // from any screen, takes them over instead of copying again.
+        hiddenVaultJournal.leaveForNextRun(pendingHidePrivateUris)
+        hiddenVaultJournal.releaseAllSources(this)
+        super.onCleared()
+    }
+
+    /**
+     * Carries out the hides another device asked for of photos this phone holds as a device file
+     * ([SettingsKeys.HIDDEN_REMOTE_HIDE_QUEUE]), through the same hide a selection runs, so each moves into the
+     * vault behind the system's delete prompt, all of them under one prompt. Waits for the timeline to have its
+     * photos and for no other hide to be on its way. A waiting photo the timeline now shows as cloud-only hides by
+     * its link id with the other device's time; one the timeline does not show waits for a later opening.
+     */
+    private fun watchRemoteHides() {
+        viewModelScope.launch {
+            context.settingsDataStore.data
+                .map { HiddenSyncTimes.remoteHideQueue(it) }
+                .distinctUntilChanged()
+                .collect { queue ->
+                    if (queue.isEmpty() || remoteHideBatch.isNotEmpty()) return@collect
+                    val items = _uiState.first { it.items.isNotEmpty() && !it.isScreenCache }.items
+                    if (pendingPermissionResult != null || _uiState.value.multiHideState is MultiDeleteState.Working) {
+                        return@collect
+                    }
+                    val waiting = items.filter { item ->
+                        val link = when (item) {
+                            is GalleryItem.Synced -> item.cloud.linkId
+                            is GalleryItem.CloudOnly -> item.cloud.linkId
+                            is GalleryItem.LocalOnly -> null
+                        }
+                        link != null && link in queue
+                    }
+                    val cloudOnly = waiting.filterIsInstance<GalleryItem.CloudOnly>().map { it.cloud.linkId }
+                    for (link in cloudOnly) HiddenCloudPhotos.hide(context, listOf(link), queue.getValue(link))
+                    if (cloudOnly.isNotEmpty()) context.settingsDataStore.edit { prefs ->
+                        HiddenSyncTimes.setRemoteHideQueue(prefs, HiddenSyncTimes.remoteHideQueue(prefs) - cloudOnly.toSet())
+                    }
+                    // A photo the vault already holds is hidden here already, and one another screen's run is moving
+                    // belongs to that run: neither is copied again.
+                    val vaulted = hiddenVaultJournal.vaultedLinks()
+                    val waitingSynced = waiting.filterIsInstance<GalleryItem.Synced>()
+                    val alreadyVaulted = waitingSynced.map { it.cloud.linkId }.filterTo(HashSet()) { it in vaulted }
+                    if (alreadyVaulted.isNotEmpty()) context.settingsDataStore.edit { prefs ->
+                        HiddenSyncTimes.setRemoteHideQueue(prefs, HiddenSyncTimes.remoteHideQueue(prefs) - alreadyVaulted)
+                    }
+                    val candidates = waitingSynced.filter { it.cloud.linkId !in alreadyVaulted }
+                    val owned = hiddenVaultJournal.claimSources(this@GalleryViewModel, candidates.map { it.local.uri })
+                    val synced = candidates.filter { it.local.uri in owned }
+                    if (synced.isEmpty()) return@collect
+                    remoteHideBatch = synced.mapTo(HashSet()) { it.cloud.linkId }
+                    _uiState.update { it.copy(multiHideState = MultiDeleteState.Working) }
+                    runHide(HiddenFolderRecords.hideSplit(synced), reportProgress = false)
+                }
+        }
     }
 
     /** Undo a hide that did not land: drop the private copies and everything journalled for them, and
@@ -1942,12 +2530,24 @@ class GalleryViewModel @Inject constructor(
         val uris = pendingHidePrivateUris
         val cloudIds = pendingHideCloudLinkIds
         val folderName = pendingHideFolderName
+        val declinedRemote = remoteHideBatch
+        val sources = pendingHideSources
         pendingHidePrivateUris = emptyList()
         pendingHideCloudLinkIds = emptyList()
         pendingHideFolderName = null
-        if (uris.isEmpty() && cloudIds.isEmpty() && folderName == null) return
+        pendingHideSources = emptySet()
+        remoteHideBatch = emptySet()
+        // A hide another device asked for that did not land here, the system prompt declined or the copy refused,
+        // leaves the queue: asking again at every opening would be a prompt the user has already answered.
+        if (declinedRemote.isNotEmpty()) viewModelScope.launch {
+            context.settingsDataStore.edit { prefs ->
+                HiddenSyncTimes.setRemoteHideQueue(prefs, HiddenSyncTimes.remoteHideQueue(prefs) - declinedRemote)
+            }
+        }
+        // The copies go before the claim ends, so no other run can take over a copy this undo is dropping.
+        settleThenRelease(sources) { hiddenVaultJournal.undoHide(uris) }
+        if (cloudIds.isEmpty() && folderName == null) return
         viewModelScope.launch {
-            if (uris.isNotEmpty()) hiddenVaultJournal.discard(uris)
             HiddenCloudPhotos.reveal(context, cloudIds)
             // Nothing was vaulted, so a folder left flagged would list in the vault holding no
             // photos while its card is gone from Albums, with no way back except revealing it.
@@ -1961,63 +2561,32 @@ class GalleryViewModel @Inject constructor(
     fun downloadSelected() {
         val items = _uiState.value.selectedItems.toList()
         if (items.isEmpty()) return
-        var job: kotlinx.coroutines.Job? = null
-        job = viewModelScope.launch {
-            val userId = accountManager.getPrimaryUserId().first() ?: return@launch
-            _uiState.update { it.copy(multiDownloadState = MultiDownloadState.Working(0, items.size)) }
-            // One thumbnail URI per selected photo so the Activity screen lists them individually.
-            val thumbUris = items.map { thumbUriFor(it) }
-            val transferId = transferCenter.start(
-                TransferCenter.Kind.DOWNLOAD, items.size, items = thumbUris,
-                onCancel = { job?.cancel() },
-            )
-            // Resolve per-photo album folder so cloud-album photos go to DCIM/<AlbumName>/
-            // instead of bunching in a generic Proton Photos folder. AlbumService caches the
-            // membership map for 20 min so repeated downloads don't re-fetch.
-            val memberships: Map<String, String> = runCatching { cloudRepo.getAlbumMemberships(userId) }
-                .getOrElse {
-                    android.util.Log.w("GalleryVM", "getAlbumMemberships failed: ${it.message}")
-                    emptyMap()
+        // The batch runs on [GalleryDownloads], the same one every screen uses, so this ViewModel
+        // only mirrors its progress and reports how it ended.
+        val batch = galleryDownloads.saveToDevice(items)
+        _uiState.update { it.copy(multiDownloadState = MultiDownloadState.Working(0, items.size)) }
+        viewModelScope.launch {
+            val progress = launch {
+                batch.progress.filterNotNull().collect { p ->
+                    _uiState.update { it.copy(multiDownloadState = MultiDownloadState.Working(p.done, p.total)) }
                 }
-                .mapValues { (_, name) -> eu.akoos.photos.util.ProtonPhotosStorage.sanitize(name) }
-            val savedUris = java.util.concurrent.ConcurrentLinkedQueue<String>()
-            val result = try {
-                downloadPhotos.downloadGalleryItems(
-                    userId, items,
-                    folderName = "", // empty = save non-album photos directly into DCIM/Camera
-                    folderByLinkId = memberships,
-                    onSaved = { savedUris.add(it) },
-                ) { progress ->
-                    _uiState.update { it.copy(multiDownloadState = MultiDownloadState.Working(progress.done, progress.total)) }
-                    transferCenter.progress(transferId, progress.done)
+            }
+            val outcome = batch.await()
+            progress.cancel()
+            val next = when (outcome) {
+                // Every photo cancelled one by one: nothing was downloaded, so no "0 downloaded" message.
+                is GalleryDownloads.Outcome.Finished -> outcome.progress.let { r ->
+                    if (r.done == 0 && r.cancelled > 0) MultiDownloadState.Idle
+                    else MultiDownloadState.Done(r.done - r.failed, r.failed)
                 }
-            } finally {
-                transferCenter.finish(transferId)
+                is GalleryDownloads.Outcome.Failed ->
+                    MultiDownloadState.Done(0, items.count { it is GalleryItem.CloudOnly })
+                // Stopped from the Activity screen or by a sign-out: clear the in-progress indicator
+                // so it does not stay spinning.
+                GalleryDownloads.Outcome.NotSignedIn, null -> MultiDownloadState.Idle
             }
-            transferCenter.log(
-                TransferCenter.Kind.DOWNLOAD, result.done - result.failed, uris = savedUris.toList(),
-            )
-            _uiState.update { it.copy(
-                multiDownloadState = MultiDownloadState.Done(result.done - result.failed, result.failed),
-                selectedItems = emptySet(),
-            ) }
+            _uiState.update { it.copy(multiDownloadState = next, selectedItems = emptySet()) }
         }
-        // Stopping the batch from the Activity screen cancels this job; clear the gallery's
-        // in-progress download indicator so it does not stay spinning.
-        job?.invokeOnCompletion { cause ->
-            if (cause is kotlinx.coroutines.CancellationException) {
-                _uiState.update { it.copy(multiDownloadState = MultiDownloadState.Idle, selectedItems = emptySet()) }
-            }
-        }
-    }
-
-    /** Thumbnail URI for one gallery item: the on-device file for local/synced photos, the cached
-     *  cloud thumbnail (which may not exist yet) for cloud-only ones. */
-    private fun thumbUriFor(item: GalleryItem): String = when (item) {
-        is GalleryItem.LocalOnly -> item.local.uri
-        is GalleryItem.Synced -> item.local.uri
-        is GalleryItem.CloudOnly ->
-            "file://" + java.io.File(context.cacheDir, "thumbnails/thumb_${item.cloud.linkId}.jpg").absolutePath
     }
 
     fun resetMultiDownloadState() {
@@ -2067,58 +2636,14 @@ class GalleryViewModel @Inject constructor(
             return
         }
 
-        // Pin only the ones not already offline.
+        // Pin only the ones not already offline. The pins download on [GalleryDownloads], so a
+        // batch that is still running when the app moves on is neither dropped nor left half-pinned.
         val toPin = cloudItems.filter { it.cloud.linkId !in pinned }
-        val linkIds = toPin.map { it.cloud.linkId }
+        val pinning = galleryDownloads.pinOffline(toPin.map { it.cloud })
+        _uiState.update { it.copy(selectedItems = emptySet()) }
         viewModelScope.launch {
-            // Optimistic pin: add every linkId in one edit so the badges light up before any byte is
-            // fetched; failures below remove the ones that didn't land.
-            context.settingsDataStore.edit { prefs ->
-                val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                prefs[SettingsKeys.OFFLINE_PIN_IDS] = current + linkIds
-            }
-            _uiState.update { it.copy(selectedItems = emptySet()) }
-            val userId = accountManager.getPrimaryUserId().first()
-            var succeeded = 0
-            val failedLinkIds = mutableListOf<String>()
-            val savedPaths = mutableListOf<String>()
-            val transferId = transferCenter.start(TransferCenter.Kind.OFFLINE, toPin.size)
-            try {
-                for (item in toPin) {
-                    val linkId = item.cloud.linkId
-                    try {
-                        val uid = userId ?: error("Not signed in")
-                        val file = cloudRepo.downloadFullResPhoto(uid, item.cloud)
-                        val stored = offlineStore.store(linkId, file)
-                        savedPaths += "file://${stored.absolutePath}"
-                        succeeded++
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        android.util.Log.w("GalleryVM", "offline pin failed: ${e.message}")
-                        failedLinkIds += linkId
-                    }
-                    transferCenter.progress(transferId, succeeded + failedLinkIds.size)
-                }
-            } finally {
-                transferCenter.finish(transferId)
-            }
-            // Revert the optimistic pin for anything that didn't download, so a failed item never
-            // looks pinned with no blob behind it.
-            if (failedLinkIds.isNotEmpty()) {
-                context.settingsDataStore.edit { prefs ->
-                    val current = prefs[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-                    prefs[SettingsKeys.OFFLINE_PIN_IDS] = current - failedLinkIds.toSet()
-                }
-                failedLinkIds.forEach { offlineStore.delete(it) }
-            }
-            // Drop any blob whose pin was removed (un-pinned, or a sign-out) while its download was
-            // in flight, so a blob never outlives its pin.
-            val finalPins = context.settingsDataStore.data.first()[SettingsKeys.OFFLINE_PIN_IDS] ?: emptySet()
-            (linkIds - failedLinkIds.toSet()).forEach { id ->
-                if (id !in finalPins) offlineStore.delete(id)
-            }
-            transferCenter.log(TransferCenter.Kind.OFFLINE, succeeded, uris = savedPaths)
-            _offlineBatchResult.emit(succeeded)
+            val result = pinning.awaitUnlessStopped() ?: return@launch
+            _offlineBatchResult.emit(result.pinned)
         }
     }
 
@@ -2137,24 +2662,27 @@ class GalleryViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(multiShareState = MultiShareState.Working(0, items.size)) }
             val userId = accountManager.getPrimaryUserId().first()
+            val stripConfig = eu.akoos.photos.data.preferences.currentShareStripConfig(context)
             val uris = ArrayList<Uri>(items.size)
             var done = 0
             for (item in items) {
                 runCatching {
-                    when (item) {
+                    val resolved = when (item) {
                         is GalleryItem.LocalOnly -> Uri.parse(item.local.uri)
                         is GalleryItem.Synced    -> Uri.parse(item.local.uri)
                         is GalleryItem.CloudOnly -> {
                             val uid = userId ?: error("Not signed in")
                             val file = cloudRepo.downloadFullResPhoto(uid, item.cloud)
                             androidx.core.content.FileProvider.getUriForFile(
-                                context, "${context.packageName}.share.fileprovider", file,
+                                context, "${context.packageName}.share.fileprovider", file.storedFile,
                             ).also {
                                 // Report the real filename to the receiver instead of the linkId.
                                 eu.akoos.photos.util.ShareFileProvider.putDisplayName(it, item.cloud.displayName)
                             }
                         }
                     }
+                    val (mime, name) = eu.akoos.photos.util.ShareIntentBuilder.shareMimeAndName(item)
+                    eu.akoos.photos.util.stripForShareOrOriginal(context, resolved, mime, name, stripConfig)
                 }.onSuccess { uris.add(it) }
                     .onFailure { android.util.Log.w("GalleryVM", "share resolve failed: ${it.message}") }
                 done++
@@ -2173,6 +2701,19 @@ class GalleryViewModel @Inject constructor(
                 selectedItems = emptySet(),
             ) }
         }
+    }
+
+    /** Opens the Send as ZIP choice for the selection; each Drive-only photo is downloaded when its turn comes. */
+    fun shareSelectedAsZip() {
+        if (_uiState.value.multiShareState is MultiShareState.Working) return
+        val items = _uiState.value.selectedItems.map { item ->
+            item.toZipShareItem { cloud ->
+                val uid = accountManager.getPrimaryUserId().first() ?: error("Not signed in")
+                val file = cloudRepo.downloadFullResPhoto(uid, cloud.cloud)
+                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.share.fileprovider", file.storedFile)
+            }
+        }
+        zipShare.offer(items)
     }
 
     /**
@@ -2229,9 +2770,6 @@ class GalleryViewModel @Inject constructor(
     // lives in the shared [PublicLinkController] so the gallery and the viewer behave identically;
     // the methods below resolve the selected linkId / local uri and delegate.
 
-    /** Single-photo public-link state surfaced in the manage-link sheet, owned by [publicLink]. */
-    val publicLinkState: StateFlow<eu.akoos.photos.presentation.viewer.PublicLinkState> = publicLink.state
-
     /** The single cloud-backed (Synced/CloudOnly) linkId in the current selection, or null when
      *  the selection is empty, larger than one, or contains a local-only item. Drives both the
      *  share drawer's [showPublicLink] gating and which photo the manage-link sheet operates on. */
@@ -2260,6 +2798,8 @@ class GalleryViewModel @Inject constructor(
     /** Set ([password] non-blank) or clear ([password] null/blank) the custom password on the
      *  photo's public link. No-op if no link exists yet. */
     fun setLinkPassword(password: String?) = publicLink.setPassword(viewModelScope, password)
+
+    fun setLinkExpiry(expiresAt: Long?) = publicLink.setExpiry(viewModelScope, expiresAt)
 
     /** The live public-link URL if one is currently active, for the screen's copy-to-clipboard. */
     fun currentPublicLinkUrl(): String? = publicLink.currentUrl()
@@ -2294,24 +2834,14 @@ class GalleryViewModel @Inject constructor(
      * @param albumLinkId Drive link ID of the target album.
      * @param albumName   Album display name, used only for the success snackbar.
      */
-    /** Attach the current selection to a named person, then exit selection. The membership survives a
-     *  rescan (stored against the person's name); an unnamed person is a no-op inside the use case. */
-    fun addSelectedToPerson(personId: Long) {
-        val keys = _uiState.value.selectedItems.map { it.stableId }
-        if (keys.isEmpty()) return
-        viewModelScope.launch {
-            addPhotosToPersonUseCase(personId, keys)
-            clearSelection()
-        }
-    }
-
     fun addSelectedToAlbum(
         albumLinkId: String,
         albumName: String,
     ) {
         val items = _uiState.value.selectedItems.toList()
         if (items.isEmpty()) return
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first()
 
@@ -2362,12 +2892,14 @@ class GalleryViewModel @Inject constructor(
     ): AddToAlbumState {
         var cloudAdded = 0
         var cloudFailed = 0
+        var cloudAlready = 0
         if (cloudLinkIds.isNotEmpty()) {
             if (userId == null) return AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))
             try {
                 val r = cloudRepo.addPhotosToAlbum(userId, albumLinkId, cloudLinkIds)
-                cloudAdded = r.succeededLinkIds.size
+                cloudAdded = r.newlyAdded
                 cloudFailed = r.failedLinkIds.size
+                cloudAlready = r.alreadyLinkIds.size
                 // Wake the Albums grid so the target album's cover + count refresh without a
                 // manual pull-to-refresh now that it gained photos.
                 if (cloudAdded > 0) albumListEvents.notifyChanged()
@@ -2384,7 +2916,7 @@ class GalleryViewModel @Inject constructor(
         val localQueued = if (userId != null && localUris.isNotEmpty()) {
             queueLocalAddsToAlbum(userId, albumLinkId, localUris)
         } else 0
-        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName)
+        return AddToAlbumState.Done(cloudAdded, localQueued, skipped = 0, albumName, already = cloudAlready)
     }
 
     /**
@@ -2417,7 +2949,8 @@ class GalleryViewModel @Inject constructor(
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.gallery_select_photos_first))) }
             return
         }
-        viewModelScope.launch {
+        // Detached from the screen: leaving it must not cancel an album add half-way.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Working) }
             val userId = accountManager.getPrimaryUserId().first() ?: run {
                 _uiState.update { it.copy(addToAlbumState = AddToAlbumState.Failed(context.getString(R.string.viewer_not_signed_in))) }
@@ -2482,14 +3015,6 @@ class GalleryViewModel @Inject constructor(
     // The manual strip's config comes from the multi-select picker, independent of the upload-strip
     // settings. The picker gates its confirm on at least one field, so an empty config never reaches
     // here and counts as a silent no-op.
-
-    /** Strip config + counters carried across an Android 10+ write-permission dialog so the
-     *  granted retry strips the deferred foreign URIs and folds them into the final tally. */
-    private var pendingStripConfig: MetadataStripConfig? = null
-    private var pendingStripUris: List<String> = emptyList()
-    private var pendingStripStripped = 0
-    private var pendingStripSkipped = 0
-    private var pendingStripFailed = 0
 
     fun stripMetadataSelected(config: MetadataStripConfig) {
         val items = _uiState.value.selectedItems.toList()
@@ -2623,13 +3148,16 @@ class GalleryViewModel @Inject constructor(
         favoriteIds: Set<String> = emptySet(),
         albumHideCloudIds: Set<String> = emptySet(),
         offlinePinIds: Set<String> = emptySet(),
+        // A picked label shows every photo carrying it, album members included, as a category does.
+        labelFiltered: Boolean,
     ): List<GalleryItem> {
         // Album-membership filter only applies on the [GalleryFilter.All] view. Non-All tabs
         // (Favorites, Screenshots, Videos, …) bypass it — when the user explicitly picks a
         // category, they want every matching item, regardless of whether the photo is also
         // in an album. The set is empty when the "Hide photos in albums" toggle is off,
         // so this is a no-op for users who don't enable the feature.
-        val baseItems = if (filter == GalleryFilter.All) {
+        // With nothing to hide the list is handed on as it is, rather than copied photo by photo.
+        val baseItems = if (filter == GalleryFilter.All && !labelFiltered && albumHideCloudIds.isNotEmpty()) {
             items.filter { item ->
                 val cloudLinkId = when (item) {
                     is GalleryItem.CloudOnly -> item.cloud.linkId
@@ -2657,9 +3185,7 @@ class GalleryViewModel @Inject constructor(
             }
             // Offline = the cloud photos pinned for offline (their linkId is in OFFLINE_PIN_IDS).
             // Not a server tag, so it filters on the pinned set rather than CategorizeItem.
-            GalleryFilter.Offline -> baseItems.filter { item ->
-                (item as? GalleryItem.CloudOnly)?.cloud?.linkId?.let { id -> id in offlinePinIds } == true
-            }
+            GalleryFilter.Offline -> baseItems.filter { isItemOfflinePinned(it, offlinePinIds) }
             else -> {
                 val tagId = filter.tagId
                 if (tagId == null) baseItems else baseItems.filter { CategorizeItem.belongsTo(it, tagId) }
@@ -2677,7 +3203,11 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
-    private fun applyContentFilter(items: List<GalleryItem>, filter: ContentFilter): List<GalleryItem> {
+    private fun applyContentFilter(
+        items: List<GalleryItem>,
+        filter: ContentFilter,
+        offlinePinIds: Set<String> = emptySet(),
+    ): List<GalleryItem> {
         var result = items
 
         // Sync status
@@ -2686,6 +3216,7 @@ class GalleryViewModel @Inject constructor(
             SyncStatusFilter.LocalOnly -> result.filterIsInstance<GalleryItem.LocalOnly>()
             SyncStatusFilter.BackedUp  -> result.filterIsInstance<GalleryItem.Synced>()
             SyncStatusFilter.CloudOnly -> result.filterIsInstance<GalleryItem.CloudOnly>()
+            SyncStatusFilter.Offline   -> result.filter { isItemOfflinePinned(it, offlinePinIds) }
         }
 
         // Media type
@@ -2711,8 +3242,11 @@ class GalleryViewModel @Inject constructor(
 
         // Date
         if (filter.year != null || filter.month != null || filter.day != null) {
+            // One calendar for the pass, moved to each photo's time: a new one per photo of the library
+            // was the cost of this filter, on the main thread when a date is picked.
+            val cal = java.util.Calendar.getInstance()
             result = result.filter { item ->
-                val cal = java.util.Calendar.getInstance().apply { timeInMillis = item.captureTimeMs }
+                cal.timeInMillis = item.captureTimeMs
                 val dom = cal.get(java.util.Calendar.DAY_OF_MONTH)
                 val yearMatch  = filter.year  == null || cal.get(java.util.Calendar.YEAR) == filter.year
                 val monthMatch = filter.month == null || (cal.get(java.util.Calendar.MONTH) + 1) == filter.month
@@ -2722,6 +3256,9 @@ class GalleryViewModel @Inject constructor(
             }
         }
 
-        return result
+        return LabelFilter.apply(result, filter, labelIndex)
     }
 }
+
+/** How long a back-up that reported its end waits for the next photo before the app treats it as over. */
+internal const val UPLOAD_END_HOLD_MS = 2_500L

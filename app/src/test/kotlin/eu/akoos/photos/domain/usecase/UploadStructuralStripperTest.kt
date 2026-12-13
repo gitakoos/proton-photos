@@ -27,6 +27,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import eu.akoos.photos.util.MetadataStripConfig
+import eu.akoos.photos.util.MotionPhotoFixtures
 import eu.akoos.photos.util.MotionPhotoUtil
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -227,6 +228,21 @@ class UploadStructuralStripperTest {
         return source
     }
 
+    /**
+     * An older Samsung motion photo on disk: the baseline JPEG carrying real GPS and no XMP at all, then
+     * the SEF trailer whose `MotionPhoto_Data` record holds [fakeMp4].
+     */
+    private fun buildSamsungMotionSourceWithoutXmp(): File {
+        val source = File.createTempFile("motion_src_", ".jpg", context.cacheDir)
+        source.writeBytes(baselineJpeg)
+        ExifInterface(source.absolutePath).apply {
+            setLatLong(47.4979, 19.0402)
+            saveAttributes()
+        }
+        source.appendBytes(MotionPhotoFixtures.samsungJpegTail(fakeMp4))
+        return source
+    }
+
     // ---- motion photo -----------------------------------------------------
 
     @Test
@@ -250,6 +266,28 @@ class UploadStructuralStripperTest {
         assertArrayEquals("the MP4 trailer must survive byte-for-byte", fakeMp4, tail)
 
         // And the primary's location must be gone.
+        assertNull("GPS must be stripped from the primary", ExifInterface(out.absolutePath).latLong)
+
+        out.delete()
+        source.delete()
+    }
+
+    @Test
+    fun a_motion_photo_without_xmp_keeps_its_clip_through_the_strip() {
+        val source = buildSamsungMotionSourceWithoutXmp()
+        val uri = uriOf(source)
+        val info = MotionPhotoUtil.detect(source)
+        assertNotNull("the clip in the SEF trailer makes this a motion photo", info)
+        val clipAndTrailer = source.readBytes().copyOfRange(info!!.videoOffset.toInt(), source.length().toInt())
+
+        assertTrue("compression must leave it alone", stripper.isMotionPhotoUpload(uri))
+        val out = stripper.stripImagePreservingMotion(uri, MetadataStripConfig(stripGps = true))
+        assertNotNull("a motion photo must yield a rebuilt upload file, never null", out)
+
+        val outBytes = out!!.readBytes()
+        val tail = outBytes.copyOfRange(outBytes.size - clipAndTrailer.size, outBytes.size)
+        assertArrayEquals("the clip and its trailer must survive byte-for-byte", clipAndTrailer, tail)
+        assertNotNull("the rebuilt file is still a motion photo", MotionPhotoUtil.detect(out))
         assertNull("GPS must be stripped from the primary", ExifInterface(out.absolutePath).latLong)
 
         out.delete()

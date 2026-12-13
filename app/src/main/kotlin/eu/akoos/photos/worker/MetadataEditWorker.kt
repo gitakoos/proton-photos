@@ -22,8 +22,11 @@
 
 package eu.akoos.photos.worker
 
+import eu.akoos.photos.util.safeFileId
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
@@ -40,11 +43,14 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import eu.akoos.photos.domain.usecase.CloudPhotoReplacement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.TimeUnit
@@ -60,6 +66,7 @@ import eu.akoos.photos.domain.repository.DrivePhotoRepository
 import eu.akoos.photos.domain.usecase.CloudSavePhase
 import eu.akoos.photos.domain.usecase.WriteCloudPhotoMetadataUseCase
 import eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase
+import me.proton.core.domain.entity.UserId
 
 /** What the drain should do with a row whose use case reported a failure. */
 enum class MetadataDrainDecision { DELETE_PERMANENT, KEEP_AND_RETRY, GIVE_UP_AFTER_MAX }
@@ -86,7 +93,12 @@ internal fun metadataDrainDecision(
 private sealed interface RowResult {
     data object Updated : RowResult
     data object Nothing : RowResult
-    data class Failed(val transient: Boolean) : RowResult
+    data class Failed(
+        val transient: Boolean,
+        val copyLinkId: String? = null,
+        val carriedOver: Boolean = false,
+        val copyNotHidden: Boolean = false,
+    ) : RowResult
 }
 
 /**
@@ -118,6 +130,15 @@ class MetadataEditWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        activeDrains.update { it + 1 }
+        try {
+            return drain()
+        } finally {
+            activeDrains.update { it - 1 }
+        }
+    }
+
+    private suspend fun drain(): Result {
         // The queue is the source of truth. An empty queue is a valid no-op run: APPEND_OR_REPLACE can
         // enqueue a second run after the first already drained everything.
         val initialRows = dao.getAll()
@@ -137,7 +158,7 @@ class MetadataEditWorker @AssistedInject constructor(
         // a blank that still draws a placeholder row. No decrypt or photo fetch here, just a cache probe.
         val items = initialRows.map { row ->
             row.deviceUri ?: run {
-                val thumb = java.io.File(context.cacheDir, "thumbnails/thumb_${row.linkId}.jpg")
+                val thumb = java.io.File(context.cacheDir, "thumbnails/thumb_${safeFileId(row.linkId)}.jpg")
                 if (thumb.exists()) android.net.Uri.fromFile(thumb).toString() else ""
             }
         }
@@ -157,6 +178,7 @@ class MetadataEditWorker @AssistedInject constructor(
 
         val updated = AtomicInteger(0)
         val failed = AtomicInteger(0)
+        val notHidden = AtomicInteger(0)
         val done = AtomicInteger(0)
         val total = AtomicInteger(initialTotal)
         // Set by any row held for a WorkManager retry, so the drain can end in Result.retry().
@@ -188,7 +210,7 @@ class MetadataEditWorker @AssistedInject constructor(
         // case still trashes the original only after its replacement is verified and re-added, so
         // running several of these at once never weakens the per-photo safety; it only overlaps their
         // network I/O. Each cloud item downloads to a per-photo working file, so the copies never clash.
-        suspend fun processRow(row: PendingMetadataEditEntity) {
+        suspend fun processClaimedRow(row: PendingMetadataEditEntity) {
             val photo = driveRepo.observePhotosByLinkIds(listOf(row.linkId)).first().firstOrNull()
             if (photo == null) {
                 // The listing row is gone (trashed or deleted elsewhere). Drop the pending edit so it
@@ -228,7 +250,8 @@ class MetadataEditWorker @AssistedInject constructor(
                 ) {
                     WriteSyncedPhotoMetadataUseCase.Result.Success -> RowResult.Updated
                     WriteSyncedPhotoMetadataUseCase.Result.NothingToDo -> RowResult.Nothing
-                    is WriteSyncedPhotoMetadataUseCase.Result.Failed -> RowResult.Failed(r.transient)
+                    is WriteSyncedPhotoMetadataUseCase.Result.Failed ->
+                        RowResult.Failed(r.transient, r.copyLinkId, copyNotHidden = r.copyNotHidden)
                 }
             } else {
                 when (
@@ -241,7 +264,8 @@ class MetadataEditWorker @AssistedInject constructor(
                 ) {
                     WriteCloudPhotoMetadataUseCase.Result.Success -> RowResult.Updated
                     WriteCloudPhotoMetadataUseCase.Result.NothingToDo -> RowResult.Nothing
-                    is WriteCloudPhotoMetadataUseCase.Result.Failed -> RowResult.Failed(r.transient)
+                    is WriteCloudPhotoMetadataUseCase.Result.Failed ->
+                        RowResult.Failed(r.transient, r.copyLinkId, r.carriedOver, r.copyNotHidden)
                 }
             }
 
@@ -261,6 +285,13 @@ class MetadataEditWorker @AssistedInject constructor(
                     MetadataDrainDecision.DELETE_PERMANENT,
                     MetadataDrainDecision.GIVE_UP_AFTER_MAX -> {
                         failed.incrementAndGet()
+                        if (result.copyNotHidden) notHidden.incrementAndGet()
+                        // Given up: the corrected copy already sent goes to the trash, so no second copy
+                        // stays beside the original.
+                        copyToTrashOnDrop(result.copyLinkId, result.carriedOver)?.let { copy ->
+                            runCatching { driveRepo.deleteFiles(UserId(row.userId), listOf(copy)) }
+                                .onFailure { Log.w(TAG, "trash of the dropped copy $copy failed: ${it.message}") }
+                        }
                         true
                     }
                     MetadataDrainDecision.KEEP_AND_RETRY -> {
@@ -274,6 +305,24 @@ class MetadataEditWorker @AssistedInject constructor(
             done.incrementAndGet()
             runCatching { transferCenter.progress(transferId, done.get()) }
             publish(CloudSavePhase.FINISHING)
+        }
+
+        // A compression of the same photo replaces it too. While one runs the edit is kept for the next run;
+        // the compression points the edit at its smaller copy when it finishes.
+        suspend fun processRow(row: PendingMetadataEditEntity) {
+            if (!CloudPhotoReplacement.Claims.tryClaim(row.linkId)) {
+                kept.set(true)
+                transferCenter.setItemStatus(transferId, row.linkId, null)
+                done.incrementAndGet()
+                runCatching { transferCenter.progress(transferId, done.get()) }
+                publish(CloudSavePhase.FINISHING)
+                return
+            }
+            try {
+                processClaimedRow(row)
+            } finally {
+                CloudPhotoReplacement.Claims.release(row.linkId)
+            }
         }
 
         return try {
@@ -305,12 +354,18 @@ class MetadataEditWorker @AssistedInject constructor(
             if (kept.get()) {
                 Result.retry()
             } else {
-                Result.success(workDataOf(KEY_RESULT_UPDATED to updated.get(), KEY_RESULT_FAILED to failed.get()))
+                Result.success(
+                    workDataOf(
+                        KEY_RESULT_UPDATED to updated.get(),
+                        KEY_RESULT_FAILED to failed.get(),
+                        KEY_RESULT_NOT_HIDDEN to notHidden.get(),
+                    ),
+                )
             }
         } catch (e: CancellationException) {
             // Cooperative cancellation (the Cancel action, or the controller's cancel path). WorkManager
             // treats it as cancelled. The remaining rows are left untouched here: the controller's cancel
-            // path clears the queue, and a plain cancelled run would otherwise re-enqueue and re-drain.
+            // path drops the ones with no uploaded copy and re-drains the rest.
             Log.d(TAG, "metadata edit drain cancelled")
             throw e
         } catch (e: Exception) {
@@ -334,7 +389,15 @@ class MetadataEditWorker @AssistedInject constructor(
     private fun buildForegroundInfo(done: Int, total: Int): ForegroundInfo {
         ensureChannel(context)
 
-        val cancelIntent = WorkManager.getInstance(context).createCancelPendingIntent(id)
+        // The receiver cancels the drain and drops the edits with no uploaded copy, so a later batch does
+        // not resume them; a plain WorkManager cancel would leave its rows behind.
+        val cancelIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, MetadataEditCancelReceiver::class.java)
+                .setAction(MetadataEditCancelReceiver.ACTION_CANCEL_METADATA_EDIT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val title = context.getString(R.string.metadata_edit_notification_title)
         val content = context.getString(R.string.metadata_edit_notification_progress, done, total)
         val cancelLabel = context.getString(R.string.cancel)
@@ -349,8 +412,8 @@ class MetadataEditWorker @AssistedInject constructor(
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            // Cancel action: WorkManager.createCancelPendingIntent(id) cooperatively cancels THIS worker
-            // by its UUID, so doWork's CancellationException catch handles teardown.
+            // Cancel action: cancels this worker and drops the edits not started, so doWork's CancellationException
+            // catch handles teardown of the run itself.
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 cancelLabel,
@@ -368,6 +431,11 @@ class MetadataEditWorker @AssistedInject constructor(
     }
 
     companion object {
+        /** How many drains of this process are inside doWork right now. A cancel reads it to know when
+         *  the cancelled drain has really returned, which WorkManager's own state does not say: that
+         *  turns CANCELLED as soon as the cancel is requested. */
+        internal val activeDrains = MutableStateFlow(0)
+
         const val TAG = "metadata_edit_worker"
         const val UNIQUE_NAME = "metadata_edit"
         const val CHANNEL_ID = "metadata_edit"
@@ -383,6 +451,7 @@ class MetadataEditWorker @AssistedInject constructor(
         // Output data keys, carried on a successful result so the outcome can be reported in-app.
         const val KEY_RESULT_UPDATED = "resultUpdated"
         const val KEY_RESULT_FAILED = "resultFailed"
+        const val KEY_RESULT_NOT_HIDDEN = "resultNotHidden"
 
         /** Lazily creates the metadata-edit notification channel. Idempotent. */
         fun ensureChannel(context: Context) {

@@ -62,7 +62,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -71,16 +73,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,13 +96,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.usecase.FindDuplicatesUseCase.DuplicateGroup
 import eu.akoos.photos.presentation.common.ConfirmDialog
 import eu.akoos.photos.presentation.common.IconBubble
 import eu.akoos.photos.presentation.duplicates.DuplicateFinderViewModel.CloudFullRes
-import eu.akoos.photos.presentation.gallery.LocalThumbnailUrls
+import eu.akoos.photos.presentation.gallery.rememberStoreThumbnailUrl
 import eu.akoos.photos.presentation.gallery.photoCellInputsFor
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg0
@@ -107,10 +114,13 @@ import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.PillBorder
 import eu.akoos.photos.presentation.util.formatBytes
 import eu.akoos.photos.presentation.util.formatVideoTime
+import eu.akoos.photos.presentation.viewer.DeepZoomLayer
 import eu.akoos.photos.presentation.viewer.MetaRow
 import eu.akoos.photos.presentation.viewer.MetadataSection
 import eu.akoos.photos.presentation.viewer.formatExifDateTime
 import eu.akoos.photos.presentation.viewer.formatMsWithTime
+import eu.akoos.photos.presentation.viewer.deepZoomMaxScale
+import eu.akoos.photos.presentation.viewer.readDeepZoomInfo
 import eu.akoos.photos.presentation.viewer.shownCoordinates
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.PhotoMetadata
@@ -121,18 +131,31 @@ private val HANDLE_WIDTH = 32.dp
 private val HANDLE_HEIGHT = 4.dp
 private const val SETTLE_VELOCITY = 400f
 
+/** The longest side a copy is decoded to in the review, so an enlarged copy shows real detail while a very
+ *  large photo cannot exhaust memory. */
+private const val REVIEW_DECODE_EDGE = 3072
+
+/** Decodes at [edge] pixels on the longest side, or at the size of the view when null. */
+private fun ImageRequest.Builder.decodedAt(edge: Int?): ImageRequest.Builder = if (edge != null) size(edge) else this
+
+private val REVIEW_PAD_H = 20.dp
+private val REVIEW_PAD_V = 12.dp
+
 /**
  * Full-screen review of one duplicate group. A pager swipes the copies at full resolution above a
  * draggable drawer that carries their details; pulling the drawer up shrinks the photo and reveals
  * more, pulling it down grows the photo back. A copy is marked for removal with the same top-left
  * circle the gallery uses, so the review reads like the rest of the app.
  *
- * Every copy's details are fetched as the group opens ([onRequestFullRes] over the cloud copies; device
- * copies already carry theirs), so the panel is populated rather than spinning. The removal selection
+ * The details of the copy shown and of its neighbours are fetched ahead ([onRequestFullRes] over the cloud
+ * copies; device copies already carry theirs), so the panel is populated rather than spinning. The removal selection
  * is the SAME hoisted set the card edits ([selected] / [onSelectionChange]), and delete goes through the
  * one keep-set contract ([keepIdsForRemoval] over [toggleDuplicateRemoval]), which can never tick a
  * group's last copy. Delete closes the review, since the pruned group would leave a stale copy here.
  */
+/** How many copies either side of the one shown have their full-res fetched ahead. */
+private const val REVIEW_FULL_RES_REACH = 2
+
 @Composable
 internal fun DuplicateGroupReview(
     group: DuplicateGroup,
@@ -164,12 +187,29 @@ internal fun DuplicateGroupReview(
     val exifCache = remember { mutableStateMapOf<String, PhotoMetadata>() }
 
     val currentItem = group.items[pagerState.currentPage]
-    val canDelete = !isDeleting && selected.isNotEmpty()
+    // How the shown copy is enlarged. It belongs to the page on screen and starts over on every new page,
+    // so swiping to the next copy always opens it fitted.
+    var zoom by remember { mutableStateOf(PhotoZoom()) }
+    var photoViewSize by remember { mutableStateOf(Size.Zero) }
+    var maxZoom by remember { mutableFloatStateOf(MAX_REVIEW_ZOOM) }
+    LaunchedEffect(pagerState.settledPage) {
+        zoom = PhotoZoom()
+        maxZoom = MAX_REVIEW_ZOOM
+    }
+    // A selection covering every copy comes only from the list's Delete group; this overlay deletes
+    // extras and always keeps one, so such a selection is deleted from the list instead.
+    val canDelete = !isDeleting && selected.isNotEmpty() && selected.size < allIds.size
 
-    // Fetch every copy's full-res (and thereby its true size and dimensions) as the group opens, so a
-    // swipe lands on already-resolved details instead of a spinner. Device copies need no fetch.
-    LaunchedEffect(group) {
-        group.items.forEach { if (it is GalleryItem.CloudOnly) onRequestFullRes(it) }
+    // Fetch the full-res (and thereby the true size and dimensions) of the copy shown and of the few on
+    // either side, so a swipe lands on already-resolved details instead of a spinner. Only those: a group
+    // of similar photos can hold thousands of copies, and fetching them all at once downloaded every one.
+    // Device copies need no fetch.
+    LaunchedEffect(group, pagerState.settledPage) {
+        val shown = pagerState.settledPage
+        for (index in (shown - REVIEW_FULL_RES_REACH)..(shown + REVIEW_FULL_RES_REACH)) {
+            val item = group.items.getOrNull(index)
+            if (item is GalleryItem.CloudOnly) onRequestFullRes(item)
+        }
     }
 
     // Read the visible copy's full EXIF once off the main thread and cache it: a device copy from its
@@ -285,6 +325,8 @@ internal fun DuplicateGroupReview(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                // An enlarged copy is panned with the finger, so the pager must not also page away.
+                userScrollEnabled = !zoom.isZoomed,
             ) { page ->
                 val item = group.items[page]
                 val pendingLinkId =
@@ -306,36 +348,92 @@ internal fun DuplicateGroupReview(
                 // The instant base layer (device file, or a cloud copy's decrypted thumbnail) stays drawn
                 // under the full-res so the sharp image fades in over it, not over Bg0: the same technique
                 // the photo viewer uses so the swap morphs instead of flashing white.
-                val thumbModel = inputs.imageData ?: LocalThumbnailUrls.current.value[inputs.stableKey]
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (thumbModel != null) {
-                        AsyncImage(
-                            // No crossfade on the base: it is the instant layer the full-res fades over.
-                            model = remember(thumbModel) {
-                                ImageRequest.Builder(context).data(thumbModel).crossfade(false).build()
+                val storeThumb by rememberStoreThumbnailUrl(inputs.stableKey)
+                val thumbModel = inputs.imageData ?: storeThumb
+                val onThisPage = page == pagerState.currentPage
+                // The copy's own pixels while enlarged: the downloaded original of a cloud copy, the file of a
+                // device one. A copy the deep zoom reads is decoded at view size; any other at REVIEW_DECODE_EDGE.
+                val deepZoomSource = (fullResUri ?: inputs.imageData?.takeIf { item !is GalleryItem.CloudOnly })
+                    ?.let(Uri::parse)
+                val deepReadable by produceState<Boolean?>(null, deepZoomSource) {
+                    value = deepZoomSource?.let { readDeepZoomInfo(context.applicationContext, it) != null } ?: false
+                }
+                val decodeEdge = if (deepReadable == false) REVIEW_DECODE_EDGE else null
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        // An enlarged copy stays inside its own area; it never draws over the top bar or the drawer.
+                        .clipToBounds()
+                        .onSizeChanged { photoViewSize = Size(it.width.toFloat(), it.height.toFloat()) }
+                        .then(
+                            if (onThisPage) {
+                                Modifier.photoZoomGestures({ zoom }, { photoViewSize }, { maxZoom }) { zoom = it }
+                            } else {
+                                Modifier
                             },
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-                        )
-                    }
-                    if (fullResUri != null) {
-                        AsyncImage(
-                            // Fade the full-res in over the still-visible thumb for a blurry->sharp morph.
-                            model = remember(fullResUri) {
-                                ImageRequest.Builder(context).data(fullResUri).crossfade(220).build()
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // The pictures enlarge as one layer; the selection circle below stays out of it.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (onThisPage) {
+                                    scaleX = zoom.scale
+                                    scaleY = zoom.scale
+                                    translationX = zoom.offset.x
+                                    translationY = zoom.offset.y
+                                }
                             },
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-                        )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (thumbModel != null) {
+                            AsyncImage(
+                                // No crossfade on the base: it is the instant layer the full-res fades over.
+                                model = remember(thumbModel, decodeEdge) {
+                                    ImageRequest.Builder(context).data(thumbModel).decodedAt(decodeEdge).crossfade(false).build()
+                                },
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
+                            )
+                        }
+                        if (fullResUri != null) {
+                            AsyncImage(
+                                // Fade the full-res in over the still-visible thumb for a blurry->sharp morph.
+                                model = remember(fullResUri, decodeEdge) {
+                                    ImageRequest.Builder(context).data(fullResUri).decodedAt(decodeEdge).crossfade(220).build()
+                                },
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
+                            )
+                        }
+                        if (thumbModel == null && fullResUri == null) {
+                            Icon(
+                                Icons.Default.Photo,
+                                contentDescription = null,
+                                tint = FgDim.copy(alpha = 0.45f),
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
                     }
-                    if (thumbModel == null && fullResUri == null) {
-                        Icon(
-                            Icons.Default.Photo,
-                            contentDescription = null,
-                            tint = FgDim.copy(alpha = 0.45f),
-                            modifier = Modifier.size(40.dp),
+                    // Drawn in the same padded box the pictures are fitted into, outside their layer.
+                    if (onThisPage && deepZoomSource != null && deepReadable == true) {
+                        val fitArea = with(density) {
+                            IntSize(
+                                (photoViewSize.width - REVIEW_PAD_H.toPx() * 2).roundToInt().coerceAtLeast(0),
+                                (photoViewSize.height - REVIEW_PAD_V.toPx() * 2).roundToInt().coerceAtLeast(0),
+                            )
+                        }
+                        DeepZoomLayer(
+                            source = deepZoomSource,
+                            container = fitArea,
+                            scale = { zoom.scale },
+                            offset = { zoom.offset },
+                            onImageSize = { size -> maxZoom = deepZoomMaxScale(size, fitArea) },
+                            modifier = Modifier.fillMaxSize().padding(horizontal = REVIEW_PAD_H, vertical = REVIEW_PAD_V),
                         )
                     }
                     SelectionCircle(

@@ -662,5 +662,304 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41)
+    /** v41 to v42: new `photo_label` table, the free-text labels a user puts on photos, kept on the device
+     *  only. One row per (account, photo, folded label); the (userId, labelKey) index serves the
+     *  account-wide rename, delete and usage counts. Additive: the empty table is the correct state to
+     *  arrive at, since no label exists before this version. Existing tables are untouched. */
+    val MIGRATION_41_42 = object : Migration(41, 42) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label` (`userId` TEXT NOT NULL, " +
+                    "`photoKey` TEXT NOT NULL, `label` TEXT NOT NULL, `labelKey` TEXT NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`, `labelKey`))"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_photo_label_userId_labelKey` " +
+                    "ON `photo_label` (`userId`, `labelKey`)"
+            )
+        }
+    }
+
+    /** v42 to v43: new `photo_label_state` table, when each photo's label list last changed, so the Drive copy
+     *  of the labels merges newest-wins per photo. Every photo that already carries labels starts at the
+     *  newest write among them. Existing tables are untouched. */
+    val MIGRATION_42_43 = object : Migration(42, 43) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label_state` (`userId` TEXT NOT NULL, " +
+                    "`photoKey` TEXT NOT NULL, `changedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`))"
+            )
+            db.execSQL(
+                "INSERT OR IGNORE INTO `photo_label_state` (`userId`, `photoKey`, `changedAt`) " +
+                    "SELECT `userId`, `photoKey`, MAX(`updatedAt`) FROM `photo_label` GROUP BY `userId`, `photoKey`"
+            )
+        }
+    }
+
+    /** v43 to v44: new `photo_label_name` table, the labels a user created without putting them on a photo
+     *  yet. Additive: the empty table is the correct state to arrive at. Existing tables are untouched. */
+    val MIGRATION_43_44 = object : Migration(43, 44) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label_name` (`userId` TEXT NOT NULL, " +
+                    "`labelKey` TEXT NOT NULL, `label` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`userId`, `labelKey`))"
+            )
+        }
+    }
+
+    /** v44 to v45: `photo_label_name.deletedAt`, set when a label created without a photo is deleted or renamed, so
+     *  the Drive copy of the labels does not bring it back. Null for every existing row, which is live. */
+    val MIGRATION_44_45 = object : Migration(44, 45) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val hasColumn = db.query("PRAGMA table_info(`photo_label_name`)").use { cur ->
+                val nameIndex = cur.getColumnIndex("name")
+                var found = false
+                while (cur.moveToNext()) if (cur.getString(nameIndex) == "deletedAt") found = true
+                found
+            }
+            if (!hasColumn) db.execSQL("ALTER TABLE `photo_label_name` ADD COLUMN `deletedAt` INTEGER")
+        }
+    }
+
+    /** v45 to v46: drops `photo_label_state` and `photo_label_name.deletedAt`. The Drive copy of the labels
+     *  restores a saved copy as it was, so it needs neither per-photo change times nor deleted-label markers.
+     *  A name row marked deleted is dropped with the column; every other row is kept as it is. */
+    val MIGRATION_45_46 = object : Migration(45, 46) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `photo_label_state`")
+            val hasDeletedAt = db.query("PRAGMA table_info(`photo_label_name`)").use { cur ->
+                val nameIndex = cur.getColumnIndex("name")
+                var found = false
+                while (cur.moveToNext()) if (cur.getString(nameIndex) == "deletedAt") found = true
+                found
+            }
+            if (!hasDeletedAt) return
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label_name_new` (`userId` TEXT NOT NULL, " +
+                    "`labelKey` TEXT NOT NULL, `label` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`userId`, `labelKey`))"
+            )
+            db.execSQL(
+                "INSERT OR IGNORE INTO `photo_label_name_new` (`userId`, `labelKey`, `label`, `createdAt`) " +
+                    "SELECT `userId`, `labelKey`, `label`, `createdAt` FROM `photo_label_name` WHERE `deletedAt` IS NULL"
+            )
+            db.execSQL("DROP TABLE `photo_label_name`")
+            db.execSQL("ALTER TABLE `photo_label_name_new` RENAME TO `photo_label_name`")
+        }
+    }
+
+    /** v46 to v47: an import's staged video can belong to a Live Photo (`liveOf` names its still), and an
+     *  uploaded entry keeps the Drive link it landed under (`linkId`). Both columns are added only when absent. */
+    val MIGRATION_46_47 = object : Migration(46, 47) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val columns = db.query("PRAGMA table_info(`import_staged`)").use { cur ->
+                val nameIndex = cur.getColumnIndex("name")
+                buildSet { while (cur.moveToNext()) add(cur.getString(nameIndex)) }
+            }
+            if ("liveOf" !in columns) db.execSQL("ALTER TABLE `import_staged` ADD COLUMN `liveOf` TEXT")
+            if ("linkId" !in columns) db.execSQL("ALTER TABLE `import_staged` ADD COLUMN `linkId` TEXT")
+        }
+    }
+
+    /** v47 to v48: an import ledger row records the digest of the entry as the archive held it (`sourceSha1`)
+     *  and the account it went to (`userId`), behind one index on the pair. Existing rows keep both null. The
+     *  columns are added only when absent. */
+    val MIGRATION_47_48 = object : Migration(47, 48) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            val columns = db.query("PRAGMA table_info(`import_uploaded`)").use { cur ->
+                val nameIndex = cur.getColumnIndex("name")
+                buildSet { while (cur.moveToNext()) add(cur.getString(nameIndex)) }
+            }
+            if ("sourceSha1" !in columns) db.execSQL("ALTER TABLE `import_uploaded` ADD COLUMN `sourceSha1` TEXT")
+            if ("userId" !in columns) db.execSQL("ALTER TABLE `import_uploaded` ADD COLUMN `userId` TEXT")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_import_uploaded_userId_sourceSha1` " +
+                    "ON `import_uploaded` (`userId`, `sourceSha1`)"
+            )
+        }
+    }
+
+    /** v48 to v49: the shared backup's change times. `photo_label_state` holds when each photo's labels last
+     *  changed (seeded from the newest label row of each photo), `photo_label_deleted` the labels deleted and
+     *  when, and `drive_copy_applied` which copy of each other install's data was taken in last. */
+    val MIGRATION_48_49 = object : Migration(48, 49) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label_state` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, " +
+                    "`changedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`))"
+            )
+            db.execSQL(
+                "INSERT OR IGNORE INTO `photo_label_state` (`userId`, `photoKey`, `changedAt`) " +
+                    "SELECT `userId`, `photoKey`, MAX(`updatedAt`) FROM `photo_label` GROUP BY `userId`, `photoKey`"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_label_deleted` (`userId` TEXT NOT NULL, `labelKey` TEXT NOT NULL, " +
+                    "`label` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `labelKey`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `drive_copy_applied` (`userId` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                    "`deviceId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `kind`, `deviceId`))"
+            )
+        }
+    }
+
+    /**
+     * v49 -> v50: when each named person got their name and the renames and merges made since, so the shared
+     * face copy lets a later rename or merge made on one install win on the others. Both start empty: a name
+     * given before reads as 0, which any change made from now on outranks.
+     */
+    val MIGRATION_49_50 = object : Migration(49, 50) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `person_name_state` (`userId` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`namedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `name`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `person_name_change` (`userId` TEXT NOT NULL, `fromName` TEXT NOT NULL, " +
+                    "`toName` TEXT NOT NULL, `changedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`userId`, `fromName`, `toName`, `changedAt`))"
+            )
+        }
+    }
+
+    /**
+     * v50 -> v51: when each piece of a named person's curation (an attached photo, a "not this person" mark, the
+     * cover) was last changed by hand, removals included, so the shared face copy lets the later change win on
+     * every install. Starts empty: what is there now reads as changed at 0.
+     */
+    val MIGRATION_50_51 = object : Migration(50, 51) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `face_curation_time` (`userId` TEXT NOT NULL, `kind` INTEGER NOT NULL, " +
+                    "`personName` TEXT NOT NULL, `ref` TEXT NOT NULL, `removed` INTEGER NOT NULL, " +
+                    "`changedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `kind`, `personName`, `ref`))"
+            )
+        }
+    }
+
+    /**
+     * v51 -> v52: the queue of photos and videos on Drive waiting to be compressed in place, one row per
+     * photo, drained a slice at a time by the compression worker.
+     */
+    val MIGRATION_51_52 = object : Migration(51, 52) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `pending_cloud_compress` (`linkId` TEXT NOT NULL, `userId` TEXT NOT NULL, " +
+                    "`enqueuedAt` INTEGER NOT NULL, `newLinkId` TEXT, `attemptRun` TEXT, PRIMARY KEY(`linkId`))"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_pending_cloud_compress_enqueuedAt` ON `pending_cloud_compress` (`enqueuedAt`)"
+            )
+        }
+    }
+
+    /** v52 -> v53: a photo's own count of failed compression tries, so a long batch gives up on a photo by
+     *  its own failures rather than by how many runs the whole batch took. */
+    val MIGRATION_52_53 = object : Migration(52, 53) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `pending_cloud_compress` ADD COLUMN `attempts` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /** v53 -> v54: whether a queued compression already moved the original's labels and faces to its copy,
+     *  so a later failure never takes that copy back. */
+    val MIGRATION_53_54 = object : Migration(53, 54) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `pending_cloud_compress` ADD COLUMN `carriedOver` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /** v54 -> v55: whether a scan marker settles a photo the walk could not read, so a face snapshot never
+     *  hands another device a photo this one only gave up on. */
+    val MIGRATION_54_55 = object : Migration(54, 55) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `face_scan` ADD COLUMN `skipped` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /** The device EXIF walk's record of files it already read and found nothing to store for. */
+    val MIGRATION_55_56 = object : Migration(55, 56) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `local_exif_check` (`uri` TEXT NOT NULL, " +
+                    "`modifiedSeconds` INTEGER NOT NULL, `gpsNone` INTEGER NOT NULL, " +
+                    "`dateRead` INTEGER NOT NULL, PRIMARY KEY(`uri`))"
+            )
+        }
+    }
+
+    /** Which people the user hid from People and from every suggestion, by name. */
+    val MIGRATION_56_57 = object : Migration(56, 57) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `person_hidden` (`userId` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`hidden` INTEGER NOT NULL, `changedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `name`))"
+            )
+        }
+    }
+
+    /** Hand-made photo orders inside albums and device folders, and each album's photo order choice with its time. */
+    val MIGRATION_57_58 = object : Migration(57, 58) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `album_photo_order` (`userId` TEXT NOT NULL, `albumKey` TEXT NOT NULL, " +
+                    "`photoKey` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`userId`, `albumKey`, `photoKey`))"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_album_photo_order_userId_albumKey_position` " +
+                    "ON `album_photo_order` (`userId`, `albumKey`, `position`)"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `album_order_state` (`userId` TEXT NOT NULL, `albumKey` TEXT NOT NULL, " +
+                    "`mode` TEXT, `modeAt` INTEGER, `orderAt` INTEGER, PRIMARY KEY(`userId`, `albumKey`))"
+            )
+        }
+    }
+
+    /** The device file's SHA-1 as its backup read it, before any strip or compression. Rows backed up
+     *  before this have none and keep being checked by size and modified time. */
+    val MIGRATION_58_59 = object : Migration(58, 59) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE sync_state ADD COLUMN originalHash TEXT DEFAULT NULL")
+        }
+    }
+
+    /** What each sync row's link to its Drive photo rests on. Rows written before this read as proven:
+     *  a link made by name before cannot be told from one this app's upload or download made. */
+    val MIGRATION_59_60 = object : Migration(59, 60) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE sync_state ADD COLUMN linkBasis INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    /** The text the reader found on each photo, for quoted search terms. Empty text marks a photo read
+     *  with nothing on it. */
+    val MIGRATION_60_61 = object : Migration(60, 61) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `photo_text` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, " +
+                    "`text` TEXT NOT NULL, `modelVersion` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`))"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_photo_text_userId` ON `photo_text` (`userId`)")
+        }
+    }
+
+    val MIGRATION_61_62 = object : Migration(61, 62) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `face_scan` ADD COLUMN `skipReason` INTEGER DEFAULT NULL")
+            db.execSQL("ALTER TABLE `face_scan` ADD COLUMN `skipRevision` TEXT DEFAULT NULL")
+            db.execSQL("ALTER TABLE `image_embedding` ADD COLUMN `skipReason` INTEGER DEFAULT NULL")
+            db.execSQL("ALTER TABLE `image_embedding` ADD COLUMN `skipRevision` TEXT DEFAULT NULL")
+        }
+    }
+
+    /** The start of the app looks sync rows up by their Drive photo; without an index each lookup read the whole table. */
+    val MIGRATION_62_63 = object : Migration(62, 63) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_sync_state_cloudFileId` ON `sync_state` (`cloudFileId`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46, MIGRATION_46_47, MIGRATION_47_48, MIGRATION_48_49, MIGRATION_49_50, MIGRATION_50_51, MIGRATION_51_52, MIGRATION_52_53, MIGRATION_53_54, MIGRATION_54_55, MIGRATION_55_56, MIGRATION_56_57, MIGRATION_57_58, MIGRATION_58_59, MIGRATION_59_60, MIGRATION_60_61, MIGRATION_61_62, MIGRATION_62_63)
 }

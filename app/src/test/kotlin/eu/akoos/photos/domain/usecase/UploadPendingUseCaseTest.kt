@@ -27,20 +27,45 @@ import android.content.ContentResolver
 import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import eu.akoos.photos.domain.entity.Album
+import eu.akoos.photos.domain.entity.CloudPhoto
+import eu.akoos.photos.domain.repository.PendingChangedCopy
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.verify
+import io.mockk.verifyOrder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.data.db.dao.UploadAlbumTargetDao
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
+import eu.akoos.photos.data.upload.UploadCompressionStep
 import eu.akoos.photos.data.upload.UploadImageCompressor
+import eu.akoos.photos.data.upload.VideoUploadCompressor
+import eu.akoos.photos.data.upload.compression.VideoUploadCompression
+import eu.akoos.photos.domain.entity.compression.CompressionOutcome
+import eu.akoos.photos.domain.entity.compression.CompressionSkipReason
+import eu.akoos.photos.domain.entity.compression.HdrHandling
+import eu.akoos.photos.domain.entity.compression.VideoCodec
+import eu.akoos.photos.domain.entity.compression.VideoCodecChoice
+import eu.akoos.photos.domain.entity.compression.VideoCompressionPlan
+import eu.akoos.photos.domain.entity.compression.VideoCompressionProfile
 import eu.akoos.photos.domain.entity.LocalMediaItem
 import eu.akoos.photos.domain.entity.UploadCompressionTier
 import eu.akoos.photos.domain.entity.QueueSource
@@ -53,8 +78,10 @@ import eu.akoos.photos.domain.repository.SyncStateRepository
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.NetworkObserver
+import eu.akoos.photos.util.PerfDiagnostics
 import eu.akoos.photos.util.StripResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -69,6 +96,7 @@ class UploadPendingUseCaseTest {
     private lateinit var uploadAlbumTargetDao: UploadAlbumTargetDao
     private lateinit var context: Context
     private lateinit var useCase: UploadPendingUseCase
+    private lateinit var videoCompression: VideoUploadCompression
     // Hoisted so individual tests can flip a single pref (e.g. the strip-timestamp flags) after setUp.
     private lateinit var mockPrefsRef: Preferences
     private val userId = UserId("test-user")
@@ -81,6 +109,11 @@ class UploadPendingUseCaseTest {
         // skips on a 0 (another pass got it first); the relaxed mock would otherwise return 0 and
         // skip every item. A test modelling a lost claim can override this per URI.
         coEvery { syncStateRepo.claimForUpload(any()) } returns 1
+        // The pass reads only its candidate rows; answered from each test's observeAll fixture with the
+        // repository contract (queued, or owed to an album), so every fixture keeps meaning the whole table.
+        coEvery { syncStateRepo.getQueuedOrIn(any(), any()) } coAnswers {
+            syncStateRepo.observeAll(firstArg()).first().filter { it.queued || it.localUri in secondArg<Set<String>>() }
+        }
         localRepo = mockk()
         cloudRepo = mockk(relaxed = true)
         networkObserver = mockk(relaxed = true)
@@ -92,10 +125,10 @@ class UploadPendingUseCaseTest {
         coEvery { uploadAlbumTargetDao.getTargetsFor(any()) } returns emptyList()
         context = mockk()
 
-        // Upload-time folder filter maps pending URIs to bucket names via this flow. An empty
-        // listing leaves every pending URI with a null bucket, which the allow-list filter treats
-        // as backup-able while any folder is selected — so all LOCAL_ONLY items still upload.
-        every { localRepo.observeLocalMedia() } returns flowOf(emptyList())
+        // Upload-time folder filter maps pending URIs to bucket names through a fresh device scan.
+        // An empty scan leaves every pending URI with a null bucket, which the allow-list filter
+        // treats as backup-able while any folder is selected, so all LOCAL_ONLY items still upload.
+        coEvery { localRepo.freshMedia() } returns emptyList()
 
         val contentResolver = mockk<ContentResolver>()
         every { context.contentResolver } returns contentResolver
@@ -121,6 +154,8 @@ class UploadPendingUseCaseTest {
         every { mockPrefs[SettingsKeys.SYNC_FOLDER_NAMES] } returns setOf("Camera")
         every { mockPrefs[SettingsKeys.BACKUP_EVERYTHING] } returns false
         every { mockPrefs[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] } returns emptySet()
+        every { mockPrefs[SettingsKeys.ALBUM_OPT_OUT_FOLDER_NAMES] } returns emptySet()
+        every { mockPrefs[SettingsKeys.ALBUM_ALL_BY_DEFAULT] } returns false
         every { mockPrefs[SettingsKeys.STRIP_ON_UPLOAD] } returns false
         every { mockPrefs[SettingsKeys.RENAME_TO_CAPTURE_DATE] } returns false
         every { mockPrefs[SettingsKeys.DELETE_LOCAL_AFTER_BACKUP] } returns false
@@ -137,9 +172,12 @@ class UploadPendingUseCaseTest {
         // on-device by UploadImageCompressorTest.
         every { mockPrefs[SettingsKeys.COMPRESS_ON_UPLOAD] } returns false
         every { mockPrefs[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] } returns false
+        every { mockPrefs[SettingsKeys.COMPRESS_HDR_PHOTOS] } returns false
         every { mockPrefs[SettingsKeys.COMPRESS_UPLOAD_TIER] } returns null
         every { mockPrefs[SettingsKeys.COMPRESS_UPLOAD_TIER_VIDEO] } returns null
         every { mockPrefs[SettingsKeys.MIRROR_COMPRESS_TO_LOCAL] } returns false
+        every { mockPrefs[SettingsKeys.COMPRESS_VIDEO_CODEC] } returns null
+        every { mockPrefs[SettingsKeys.COMPRESS_CODEC_MIGRATED] } returns null
         every { mockPrefs[SettingsKeys.PENDING_ALBUM_ADDS] } returns emptySet()
         every { mockPrefs[SettingsKeys.PENDING_DELETE_URIS] } returns emptySet()
         // Wi-Fi-only off so the network guard never short-circuits the upload loop.
@@ -151,11 +189,13 @@ class UploadPendingUseCaseTest {
         )
         every { mockPrefs[SettingsKeys.pairingSettledKey(userId.id)] } returns true
 
+        videoCompression = mockk(relaxed = true)
         useCase = UploadPendingUseCase(
             syncStateRepo, localRepo, cloudRepo, mockk(relaxed = true), networkObserver,
             mockk(relaxed = true), uploadAlbumTargetDao, mockk(relaxed = true), mockk(relaxed = true),
-            UploadStructuralStripper(context), context,
+            UploadStructuralStripper(context), UploadCompressionStep(context, UploadStructuralStripper(context), videoCompression), context,
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }),
+            eu.akoos.photos.util.AlbumListEventBus(),
         )
     }
 
@@ -262,12 +302,10 @@ class UploadPendingUseCaseTest {
     }
 
     @Test
-    fun `a Sync now that defers for Wi-Fi still counts on the next run`() = runTest {
-        // The flag is consumed past the early returns, not alongside the other prefs. A tap that lands
-        // on a batch which defers (Wi-Fi-only on, no Wi-Fi) must not be spent on a run that uploaded
-        // nothing: the rows would then be held by the switch on every later trigger, which is the same
-        // silent nothing the flag exists to prevent.
-        every { mockPrefsRef[SettingsKeys.AUTO_SYNC] } returns false
+    fun `Sync now uploads on mobile data with Wi-Fi only on, and the next automatic run waits again`() = runTest {
+        // A tap on Sync now is asked for by hand, like a photo backed up by hand, so the Wi-Fi-only
+        // switch does not hold it. The tap covers that one run: an automatic trigger after it waits for
+        // Wi-Fi as before.
         every { mockPrefsRef[SettingsKeys.SYNC_WIFI_ONLY] } returns true
         coEvery { networkObserver.currentlyOnWifi() } returns false
         every { syncStateRepo.observeAll(userId) } returns
@@ -275,14 +313,71 @@ class UploadPendingUseCaseTest {
         coEvery { localRepo.queryByUri(any()) } returns localItem("uri://1")
         coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
 
-        useCase.requestManualRun()
         useCase(userId)
         coVerify(exactly = 0) { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) }
 
-        // Wi-Fi is back. The tap is still owed, so this run honours it.
-        coEvery { networkObserver.currentlyOnWifi() } returns true
+        useCase.requestManualRun()
         useCase(userId)
         coVerify(exactly = 1) { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) }
+
+        every { syncStateRepo.observeAll(userId) } returns
+            flowOf(listOf(syncState("uri://2", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri(any()) } returns localItem("uri://2")
+        useCase(userId)
+        coVerify(exactly = 1) { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `photos from one opted-in folder create its album once and remember it`() = runTest {
+        // Three uploads from the same new folder run in parallel; the album is created by the first and
+        // reused by the others, and the folder-to-album link is stored for the next batch.
+        every { mockPrefsRef[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] } returns setOf("Camera")
+        val states = listOf(
+            syncState("uri://1", SyncStatus.LOCAL_ONLY),
+            syncState("uri://2", SyncStatus.LOCAL_ONLY),
+            syncState("uri://3", SyncStatus.LOCAL_ONLY),
+        )
+        every { syncStateRepo.observeAll(userId) } returns flowOf(states)
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } answers {
+            "cloud-" + secondArg<LocalMediaItem>().uri
+        }
+        coEvery { cloudRepo.loadAlbums(userId) } returns emptyList()
+        coEvery { cloudRepo.createDriveAlbum(userId, "Camera") } returns
+            Album(linkId = "album-camera", name = "Camera", photoCount = 0, coverLinkId = null, lastActivityTimeMs = null)
+        val transforms = mutableListOf<suspend (Preferences) -> Preferences>()
+        val dataStore = context.settingsDataStore
+        coEvery { dataStore.updateData(capture(transforms)) } returns emptyPreferences()
+
+        useCase(userId)
+
+        coVerify(exactly = 1) { cloudRepo.createDriveAlbum(userId, "Camera") }
+        for (n in 1..3) {
+            coVerify(exactly = 1) { cloudRepo.addPhotosToAlbum(userId, "album-camera", listOf("cloud-uri://$n")) }
+        }
+        val stored = transforms.map { it(emptyPreferences())[SettingsKeys.ALBUM_BUCKET_MAP] }
+        assertTrue(stored.contains(setOf("Camera=album-camera")))
+    }
+
+    @Test
+    fun `an opted-in folder whose album already exists joins it without creating another`() = runTest {
+        every { mockPrefsRef[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] } returns setOf("Camera")
+        every { syncStateRepo.observeAll(userId) } returns
+            flowOf(listOf(syncState("uri://1", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-1"
+        coEvery { cloudRepo.loadAlbums(userId) } returns
+            listOf(Album(linkId = "existing", name = "camera", photoCount = 4, coverLinkId = null, lastActivityTimeMs = null))
+        val transforms = mutableListOf<suspend (Preferences) -> Preferences>()
+        val dataStore = context.settingsDataStore
+        coEvery { dataStore.updateData(capture(transforms)) } returns emptyPreferences()
+
+        useCase(userId)
+
+        coVerify(exactly = 0) { cloudRepo.createDriveAlbum(any(), any()) }
+        coVerify(exactly = 1) { cloudRepo.addPhotosToAlbum(userId, "existing", listOf("cloud-1")) }
+        val stored = transforms.map { it(emptyPreferences())[SettingsKeys.ALBUM_BUCKET_MAP] }
+        assertTrue(stored.contains(setOf("Camera=existing")))
     }
 
     @Test
@@ -342,6 +437,21 @@ class UploadPendingUseCaseTest {
     }
 
     @Test
+    fun `with nothing selected for backup the run ends idle instead of waiting`() = runTest {
+        // Onboarding's "Nothing for now": no folders and nothing queued by hand. The run must not
+        // report that it waits for Wi-Fi or the cloud listing, since there is no backup to wait for.
+        every { mockPrefsRef[SettingsKeys.SYNC_FOLDER_NAMES] } returns emptySet()
+        every { mockPrefsRef[SettingsKeys.pairingSettledKey(userId.id)] } returns false
+        every { mockPrefsRef[SettingsKeys.SYNC_WIFI_ONLY] } returns true
+        coEvery { networkObserver.currentlyOnWifi() } returns false
+        every { syncStateRepo.observeAll(userId) } returns flowOf(emptyList())
+
+        useCase(userId)
+
+        assertEquals(UploadStatus.Idle, useCase.progress.replayCache.last().status)
+    }
+
+    @Test
     fun `successful upload transitions status to SYNCED`() = runTest {
         val state = syncState("uri://1", SyncStatus.LOCAL_ONLY)
         every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(state))
@@ -353,6 +463,26 @@ class UploadPendingUseCaseTest {
         coVerify {
             syncStateRepo.upsert(
                 match { it.status == SyncStatus.SYNCED && it.cloudFileId == "new-cloud-id" },
+                userId,
+            )
+        }
+    }
+
+    @Test
+    fun `the SYNCED row records the size the device reported when the upload read the file`() = runTest {
+        // The row's stored size came from an earlier scan; the file grew before this upload read it. The
+        // backed-up row must carry the size of the bytes that went up, or the next reconcile would take
+        // the difference for an edit by another app and keep the photo from ever being freed.
+        val state = syncState("uri://1", SyncStatus.LOCAL_ONLY)
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(state))
+        coEvery { localRepo.queryByUri("uri://1") } returns localItem("uri://1").copy(sizeBytes = 2048L)
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "new-cloud-id"
+
+        useCase(userId)
+
+        coVerify {
+            syncStateRepo.upsert(
+                match { it.status == SyncStatus.SYNCED && it.cloudFileId == "new-cloud-id" && it.sizeBytes == 2048L },
                 userId,
             )
         }
@@ -400,6 +530,73 @@ class UploadPendingUseCaseTest {
     }
 
     @Test
+    fun `an empty file leaves the queue and the batch does not count it as attempted`() = runTest {
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://empty", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://empty") } returns localItem("uri://empty")
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } throws
+            eu.akoos.photos.data.repository.drive.EmptySourceFileException()
+
+        val result = useCase(userId)
+
+        coVerify(exactly = 1) { syncStateRepo.markUnuploadable("uri://empty", any()) }
+        assertEquals(0, result.attempted)
+        assertFalse(result.allFailed)
+    }
+
+    @Test
+    fun `a file Drive refuses in three batches where another photo uploads leaves the queue`() = runTest {
+        every { syncStateRepo.observeAll(userId) } returns flowOf(
+            listOf(syncState("uri://bad", SyncStatus.LOCAL_ONLY), syncState("uri://good", SyncStatus.LOCAL_ONLY)),
+        )
+        coEvery { localRepo.queryByUri("uri://bad") } returns localItem("uri://bad")
+        coEvery { localRepo.queryByUri("uri://good") } returns localItem("uri://good")
+        coEvery { cloudRepo.uploadFile(userId, match { it.uri == "uri://bad" }, any(), any(), any(), any()) } throws
+            perFileRefusal()
+        coEvery { cloudRepo.uploadFile(userId, match { it.uri == "uri://good" }, any(), any(), any(), any()) } returns "cloud-good"
+
+        useCase(userId)
+        useCase(userId)
+        coVerify(exactly = 0) { syncStateRepo.markUnuploadable("uri://bad", any()) }
+        useCase(userId)
+
+        coVerify(exactly = 1) { syncStateRepo.markUnuploadable("uri://bad", any()) }
+    }
+
+    @Test
+    fun `a refusal no photo of the batch gets past never takes a file off the queue`() = runTest {
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://bad", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://bad") } returns localItem("uri://bad")
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } throws perFileRefusal()
+
+        repeat(4) { useCase(userId) }
+        val result = useCase(userId)
+
+        coVerify(exactly = 0) { syncStateRepo.markUnuploadable(any(), any()) }
+        assertTrue(result.allFailed)
+        assertFalse(result.retryWorthwhile)
+    }
+
+    @Test
+    fun `a batch that failed for any other reason is worth retrying`() = runTest {
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://1", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://1") } returns localItem("uri://1")
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } throws RuntimeException("network error")
+
+        val result = useCase(userId)
+
+        coVerify(exactly = 0) { syncStateRepo.markUnuploadable(any(), any()) }
+        assertTrue(result.retryWorthwhile)
+    }
+
+    private fun perFileRefusal() = me.proton.core.network.domain.ApiException(
+        me.proton.core.network.domain.ApiResult.Error.Http(
+            httpCode = 422,
+            message = "http 422",
+            proton = me.proton.core.network.domain.ApiResult.Error.ProtonData(code = 2001, error = "refused"),
+        ),
+    )
+
+    @Test
     fun `item with no local file is silently skipped`() = runTest {
         val state = syncState("uri://missing", SyncStatus.LOCAL_ONLY)
         every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(state))
@@ -408,6 +605,107 @@ class UploadPendingUseCaseTest {
         useCase(userId)
 
         coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+    }
+
+    // ─── upload workers (#123) ────────────────────────────────────────────────
+
+    @Test
+    fun `a batch longer than the upload parallelism uploads every row once, in queue order`() = runTest {
+        // A fixed pool of workers walks the queue, so a queue far longer than the pool still reaches
+        // every row exactly once, in the order it was queued.
+        val uris = (1..8).map { "uri://$it" }
+        every { syncStateRepo.observeAll(userId) } returns
+            flowOf(uris.map { syncState(it, SyncStatus.LOCAL_ONLY) })
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        val uploaded = mutableListOf<String>()
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } answers {
+            uploaded += secondArg<LocalMediaItem>().uri
+            "cloud-id"
+        }
+
+        val result = useCase(userId)
+
+        assertEquals(uris, uploaded)
+        assertEquals(UploadPendingUseCase.Result(attempted = 8, successCount = 8), result)
+    }
+
+    @Test
+    fun `a stop requested mid-batch lets the running upload finish and starts no more rows`() = runTest {
+        val uris = (1..5).map { "uri://$it" }
+        every { syncStateRepo.observeAll(userId) } returns
+            flowOf(uris.map { syncState(it, SyncStatus.LOCAL_ONLY) })
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        val uploaded = mutableListOf<String>()
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } answers {
+            val uri = secondArg<LocalMediaItem>().uri
+            uploaded += uri
+            // The user taps stop while the second photo is on its way up.
+            if (uri == "uri://2") useCase.requestStop()
+            "cloud-id"
+        }
+
+        val result = useCase(userId)
+
+        assertEquals(listOf("uri://1", "uri://2"), uploaded)
+        // The upload in flight when the stop landed still commits, and no later row is even claimed.
+        coVerify {
+            syncStateRepo.upsert(match { it.localUri == "uri://2" && it.status == SyncStatus.SYNCED }, userId)
+        }
+        coVerify(exactly = 0) { syncStateRepo.claimForUpload("uri://3") }
+        assertEquals(UploadPendingUseCase.Result(attempted = 5, successCount = 2), result)
+    }
+
+    @Test
+    fun `the upload-time folder filter judges each row by a fresh device scan`() = runTest {
+        // Where a queued photo lives now decides whether it still backs up, so the filter reads a scan
+        // taken for this pass rather than the shared device list.
+        every { syncStateRepo.observeAll(userId) } returns flowOf(
+            listOf(syncState("uri://moved", SyncStatus.LOCAL_ONLY), syncState("uri://camera", SyncStatus.LOCAL_ONLY)),
+        )
+        coEvery { localRepo.freshMedia() } returns listOf(
+            localItem("uri://moved").copy(bucketName = "Downloads"),
+            localItem("uri://camera"),
+        )
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
+
+        useCase(userId)
+
+        coVerify(exactly = 1) { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            cloudRepo.uploadFile(userId, match { it.uri == "uri://camera" }, any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { localRepo.queryByUri("uri://moved") }
+        verify(exactly = 0) { localRepo.observeLocalMedia() }
+    }
+
+    @Test
+    fun `every exit of a pass closes the upload phase it opened`() = runTest {
+        // One pass defers for Wi-Fi before selecting anything; the next, back on Wi-Fi, uploads its two
+        // rows. Each opens the phase on entry and closes it with the count it attempted.
+        every { mockPrefsRef[SettingsKeys.SYNC_WIFI_ONLY] } returns true
+        coEvery { networkObserver.currentlyOnWifi() } returns false
+        every { syncStateRepo.observeAll(userId) } returns flowOf(
+            listOf(syncState("uri://1", SyncStatus.LOCAL_ONLY), syncState("uri://2", SyncStatus.LOCAL_ONLY)),
+        )
+        coEvery { localRepo.queryByUri(any()) } answers { localItem(firstArg()) }
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
+
+        mockkObject(PerfDiagnostics) {
+            every { PerfDiagnostics.mark(any(), any()) } just Runs
+            useCase(userId)
+            coEvery { networkObserver.currentlyOnWifi() } returns true
+            useCase(userId)
+
+            verifyOrder {
+                PerfDiagnostics.mark("upload:start", 0)
+                PerfDiagnostics.mark("upload:end", 0)
+                PerfDiagnostics.mark("upload:start", 0)
+                PerfDiagnostics.mark("upload:end", 2)
+            }
+            verify(exactly = 2) { PerfDiagnostics.mark("upload:start", any()) }
+            verify(exactly = 2) { PerfDiagnostics.mark("upload:end", any()) }
+        }
     }
 
     // ─── capture-time handling ────────────────────────────────────────────────
@@ -502,13 +800,13 @@ class UploadPendingUseCaseTest {
         coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
 
         val photoTierSlot = slot<UploadCompressionTier>()
-        // The compressor returns null so the upload proceeds with the original bytes; the test only
+        // The compressor produces nothing so the upload proceeds with the original bytes; the test only
         // cares which tier the branch hands it. mockkObject unmocks on block exit.
         mockkObject(UploadImageCompressor) {
-            every { UploadImageCompressor.skipsCompressionForGainMap(any(), any(), any()) } returns false
+            every { UploadImageCompressor.skipsCompressionForGainMap(any(), any(), any(), any()) } returns false
             every {
-                UploadImageCompressor.compressToTemp(any(), any(), capture(photoTierSlot), any())
-            } returns null
+                UploadImageCompressor.compress(any(), any(), capture(photoTierSlot), any())
+            } returns UploadImageCompressor.Outcome(null, CompressionSkipReason.NOT_SMALLER, 1024L)
             useCase(userId)
         }
 
@@ -516,19 +814,273 @@ class UploadPendingUseCaseTest {
     }
 
     @Test
-    fun `video compression params come from the video tier, distinct from the photo tier`() {
-        // The video path derives its transcode knobs from the VIDEO tier through
-        // videoCompressionParamsFor (the function the upload path's video branch calls with
-        // videoCompressTier). SPACE_SAVER yields SPACE_SAVER's short-edge cap and bitrate, and a
-        // different tier yields different knobs, so photo and video no longer share one level.
-        val videoParams = videoCompressionParamsFor(UploadCompressionTier.SPACE_SAVER)
-        assertEquals(UploadCompressionTier.SPACE_SAVER.videoMaxShortEdgePx, videoParams.maxShortEdgePx)
-        assertEquals(UploadCompressionTier.SPACE_SAVER.videoBitrateBps, videoParams.targetBitrateBps)
-        assertNotEquals(
-            videoCompressionParamsFor(UploadCompressionTier.LIGHT),
-            videoCompressionParamsFor(UploadCompressionTier.SPACE_SAVER),
+    fun `a compressed heic uploads under a jpeg name and type that match its bytes`() = runTest {
+        every { mockPrefsRef[SettingsKeys.COMPRESS_ON_UPLOAD] } returns true
+        val heic = LocalMediaItem(
+            uri = "uri://heic", dateTaken = 1000L, displayName = "IMG_0007.HEIC",
+            mimeType = "image/heic", sizeBytes = 4096L, bucketName = "Camera",
+        )
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://heic", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://heic") } returns heic
+        val sent = slot<LocalMediaItem>()
+        coEvery { cloudRepo.uploadFile(userId, capture(sent), any(), any(), any(), any()) } returns "cloud-id"
+        val temp = java.io.File.createTempFile("compressed_", ".jpg").apply { writeBytes(ByteArray(100)) }
+        mockkStatic(Uri::class)
+        every { Uri.fromFile(any()) } answers {
+            mockk<Uri> { every { this@mockk.toString() } returns "file://" + firstArg<java.io.File>().path }
+        }
+        mockkObject(UploadImageCompressor) {
+            every { UploadImageCompressor.skipsCompressionForGainMap(any(), any(), any(), any()) } returns false
+            every { UploadImageCompressor.compress(any(), any(), any(), any()) } returns
+                UploadImageCompressor.Outcome(temp, null, 4096L)
+            useCase(userId)
+        }
+        io.mockk.unmockkStatic(Uri::class)
+
+        assertEquals("IMG_0007.JPG", sent.captured.displayName)
+        assertEquals("image/jpeg", sent.captured.mimeType)
+        assertEquals(100L, sent.captured.sizeBytes)
+        temp.delete()
+    }
+
+    @Test
+    fun `a compressed mov uploads under an mp4 name and type that match its bytes`() = runTest {
+        every { mockPrefsRef[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] } returns true
+        val mov = videoItem("uri://mov").copy(displayName = "IMG_0001.MOV", mimeType = "video/quicktime")
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://mov", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.freshMedia() } returns listOf(mov)
+        coEvery { localRepo.queryByUri("uri://mov") } returns mov
+        val sent = slot<LocalMediaItem>()
+        coEvery { cloudRepo.uploadFile(userId, capture(sent), any(), any(), any(), any()) } returns "cloud-id"
+        val temp = java.io.File.createTempFile("videocompress_", ".mp4").apply { writeBytes(ByteArray(10)) }
+        coEvery {
+            videoCompression.compress(any(), any(), any(), any(), any(), any())
+        } returns VideoUploadCompression.Attempt(temp, CompressionOutcome.COMPRESSED, null, 10_000_000L, "video/avc", 10L)
+        mockkStatic(Uri::class)
+        every { Uri.fromFile(any()) } answers {
+            mockk<Uri> { every { this@mockk.toString() } returns "file://" + firstArg<java.io.File>().path }
+        }
+
+        useCase(userId)
+        io.mockk.unmockkStatic(Uri::class)
+
+        assertEquals("IMG_0001.MP4", sent.captured.displayName)
+        assertEquals("video/mp4", sent.captured.mimeType)
+        temp.delete()
+    }
+
+    @Test
+    fun `video compression plans with the video tier, distinct from the photo tier`() = runTest {
+        every { mockPrefsRef[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] } returns true
+        every { mockPrefsRef[SettingsKeys.COMPRESS_UPLOAD_TIER] } returns UploadCompressionTier.LIGHT.ordinal
+        every { mockPrefsRef[SettingsKeys.COMPRESS_UPLOAD_TIER_VIDEO] } returns UploadCompressionTier.SPACE_SAVER.ordinal
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://vid", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.freshMedia() } returns listOf(videoItem("uri://vid"))
+        coEvery { localRepo.queryByUri("uri://vid") } returns videoItem("uri://vid")
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
+        val profile = slot<VideoCompressionProfile>()
+        coEvery {
+            videoCompression.compress(any(), capture(profile), any(), any(), any(), any())
+        } returns skippedAttempt()
+
+        useCase(userId)
+
+        assertEquals(UploadCompressionTier.SPACE_SAVER, profile.captured.tier)
+        assertEquals(VideoCodecChoice.KEEP_SOURCE, profile.captured.codec)
+    }
+
+    @Test
+    fun `photos keep uploading in parallel while a video transcodes`() = runTest {
+        // Two videos and three photos. The transcode is held open, and each photo upload returns only
+        // once all three are in flight at the same time, which needs every upload slot: the videos
+        // must hand theirs back while they transcode or wait for the transcode gate.
+        every { mockPrefsRef[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] } returns true
+        val uris = listOf("uri://v1", "uri://v2", "uri://p1", "uri://p2", "uri://p3")
+        every { syncStateRepo.observeAll(userId) } returns flowOf(uris.map { syncState(it, SyncStatus.LOCAL_ONLY) })
+        val items = uris.map { if (it.startsWith("uri://v")) videoItem(it) else localItem(it) }
+        coEvery { localRepo.freshMedia() } returns items
+        coEvery { localRepo.queryByUri(any()) } answers { items.first { it.uri == firstArg<String>() } }
+
+        val transcodeRelease = CompletableDeferred<Unit>()
+        coEvery {
+            videoCompression.compress(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            transcodeRelease.await()
+            skippedAttempt()
+        }
+        val photosInFlight = java.util.concurrent.atomic.AtomicInteger(0)
+        val allPhotosInFlight = CompletableDeferred<Unit>()
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } coAnswers {
+            val item = arg<LocalMediaItem>(1)
+            if (item.mimeType.startsWith("image/")) {
+                if (photosInFlight.incrementAndGet() == 3) allPhotosInFlight.complete(Unit)
+                allPhotosInFlight.await()
+            }
+            "cloud-" + item.uri
+        }
+
+        val batch = launch { useCase(userId) }
+        // The uploads run on real worker threads, so the wait is measured in real time: a virtual-time
+        // timeout under runTest fires at once whenever the test scheduler has nothing else to run.
+        withContext(Dispatchers.Default.limitedParallelism(1)) {
+            withTimeout(10_000L) { allPhotosInFlight.await() }
+        }
+        // The photos made it through while the transcode was still running.
+        assertTrue(!transcodeRelease.isCompleted)
+        transcodeRelease.complete(Unit)
+        batch.join()
+        coVerify(exactly = 5) { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a compressed video is queued around its transcode and then encrypts`() = runTest {
+        every { mockPrefsRef[SettingsKeys.COMPRESS_VIDEO_ON_UPLOAD] } returns true
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://vid", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.freshMedia() } returns listOf(videoItem("uri://vid"))
+        coEvery { localRepo.queryByUri("uri://vid") } returns videoItem("uri://vid")
+        coEvery { cloudRepo.uploadFile(userId, any(), any(), any(), any(), any()) } returns "cloud-id"
+        val temp = java.io.File.createTempFile("videocompress_", ".mp4").apply { writeBytes(ByteArray(10)) }
+        coEvery {
+            videoCompression.compress(any(), any(), any(), any(), any(), any())
+        } coAnswers {
+            val onPlanned = arg<(VideoCompressionPlan.Transcode) -> Unit>(4)
+            val onProgress = arg<(VideoUploadCompressor.Progress) -> Unit>(5)
+            onPlanned(transcodePlan())
+            onProgress(VideoUploadCompressor.Progress(0.5f, VideoCodec.HEVC, 1.8f))
+            VideoUploadCompression.Attempt(temp, CompressionOutcome.COMPRESSED, null, 10_000_000L, "video/hevc", 10L)
+        }
+        val frames = mutableListOf<UploadProgress>()
+        val collector = launch { useCase.progress.collect { frames += it } }
+        // android.net.Uri is a stub on the JVM; the upload path turns the compressed temp into a
+        // file:// URI string, so hand back a real-looking one.
+        mockkStatic(Uri::class)
+        every { Uri.fromFile(any()) } answers {
+            mockk<Uri> { every { this@mockk.toString() } returns "file://" + firstArg<java.io.File>().path }
+        }
+
+        useCase(userId)
+        advanceUntilIdle()
+        collector.cancel()
+        io.mockk.unmockkStatic(Uri::class)
+
+        val statuses = frames.filter { it.uri == "uri://vid" }.map { it.status }
+            .fold(mutableListOf<UploadStatus>()) { acc, st -> if (acc.lastOrNull() != st) acc += st; acc }
+        assertEquals(
+            listOf(
+                UploadStatus.Encrypting, UploadStatus.Queued, UploadStatus.Compressing, UploadStatus.Queued,
+                UploadStatus.Encrypting, UploadStatus.Done,
+            ),
+            statuses,
+        )
+        val compressing = frames.filter { it.status == UploadStatus.Compressing }
+        assertEquals("video/hevc", compressing.last().compressCodecMime)
+        assertTrue(compressing.any { it.compressFraction == 0.5f && it.compressSpeedX == 1.8f })
+        temp.delete()
+    }
+
+    private fun videoItem(uri: String) = LocalMediaItem(
+        uri = uri,
+        dateTaken = 1000L,
+        displayName = "clip.mp4",
+        mimeType = "video/mp4",
+        sizeBytes = 10_000_000L,
+        bucketName = "Camera",
+    )
+
+    // ── A device file another app changed ──
+
+    private val changedStore = InMemoryChangedCopyReplaceStore()
+    private val linkCheck = mockk<CloudLinkCheck>()
+
+    private fun replacingUseCase(): UploadPendingUseCase {
+        val replacer = eu.akoos.photos.data.upload.ChangedCopyReplacer(
+            cloudRepo, syncStateRepo, changedStore, mockk(relaxed = true), linkCheck, mockk(relaxed = true),
+        )
+        return UploadPendingUseCase(
+            syncStateRepo, localRepo, cloudRepo, mockk(relaxed = true), networkObserver,
+            mockk(relaxed = true), uploadAlbumTargetDao, mockk(relaxed = true), mockk(relaxed = true),
+            UploadStructuralStripper(context), UploadCompressionStep(context, UploadStructuralStripper(context), videoCompression), context,
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }),
+            eu.akoos.photos.util.AlbumListEventBus(),
+            changedCopyReplacer = replacer,
         )
     }
+
+    private fun changedFileOf(driveFacts: DriveLinkFacts?) {
+        changedStore.entries["uri://1"] = PendingChangedCopy("uri://1", "old", "sha")
+        every { syncStateRepo.observeAll(userId) } returns flowOf(listOf(syncState("uri://1", SyncStatus.LOCAL_ONLY)))
+        coEvery { localRepo.queryByUri("uri://1") } returns localItem("uri://1")
+        coEvery { linkCheck.facts(userId, "old") } returns driveFacts
+        coEvery { linkCheck.isLive(userId, "old") } returns true
+        coEvery { cloudRepo.cloudPhotosByLinkIds(userId, listOf("old")) } returns listOf(
+            CloudPhoto("old", "s", "v", 1_600_000_000L, "Trip.jpg", "image/jpeg", 10L, null, "r"),
+        )
+        coEvery { cloudRepo.deleteFiles(userId, listOf("old")) } returns
+            eu.akoos.photos.data.repository.drive.CloudTrashOutcome(setOf("old"), emptySet())
+    }
+
+    private fun liveFacts(tags: Set<Int> = emptySet()) = DriveLinkFacts(true, "image/jpeg", tags, false, 1_600_000_000L)
+
+    @Test
+    fun `a changed file goes up under its Drive name and capture time, marked as replacing its Drive copy`() = runTest {
+        changedFileOf(liveFacts())
+        val sent = slot<LocalMediaItem>()
+        val xAttr = slot<eu.akoos.photos.data.repository.drive.UploadXAttrMetadata>()
+        coEvery { cloudRepo.uploadFile(userId, capture(sent), any(), any(), capture(xAttr), any()) } returns "new"
+
+        replacingUseCase()(userId)
+
+        assertEquals("old", xAttr.captured.replacesLinkId)
+        assertEquals("Trip.jpg", sent.captured.displayName)
+        assertEquals(1_600_000_000_000L, sent.captured.dateTaken)
+        coVerify(exactly = 1) { cloudRepo.deleteFiles(userId, listOf("old")) }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed Live Photo is not uploaded and its file stays on the Drive copy`() = runTest {
+        changedFileOf(liveFacts(tags = setOf(3)))
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify {
+            syncStateRepo.upsert(match { it.cloudFileId == "old" && it.status == SyncStatus.SYNCED && it.backedUpAtMs == null }, userId)
+        }
+        coVerify(exactly = 0) { cloudRepo.deleteFiles(any(), any()) }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed file whose Drive copy is gone counts as removed from Drive`() = runTest {
+        changedFileOf(null)
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify { syncStateRepo.markRemovedFromDrive("uri://1") }
+        assertTrue(changedStore.entries.isEmpty())
+    }
+
+    @Test
+    fun `a changed file already up from a stopped run is linked, not sent again, and replaces its Drive copy`() = runTest {
+        changedFileOf(liveFacts())
+        coEvery { cloudRepo.findUploadedPhoto(userId, "Trip.jpg", any()) } returns "new"
+
+        replacingUseCase()(userId)
+
+        coVerify(exactly = 0) { cloudRepo.uploadFile(any(), any(), any(), any(), any(), any()) }
+        coVerify { syncStateRepo.upsert(match { it.cloudFileId == "new" && it.status == SyncStatus.SYNCED }, userId) }
+        coVerify(exactly = 1) { cloudRepo.deleteFiles(userId, listOf("old")) }
+    }
+
+    private fun skippedAttempt() =
+        VideoUploadCompression.Attempt(null, CompressionOutcome.SKIPPED, CompressionSkipReason.ALREADY_EFFICIENT)
+
+    private fun transcodePlan() = VideoCompressionPlan.Transcode(
+        codec = VideoCodec.HEVC, plannedFallback = null, hardware = true, scaleToShortSide = 0,
+        frameRateCap = null, hdr = HdrHandling.SDR_SOURCE, targetBitrate = 3_500_000,
+    )
 
     /**
      * Runs [block] with [ExifHelper]'s strip entry points stubbed to a clean no-op, unmocking on exit
@@ -540,7 +1092,7 @@ class UploadPendingUseCaseTest {
         mockkObject(ExifHelper) {
             every { ExifHelper.stripToTempFile(any(), any(), any<MetadataStripConfig>()) } returns null
             every {
-                ExifHelper.stripFieldsInPlace(any(), any(), any<MetadataStripConfig>())
+                ExifHelper.stripFieldsInPlace(any(), any(), any<MetadataStripConfig>(), any())
             } returns StripResult.Failed
             block()
         }

@@ -40,12 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,11 +54,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.theme.Accent
 import eu.akoos.photos.presentation.theme.Bg2
 import eu.akoos.photos.presentation.theme.SheetBg
@@ -91,8 +93,11 @@ internal fun PhotoShareSheet(
     /** When true, the Public link row stays tappable for a not-yet-backed-up local photo so it can
      *  offer "upload first, then create the link" rather than only showing the back-up note. */
     localUploadEnabled: Boolean = false,
+    /** Adds a "Send as ZIP" row when set. */
+    onSendAsZip: (() -> Unit)? = null,
+    itemCount: Int = 1,
 ) {
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = SheetBg,
@@ -109,7 +114,11 @@ internal fun PhotoShareSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Text(
-                stringResource(R.string.share_viewer_sheet_title),
+                if (itemCount > 1) {
+                    stringResource(R.string.share_sheet_title, pluralStringResource(R.plurals.count_items_plural, itemCount, itemCount))
+                } else {
+                    stringResource(R.string.share_viewer_sheet_title)
+                },
                 color = FgPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -121,6 +130,14 @@ internal fun PhotoShareSheet(
                 title = stringResource(R.string.share_send_to_app),
                 onClick = onSendToApp,
             )
+            if (onSendAsZip != null) {
+                Spacer(Modifier.height(8.dp))
+                ShareActionRow(
+                    icon = Icons.Default.FolderZip,
+                    title = stringResource(R.string.share_zip),
+                    onClick = onSendAsZip,
+                )
+            }
             if (showShareWithPeople) {
                 Spacer(Modifier.height(8.dp))
                 ShareActionRow(
@@ -144,6 +161,9 @@ internal fun PhotoShareSheet(
                     enabled = canCreateLink || localUploadEnabled,
                     showChevron = canCreateLink || localUploadEnabled,
                 )
+            }
+            if (showShareWithPeople || showPublicLink) {
+                ShareE2eLine(modifier = Modifier.padding(top = 16.dp))
             }
 
             Spacer(Modifier.height(16.dp))

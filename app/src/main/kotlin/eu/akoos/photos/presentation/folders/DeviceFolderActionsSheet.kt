@@ -33,18 +33,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,12 +60,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.akoos.photos.R
+import eu.akoos.photos.presentation.albums.AlbumPhotoGrouping
 import eu.akoos.photos.presentation.albums.AlbumPhotoSortMode
+import eu.akoos.photos.presentation.albums.AlbumViewOptions
 import eu.akoos.photos.presentation.common.ActionSheetRow
 import eu.akoos.photos.presentation.common.ActionSheetSectionHeading
+import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.theme.Bg2
 import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.FgPrimary
+import eu.akoos.photos.presentation.theme.Line2
 import kotlinx.coroutines.launch
 
 /**
@@ -71,19 +77,21 @@ import kotlinx.coroutines.launch
  * Sibling of the album's [eu.akoos.photos.presentation.albums.AlbumActionsSheet] and built to the
  * same recipe, but with its own parameter list: a folder has no sharing, no guest and no leave.
  *
- * Sections follow the app's action-sheet taxonomy: what runs on the folder's photos, then the
- * per-folder settings, then the sort. A folder has nothing irreversible to offer, so the fourth
- * group is absent here.
+ * The album's [AlbumViewOptions] chips lead here too, then the sections follow the app's action-sheet
+ * taxonomy: what runs on the folder's photos, then the per-folder settings, then, below a rule and in
+ * red, deleting the folder with everything it holds on the device.
  *
- * The first group holds the folder's two back-up outcomes, a one-time upload to the stream or an
+ * The actions group holds the folder's two back-up outcomes, a one-time upload to the stream or an
  * upload that also mirrors the folder as a Drive album, and the slideshow. The settings group
  * carries the per-folder preferences, each showing its current state as a trailing tick: the three
  * Settings otherwise owns alone, plus hiding the folder, which takes its card off the Albums grid and
- * moves its photos into the vault. Slideshow and the sort direction are the album actions a folder
- * can answer for itself, and they read the same rows and labels here as they do there.
+ * moves its photos into the vault. Opened from that grid, it also offers the much lighter exclusion,
+ * which takes the card off the grid and touches nothing else. Slideshow, the sort direction and the
+ * grouping are the album actions a folder can answer for itself, and they read the same here as they
+ * do there.
  *
  * The rows that run on the folder's photos hang off their callback being non-null, so a folder with
- * nothing in it drops the whole first group and still offers every preference and the sort rather
+ * nothing in it drops the whole actions group and still offers the sort and every preference rather
  * than no drawer at all.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,12 +110,15 @@ internal fun DeviceFolderActionsSheet(
     /** False in a local-only session, which drops the rows that act on the Drive copy. */
     isSignedIn: Boolean = true,
     sortMode: AlbumPhotoSortMode,
+    grouping: AlbumPhotoGrouping = AlbumPhotoGrouping.Default,
     onDismiss: () -> Unit,
     onToggleMirrorAsAlbum: () -> Unit,
     onToggleExcludedFromBackup: () -> Unit,
     onToggleHiddenFromTimeline: () -> Unit,
     onToggleHiddenCard: () -> Unit,
     onSortSelected: (AlbumPhotoSortMode) -> Unit,
+    /** Null drops the grouping row. */
+    onGroupingSelected: ((AlbumPhotoGrouping) -> Unit)? = null,
     /** Heads the drawer with the folder's name where several are in reach; the folder's own screen
      *  already says which folder this is, so it leaves this null and keeps the generic heading. */
     folderName: String? = null,
@@ -124,6 +135,18 @@ internal fun DeviceFolderActionsSheet(
      *  instead. A folder rename relocates its photos into a new DCIM directory, a scoped-storage move
      *  that needs Android 10+, so the row is also held to that floor. Null hides it. */
     onRename: (() -> Unit)? = null,
+    /** True while the folder's card is off the Albums grid, which turns the row below into its way
+     *  back. */
+    isExcludedFromGrid: Boolean = false,
+    /** Takes the folder's card off the Albums grid, or puts it back. Grid only: no file moves and
+     *  nothing else about the folder changes. Null drops the row, which only the grid offers. */
+    onToggleExcludedFromGrid: (() -> Unit)? = null,
+    /** Deletes the folder with everything it holds on the device, once the confirmation it opens is
+     *  answered. Null drops the row: the vault's side of a folder has no device file to delete, and an
+     *  empty folder has nothing in it. */
+    onDeleteFolder: (() -> Unit)? = null,
+    /** Opens arrange mode for a hand-made order on this device. Null drops the row and the Custom chip. */
+    onArrangePhotos: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     // Slide the drawer away before the action lands, so a snackbar or system dialog never opens
@@ -135,7 +158,7 @@ internal fun DeviceFolderActionsSheet(
         }
     }
 
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = SheetBg,
@@ -161,13 +184,18 @@ internal fun DeviceFolderActionsSheet(
                 modifier = Modifier.padding(bottom = 16.dp),
             )
 
+            AlbumViewOptions(
+                sortMode = sortMode,
+                onSortSelected = onSortSelected,
+                grouping = grouping,
+                onGroupingSelected = onGroupingSelected,
+                offerCustom = onArrangePhotos != null,
+            )
+
             // Backing up needs a Proton account, so its two rows are offered only when signed in.
-            val hasPhotoActions = (onBackUp != null && isSignedIn) || onSlideshow != null
+            val hasPhotoActions = (onBackUp != null && isSignedIn) || onSlideshow != null || onArrangePhotos != null
             if (hasPhotoActions) {
-                ActionSheetSectionHeading(
-                    stringResource(R.string.action_sheet_actions_heading),
-                    first = true,
-                )
+                ActionSheetSectionHeading(stringResource(R.string.action_sheet_actions_heading))
                 if (onBackUp != null && isSignedIn) {
                     // The two modes differ in what happens after this upload, which their titles
                     // alone cannot say, so both carry a second line.
@@ -191,8 +219,16 @@ internal fun DeviceFolderActionsSheet(
                         busyFraction = backupFraction,
                     )
                 }
-                if (onSlideshow != null) {
+                if (onArrangePhotos != null) {
                     if (onBackUp != null && isSignedIn) Spacer(Modifier.height(8.dp))
+                    ActionSheetRow(
+                        icon = Icons.Default.DragHandle,
+                        title = stringResource(R.string.album_arrange_photos),
+                        onClick = { close(onArrangePhotos) },
+                    )
+                }
+                if (onSlideshow != null) {
+                    if ((onBackUp != null && isSignedIn) || onArrangePhotos != null) Spacer(Modifier.height(8.dp))
                     ActionSheetRow(
                         icon = Icons.Default.PlayArrow,
                         title = stringResource(R.string.viewer_play_slideshow),
@@ -201,10 +237,7 @@ internal fun DeviceFolderActionsSheet(
                 }
             }
 
-            ActionSheetSectionHeading(
-                stringResource(R.string.action_sheet_settings_heading),
-                first = !hasPhotoActions,
-            )
+            ActionSheetSectionHeading(stringResource(R.string.action_sheet_settings_heading))
             // Each writes the same preference set its Settings picker does, so a change here and a
             // change there are the same change. The tick is the current state. Mirroring as an album
             // and excluding from back-up both act on the Drive copy, so they need a signed-in account.
@@ -224,10 +257,10 @@ internal fun DeviceFolderActionsSheet(
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            // Renaming a folder relocates its photos into a new directory, the local stand-in for
-            // renaming a Drive album. It is offered only in a logged-out session, and only where the
-            // scoped-storage move it performs is supported.
-            if (!isSignedIn && onRename != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Renaming a folder relocates its photos into a new directory; the Drive album of a mirrored
+            // folder follows its backed-up photos. Offered only where the scoped-storage move it performs
+            // is supported.
+            if (onRename != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ActionSheetRow(
                     icon = Icons.Default.Edit,
                     title = stringResource(R.string.folder_rename),
@@ -252,23 +285,26 @@ internal fun DeviceFolderActionsSheet(
                 onClick = { close(onToggleHiddenCard) },
                 showCheck = isHiddenCard,
             )
-
-            ActionSheetSectionHeading(stringResource(R.string.albums_sort_heading))
-            AlbumPhotoSortMode.entries.forEachIndexed { index, mode ->
-                if (index > 0) Spacer(Modifier.height(8.dp))
+            if (onToggleExcludedFromGrid != null) {
+                Spacer(Modifier.height(8.dp))
                 ActionSheetRow(
-                    icon = when (mode) {
-                        AlbumPhotoSortMode.NewestFirst -> Icons.Default.ArrowDownward
-                        AlbumPhotoSortMode.OldestFirst -> Icons.Default.ArrowUpward
-                    },
+                    icon = if (isExcludedFromGrid) Icons.Default.GridOn else Icons.Default.GridOff,
                     title = stringResource(
-                        when (mode) {
-                            AlbumPhotoSortMode.NewestFirst -> R.string.sort_newest_first
-                            AlbumPhotoSortMode.OldestFirst -> R.string.sort_oldest_first
-                        },
+                        if (isExcludedFromGrid) R.string.albums_show_in_albums else R.string.albums_exclude_from_albums,
                     ),
-                    onClick = { close { onSortSelected(mode) } },
-                    showCheck = mode == sortMode,
+                    onClick = { close(onToggleExcludedFromGrid) },
+                )
+            }
+
+            if (onDeleteFolder != null) {
+                // Deleting takes every photo here off the device, so it keeps the rule above it and the
+                // red treatment the album's delete carries.
+                HorizontalDivider(color = Line2, modifier = Modifier.padding(vertical = 16.dp))
+                ActionSheetRow(
+                    icon = Icons.Default.DeleteOutline,
+                    title = stringResource(R.string.device_folder_delete),
+                    onClick = { close(onDeleteFolder) },
+                    destructive = true,
                 )
             }
 

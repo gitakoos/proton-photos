@@ -25,6 +25,7 @@ package eu.akoos.photos.presentation.viewer
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.entity.LocalMediaItem
+import eu.akoos.photos.presentation.common.HiddenKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -101,31 +102,71 @@ class PhotoViewerVaultGateTest {
         assertEquals("${vaultRoot}c1d2.jpg", PhotoViewerVaultGate.vaultUriOf(syncedInVault, isVaultUri))
     }
 
-    // ── what a vaulted photo may still do ────────────────────────────────────────────────────────
+    // ── what a hidden photo may still do ─────────────────────────────────────────────────────────
+
+    private fun video(item: LocalMediaItem) = item.copy(mimeType = "video/mp4")
 
     @Test
     fun `a vaulted photo is offered nothing that would upload it`() {
-        val actions = PhotoViewerVaultGate.outboundActions(vaulted(), vaulted = true)
+        val actions = PhotoViewerVaultGate.outboundActions(vaulted(), HiddenKind.VAULT)
 
         assertFalse(actions.backUpToDrive)
         assertFalse(actions.addToAlbum)
         assertFalse(actions.shareWithPeople)
         assertFalse(actions.publicLink)
+        assertFalse(actions.compress)
     }
 
     @Test
     fun `a vaulted photo may still be sent to another app`() {
         // The one route that moves the bytes the user is already looking at without putting the
         // photo back on Drive, so the share drawer still has a row and Share stays worth opening.
-        val actions = PhotoViewerVaultGate.outboundActions(vaulted(), vaulted = true)
+        val actions = PhotoViewerVaultGate.outboundActions(vaulted(), HiddenKind.VAULT)
 
         assertTrue(actions.sendToApp)
         assertTrue(actions.anyShareRoute)
     }
 
     @Test
+    fun `a vaulted photo keeps the editor, whose copy stays in the vault`() {
+        assertTrue(PhotoViewerVaultGate.outboundActions(vaulted(), HiddenKind.VAULT).edit)
+    }
+
+    @Test
+    fun `a vaulted video is offered neither the video editor nor a GIF, both saved to the gallery`() {
+        val actions = PhotoViewerVaultGate.outboundActions(
+            GalleryItem.LocalOnly(video(local("${vaultRoot}e5f6.mp4"))),
+            HiddenKind.VAULT,
+        )
+
+        assertFalse(actions.edit)
+        assertFalse(actions.makeGif)
+    }
+
+    @Test
+    fun `a hidden Drive photo is offered nothing that makes a visible photo of it or shares it`() {
+        val actions = PhotoViewerVaultGate.outboundActions(cloudOnly(), HiddenKind.CLOUD)
+
+        assertEquals(
+            ViewerOutboundActions(
+                backUpToDrive = false,
+                addToAlbum = false,
+                sendToApp = true,
+                shareWithPeople = false,
+                publicLink = false,
+                edit = false,
+                makeGif = false,
+                labels = false,
+                faces = false,
+                compress = false,
+            ),
+            actions,
+        )
+    }
+
+    @Test
     fun `a device-only photo outside the vault keeps every action`() {
-        val actions = PhotoViewerVaultGate.outboundActions(deviceOnly(), vaulted = false)
+        val actions = PhotoViewerVaultGate.outboundActions(deviceOnly(), HiddenKind.NONE)
 
         assertEquals(
             ViewerOutboundActions(
@@ -134,6 +175,11 @@ class PhotoViewerVaultGateTest {
                 sendToApp = true,
                 shareWithPeople = true,
                 publicLink = true,
+                edit = true,
+                makeGif = true,
+                labels = true,
+                faces = true,
+                compress = true,
             ),
             actions,
         )
@@ -142,21 +188,18 @@ class PhotoViewerVaultGateTest {
     @Test
     fun `a backed-up photo keeps everything but the back-up it does not need`() {
         for (item in listOf(synced(), cloudOnly())) {
-            val actions = PhotoViewerVaultGate.outboundActions(item, vaulted = false)
+            val actions = PhotoViewerVaultGate.outboundActions(item, HiddenKind.NONE)
             assertFalse(actions.backUpToDrive)
             assertTrue(actions.addToAlbum)
             assertTrue(actions.sendToApp)
             assertTrue(actions.shareWithPeople)
             assertTrue(actions.publicLink)
+            assertTrue(actions.edit)
         }
     }
 
     @Test
     fun `no photo is offered nothing`() {
-        val actions = PhotoViewerVaultGate.outboundActions(null, vaulted = false)
-
-        assertFalse(actions.anyShareRoute)
-        assertFalse(actions.backUpToDrive)
-        assertFalse(actions.addToAlbum)
+        assertEquals(ViewerOutboundActions.NONE, PhotoViewerVaultGate.outboundActions(null, HiddenKind.NONE))
     }
 }

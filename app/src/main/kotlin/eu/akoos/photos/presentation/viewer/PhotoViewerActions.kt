@@ -42,20 +42,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,23 +61,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import eu.akoos.photos.R
-import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.presentation.common.deleteConfirmRows
 import eu.akoos.photos.presentation.common.deleteRowDescription
 import eu.akoos.photos.presentation.common.deleteRowTitleRes
+import eu.akoos.photos.presentation.common.pillSurface
 import eu.akoos.photos.presentation.gallery.LocalThumbnailUrls
 import eu.akoos.photos.presentation.theme.Accent
-import eu.akoos.photos.presentation.theme.Bg0
 import eu.akoos.photos.presentation.theme.Bg2
-import eu.akoos.photos.presentation.theme.SheetBg
 import eu.akoos.photos.presentation.theme.CardBg
 import eu.akoos.photos.presentation.theme.CardBorder
 import eu.akoos.photos.presentation.theme.DeleteTint
@@ -94,9 +82,8 @@ import eu.akoos.photos.presentation.theme.ErrorColor
 import eu.akoos.photos.presentation.theme.FgDim
 import eu.akoos.photos.presentation.theme.FgMute
 import eu.akoos.photos.presentation.theme.FgPrimary
-import eu.akoos.photos.presentation.theme.Line2
 import eu.akoos.photos.presentation.theme.PanelChip
-import eu.akoos.photos.presentation.theme.PillBg
+import eu.akoos.photos.presentation.theme.PillBgOpaque
 import eu.akoos.photos.presentation.theme.PillBorder
 
 @Composable
@@ -199,12 +186,11 @@ internal fun Filmstrip(
 }
 
 @Composable
-internal fun ViewerBubble(onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun ViewerBubble(onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 40.dp, content: @Composable () -> Unit) {
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .background(PillBg, bubbleShape)
-            .border(0.5.dp, PillBorder, bubbleShape)
+            .size(size)
+            .pillSurface(PillBgOpaque, bubbleShape, border = PillBorder)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
@@ -220,19 +206,8 @@ internal fun RenameDialog(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onConfirm: (newName: String, replaceOriginal: Boolean) -> Unit,
+    copiesOnDrive: Boolean = isCloud,
 ) {
-    var text by remember(currentName) {
-        mutableStateOf(
-            androidx.compose.ui.text.input.TextFieldValue(
-                text = currentName,
-                selection = androidx.compose.ui.text.TextRange(0, splitName(currentName).first.length),
-            ),
-        )
-    }
-    val trimmed = text.text.trim()
-    val unchanged = trimmed == currentName
-    val canSubmit = !isWorking && trimmed.isNotEmpty() && !unchanged
-
     androidx.compose.ui.window.Dialog(onDismissRequest = { if (!isWorking) onDismiss() }) {
         Column(
             modifier = Modifier
@@ -242,55 +217,7 @@ internal fun RenameDialog(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(stringResource(R.string.rename_sheet_title), color = FgPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                if (isCloud) stringResource(R.string.rename_sheet_subtitle_cloud)
-                else stringResource(R.string.rename_sheet_subtitle_local),
-                color = FgMute, fontSize = 13.sp,
-            )
-
-            androidx.compose.material3.OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                enabled = !isWorking,
-                label = { Text(stringResource(R.string.rename_sheet_name_label)) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = FgPrimary,
-                    unfocusedTextColor = FgPrimary,
-                    focusedLabelColor = Accent,
-                    unfocusedLabelColor = FgMute,
-                    focusedBorderColor = Accent,
-                    unfocusedBorderColor = FgMute.copy(alpha = 0.4f),
-                    cursorColor = Accent,
-                ),
-            )
-
-            if (errorMessage != null) {
-                Text(errorMessage, color = ErrorColor, fontSize = 12.sp)
-            }
-
-            RenameOptionButton(
-                title = if (isCloud) stringResource(R.string.rename_sheet_option_cloud_title)
-                    else stringResource(R.string.rename_sheet_option_local_title),
-                subtitle = if (isCloud) stringResource(R.string.rename_sheet_option_cloud_subtitle)
-                    else stringResource(R.string.rename_sheet_option_local_subtitle),
-                accent = true,
-                enabled = canSubmit,
-                onClick = { onConfirm(trimmed, /* replaceOriginal = */ true) },
-            )
-            RenameOptionButton(
-                title = stringResource(R.string.rename_sheet_option_copy_title),
-                subtitle = when {
-                    isCloud -> stringResource(R.string.rename_sheet_option_copy_subtitle_cloud)
-                    isVaulted -> stringResource(R.string.rename_sheet_option_copy_subtitle_vault)
-                    else -> stringResource(R.string.rename_sheet_option_copy_subtitle_local)
-                },
-                accent = false,
-                enabled = canSubmit,
-                onClick = { onConfirm(trimmed, /* replaceOriginal = */ false) },
-            )
+            RenameForm(currentName, isCloud, isVaulted, isWorking, errorMessage, onConfirm, copiesOnDrive)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -307,6 +234,83 @@ internal fun RenameDialog(
                 }
             }
         }
+    }
+}
+
+/** The rename's own content, shared by the dialog and the details sheet's File name page: what renaming
+ *  does here, the name field with the base name selected, and the two ways to apply it. */
+@Composable
+internal fun RenameForm(
+    currentName: String,
+    isCloud: Boolean,
+    isVaulted: Boolean,
+    isWorking: Boolean,
+    errorMessage: String?,
+    onConfirm: (newName: String, replaceOriginal: Boolean) -> Unit,
+    /** Whether "Save as copy" makes the copy on Drive, as it does for a hidden backed-up photo. */
+    copiesOnDrive: Boolean = isCloud,
+) {
+    var text by remember(currentName) {
+        mutableStateOf(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = currentName,
+                selection = androidx.compose.ui.text.TextRange(0, splitName(currentName).first.length),
+            ),
+        )
+    }
+    val trimmed = text.text.trim()
+    val unchanged = trimmed == currentName
+    val canSubmit = !isWorking && trimmed.isNotEmpty() && !unchanged
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(
+            if (isCloud) stringResource(R.string.rename_sheet_subtitle_cloud)
+            else stringResource(R.string.rename_sheet_subtitle_local),
+            color = FgMute, fontSize = 13.sp,
+        )
+
+        androidx.compose.material3.OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            enabled = !isWorking,
+            label = { Text(stringResource(R.string.rename_sheet_name_label)) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                focusedTextColor = FgPrimary,
+                unfocusedTextColor = FgPrimary,
+                focusedLabelColor = Accent,
+                unfocusedLabelColor = FgMute,
+                focusedBorderColor = Accent,
+                unfocusedBorderColor = FgMute.copy(alpha = 0.4f),
+                cursorColor = Accent,
+            ),
+        )
+
+        if (errorMessage != null) {
+            Text(errorMessage, color = ErrorColor, fontSize = 12.sp)
+        }
+
+        RenameOptionButton(
+            title = if (isCloud) stringResource(R.string.rename_sheet_option_cloud_title)
+                else stringResource(R.string.rename_sheet_option_local_title),
+            subtitle = if (isCloud) stringResource(R.string.rename_sheet_option_cloud_subtitle)
+                else stringResource(R.string.rename_sheet_option_local_subtitle),
+            accent = true,
+            enabled = canSubmit,
+            onClick = { onConfirm(trimmed, /* replaceOriginal = */ true) },
+        )
+        RenameOptionButton(
+            title = stringResource(R.string.rename_sheet_option_copy_title),
+            subtitle = when {
+                copiesOnDrive -> stringResource(R.string.rename_sheet_option_copy_subtitle_cloud)
+                isVaulted -> stringResource(R.string.rename_sheet_option_copy_subtitle_vault)
+                else -> stringResource(R.string.rename_sheet_option_copy_subtitle_local)
+            },
+            accent = false,
+            enabled = canSubmit,
+            onClick = { onConfirm(trimmed, /* replaceOriginal = */ false) },
+        )
     }
 }
 
@@ -434,153 +438,5 @@ private fun DangerRow(
     ) {
         Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         Text(subtitle, color = FgMute, fontSize = 12.sp)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun AddToAlbumSheet(
-    sheetState: androidx.compose.material3.SheetState,
-    cloudAlbums: List<Album>,
-    currentPhotoAlbumIds: Set<String> = emptySet(),
-    onDismiss: () -> Unit,
-    onCreateNew: () -> Unit,
-    onCloudAlbumPicked: (String) -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = SheetBg,
-        scrimColor = Color.Black.copy(alpha = 0.5f),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 16.dp),
-        ) {
-            Text(
-                stringResource(R.string.viewer_add_to_album_title),
-                color = FgPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-            )
-
-            // + New album — create one and drop this photo into it (matches the gallery sheet).
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onCreateNew() }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(Accent.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Default.Add, null, tint = Accent, modifier = Modifier.size(22.dp))
-                }
-                Text(
-                    stringResource(R.string.albums_new_album),
-                    color = Accent,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            HorizontalDivider(color = Line2, thickness = 0.5.dp,
-                modifier = Modifier.padding(horizontal = 20.dp))
-
-            if (cloudAlbums.isEmpty()) {
-                Text(
-                    stringResource(R.string.viewer_add_to_album_empty),
-                    color = FgMute,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-                )
-            } else {
-                Text(
-                    stringResource(R.string.viewer_drive_albums_header),
-                    color = FgMute,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                // Scroll the rows within a bounded height so a long album list stays reachable and
-                // the sheet doesn't grow past the screen.
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                    items(cloudAlbums) { album ->
-                        val isMember = album.linkId in currentPhotoAlbumIds
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onCloudAlbumPicked(album.linkId) }
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (album.coverThumbnailUrl != null) {
-                                AsyncImage(
-                                    model = album.coverThumbnailUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Bg0),
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .background(Bg0, RoundedCornerShape(8.dp)),
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(album.name, color = FgPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                val photoCountText = pluralStringResource(
-                                    R.plurals.count_photos_plural, album.photoCount, album.photoCount,
-                                )
-                                // Same subtitle vocabulary as the gallery drawer. Both sheets answer
-                                // the same question about the same albums, so they read alike.
-                                val subtitle = when {
-                                    isMember -> stringResource(R.string.viewer_tap_to_remove_from_album)
-                                    album.isSharedWithMe ->
-                                        stringResource(R.string.gallery_album_picker_count_shared, photoCountText)
-                                    else ->
-                                        stringResource(R.string.gallery_album_picker_count_drive, photoCountText)
-                                }
-                                Text(
-                                    subtitle,
-                                    color = if (isMember) Accent else FgMute,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                            // Check tile marks membership; the row's onClick toggles add/remove.
-                            if (isMember) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .background(Accent, RoundedCornerShape(14.dp)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = stringResource(R.string.cd_status_in_album),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = Line2, thickness = 0.5.dp,
-                            modifier = Modifier.padding(horizontal = 20.dp))
-                    }
-                }
-            }
-        }
     }
 }

@@ -23,30 +23,26 @@
 package eu.akoos.photos.presentation.whatsnew
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.DensitySmall
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HdrOn
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.NoAccounts
 import androidx.compose.material.icons.filled.Palette
@@ -56,17 +52,22 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.ui.graphics.vector.ImageVector
 import eu.akoos.photos.R
 
-/** One feature highlight fed into the pager: its icon chip, strings, and which section it sits under. */
+/** One feature highlight fed into the pager: its icon chip, strings, and which section it sits under; no body draws a title-only card. */
 internal class WhatsNewFeature(
     val icon: ImageVector,
     val titleRes: Int,
-    val bodyRes: Int,
+    val bodyRes: Int?,
     val category: WhatsNewCategory = WhatsNewCategory.New,
 )
 
@@ -120,6 +121,37 @@ internal data class WhatsNewRelease(
  * fails if a card is repeated from an older entry.
  */
 internal val WhatsNewReleases: List<WhatsNewRelease> = listOf(
+    // 2.6.0 STABLE: the whole release since 2.5.0, consolidated the same way as 2.5.0 below.
+    WhatsNewRelease(
+        version = "2.6.0",
+        hero = null,
+        features = listOf(
+            WhatsNewFeature(Icons.Default.Sync, R.string.whats_new_260s_sync_title, R.string.whats_new_260s_sync_body),
+            WhatsNewFeature(Icons.Default.Bookmark, R.string.whats_new_260s_labels_title, R.string.whats_new_260s_labels_body),
+            WhatsNewFeature(Icons.Default.TextFields, R.string.whats_new_260s_phototext_title, R.string.whats_new_260s_phototext_body),
+            WhatsNewFeature(Icons.Default.Lock, R.string.whats_new_260s_encrypt_title, R.string.whats_new_260s_encrypt_body),
+            WhatsNewFeature(Icons.Default.Compress, R.string.whats_new_260s_compress_title, R.string.whats_new_260s_compress_body),
+            WhatsNewFeature(Icons.Default.Category, R.string.whats_new_260s_themes_title, R.string.whats_new_260s_themes_body),
+            WhatsNewFeature(Icons.Default.Link, R.string.whats_new_260s_expiry_title, R.string.whats_new_260s_expiry_body),
+            WhatsNewFeature(Icons.Default.SaveAlt, R.string.whats_new_260s_savealbum_title, R.string.whats_new_260s_savealbum_body),
+            WhatsNewFeature(Icons.Default.FolderZip, R.string.whats_new_260s_zipshare_title, R.string.whats_new_260s_zipshare_body),
+            WhatsNewFeature(Icons.Default.ClosedCaption, R.string.whats_new_260s_video_title, R.string.whats_new_260s_video_body),
+            WhatsNewFeature(Icons.Default.Share, R.string.whats_new_260s_otherapps_title, R.string.whats_new_260s_otherapps_body),
+            WhatsNewFeature(Icons.Default.Palette, R.string.whats_new_260s_icon_title, R.string.whats_new_260s_icon_body),
+            WhatsNewFeature(Icons.Default.Speed, R.string.whats_new_260s_speed_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Face, R.string.whats_new_260s_faces_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Groups, R.string.whats_new_260s_grouping_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Edit, R.string.whats_new_260s_fixfaces_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.GridView, R.string.whats_new_260s_albums_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Brush, R.string.whats_new_260s_editor_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Search, R.string.whats_new_260s_search_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Info, R.string.whats_new_260s_details_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.Image, R.string.whats_new_260s_formats_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.CloudUpload, R.string.whats_new_260s_backup_title, null, WhatsNewCategory.Improved),
+            WhatsNewFeature(Icons.Default.SwapVert, R.string.whats_new_260s_imports_title, R.string.whats_new_260s_imports_body, WhatsNewCategory.Improved),
+        ),
+        moreRes = R.string.whats_new_260s_more,
+    ),
     // 2.5.0 STABLE: the whole release since 2.4.0, consolidated to its main features so someone
     // updating from 2.4.0 meets 2.5.0 as a tight set of cards rather than every preview's delta.
     // All cards are New here, so no section labels show; the closing line covers the smaller changes.

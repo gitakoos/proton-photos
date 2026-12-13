@@ -29,6 +29,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1343,6 +1344,638 @@ class AppDatabaseMigrationTest {
             assertTrue("the other run's edges remain", cur.moveToFirst())
             assertEquals("Trip", cur.getString(0))
         }
+    }
+
+    @Test
+    fun migrate_v41_to_v42_createsPhotoLabelTable_compositeKeyIsPerUserPhotoLabel() {
+        Migrations.MIGRATION_41_42.migrate(db)
+
+        db.query("SELECT COUNT(*) FROM photo_label").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the new table starts empty", 0, cur.getInt(0))
+        }
+
+        db.execSQL(
+            "INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) " +
+                "VALUES ('u1', 'content://media/1', 'Café', 'cafe', 1)"
+        )
+        // The same folded label on the same photo of the same account collides on the primary key.
+        db.execSQL(
+            "INSERT OR IGNORE INTO photo_label (userId, photoKey, label, labelKey, updatedAt) " +
+                "VALUES ('u1', 'content://media/1', 'CAFE', 'cafe', 2)"
+        )
+        // Another account, another photo, or another label on the same photo is a row of its own.
+        db.execSQL(
+            "INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) VALUES " +
+                "('local', 'content://media/1', 'cafe', 'cafe', 3), " +
+                "('u1', 'link-1', 'cafe', 'cafe', 4), " +
+                "('u1', 'content://media/1', 'beach', 'beach', 5)"
+        )
+        db.query("SELECT COUNT(*) FROM photo_label").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(4, cur.getInt(0))
+        }
+        db.query(
+            "SELECT label FROM photo_label WHERE userId = 'u1' AND photoKey = 'content://media/1' AND labelKey = 'cafe'"
+        ).use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the first spelling stays", "Café", cur.getString(0))
+        }
+
+        db.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'index_photo_label_userId_labelKey'"
+        ).use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the (userId, labelKey) index was created", 1, cur.getInt(0))
+        }
+
+        // Re-running the migration on an already-migrated database is harmless.
+        Migrations.MIGRATION_41_42.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_label").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(4, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v42_to_v43_createsStateTable_seedsEachLabelledPhotoWithItsNewestWrite() {
+        Migrations.MIGRATION_41_42.migrate(db)
+        db.execSQL(
+            "INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) VALUES " +
+                "('u1', 'link-1', 'a', 'a', 10), ('u1', 'link-1', 'b', 'b', 30), ('u1', 'link-2', 'c', 'c', 20), " +
+                "('local', 'link-1', 'd', 'd', 5)"
+        )
+
+        Migrations.MIGRATION_42_43.migrate(db)
+
+        db.query("SELECT userId, photoKey, changedAt FROM photo_label_state ORDER BY userId, photoKey").use { cur ->
+            val rows = buildList {
+                while (cur.moveToNext()) add(Triple(cur.getString(0), cur.getString(1), cur.getLong(2)))
+            }
+            assertEquals(
+                listOf(Triple("local", "link-1", 5L), Triple("u1", "link-1", 30L), Triple("u1", "link-2", 20L)),
+                rows,
+            )
+        }
+
+        // The key is one row per account and photo.
+        db.execSQL("INSERT OR REPLACE INTO photo_label_state (userId, photoKey, changedAt) VALUES ('u1', 'link-1', 99)")
+        db.query("SELECT COUNT(*) FROM photo_label_state WHERE userId = 'u1' AND photoKey = 'link-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+
+        // Re-running the migration on an already-migrated database is harmless.
+        Migrations.MIGRATION_42_43.migrate(db)
+        db.query("SELECT changedAt FROM photo_label_state WHERE userId = 'u1' AND photoKey = 'link-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(99L, cur.getLong(0))
+        }
+    }
+
+    @Test
+    fun migrate_v43_to_v44_createsNameTable_keyIsPerUserAndFoldedLabel() {
+        Migrations.MIGRATION_43_44.migrate(db)
+
+        db.query("SELECT COUNT(*) FROM photo_label_name").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the new table starts empty", 0, cur.getInt(0))
+        }
+        db.execSQL("INSERT INTO photo_label_name (userId, labelKey, label, createdAt) VALUES ('u1', 'cafe', 'Café', 1)")
+        db.execSQL("INSERT OR IGNORE INTO photo_label_name (userId, labelKey, label, createdAt) VALUES ('u1', 'cafe', 'CAFE', 2)")
+        db.execSQL("INSERT INTO photo_label_name (userId, labelKey, label, createdAt) VALUES ('local', 'cafe', 'cafe', 3)")
+        db.query("SELECT COUNT(*) FROM photo_label_name").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per account and folded label", 2, cur.getInt(0))
+        }
+        db.query("SELECT label FROM photo_label_name WHERE userId = 'u1' AND labelKey = 'cafe'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the first spelling stays", "Café", cur.getString(0))
+        }
+
+        // Re-running the migration on an already-migrated database is harmless.
+        Migrations.MIGRATION_43_44.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_label_name").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(2, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v44_to_v45_addsDeletedAt_existingNamesStayLive() {
+        Migrations.MIGRATION_43_44.migrate(db)
+        db.execSQL("INSERT INTO photo_label_name (userId, labelKey, label, createdAt) VALUES ('u1', 'cafe', 'Café', 1)")
+
+        Migrations.MIGRATION_44_45.migrate(db)
+
+        db.query("SELECT deletedAt FROM photo_label_name WHERE labelKey = 'cafe'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertTrue("an existing name is live", cur.isNull(0))
+        }
+        db.execSQL("UPDATE photo_label_name SET deletedAt = 7 WHERE labelKey = 'cafe'")
+        // Re-running the migration on an already-migrated database is harmless and keeps the value.
+        Migrations.MIGRATION_44_45.migrate(db)
+        db.query("SELECT deletedAt FROM photo_label_name WHERE labelKey = 'cafe'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(7L, cur.getLong(0))
+        }
+    }
+
+    @Test
+    fun migrate_v45_to_v46_dropsStateTable_keepsLiveNamesAndDropsDeletedOnes() {
+        Migrations.MIGRATION_41_42.migrate(db)
+        Migrations.MIGRATION_42_43.migrate(db)
+        db.execSQL("INSERT INTO photo_label_state (userId, photoKey, changedAt) VALUES ('u1', 'link-1', 5)")
+        Migrations.MIGRATION_43_44.migrate(db)
+        Migrations.MIGRATION_44_45.migrate(db)
+        db.execSQL("INSERT INTO photo_label_name (userId, labelKey, label, createdAt, deletedAt) VALUES ('u1', 'live', 'Live', 1, NULL)")
+        db.execSQL("INSERT INTO photo_label_name (userId, labelKey, label, createdAt, deletedAt) VALUES ('u1', 'gone', 'Gone', 2, 9)")
+
+        Migrations.MIGRATION_45_46.migrate(db)
+
+        db.query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'photo_label_state'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the change times are gone", 0, cur.getInt(0))
+        }
+        db.query("SELECT labelKey, label, createdAt FROM photo_label_name ORDER BY labelKey").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("live", cur.getString(0))
+            assertEquals("Live", cur.getString(1))
+            assertEquals(1L, cur.getLong(2))
+            assertEquals("a deleted label is dropped", 1, cur.count)
+        }
+        db.query("PRAGMA table_info(`photo_label_name`)").use { cur ->
+            val nameIndex = cur.getColumnIndex("name")
+            val columns = buildList { while (cur.moveToNext()) add(cur.getString(nameIndex)) }
+            assertEquals(listOf("userId", "labelKey", "label", "createdAt"), columns)
+        }
+
+        // Re-running the migration on an already-migrated database is harmless.
+        Migrations.MIGRATION_45_46.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_label_name").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v46_to_v47_addsLiveOfAndLinkId_keepsRows_andIsRepeatable() {
+        Migrations.MIGRATION_35_36.migrate(db)
+        db.execSQL(
+            "INSERT INTO import_staged (zipId, entryName, title, dateMs, sizeBytes, excluded, uploaded, stagedAt) " +
+                "VALUES ('zip-a', 'Trip/IMG_1.HEIC', 'IMG_1', 1000, 2048, 0, 0, 10)"
+        )
+
+        Migrations.MIGRATION_46_47.migrate(db)
+
+        db.query("SELECT entryName, title, liveOf, linkId FROM import_staged WHERE zipId = 'zip-a'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("Trip/IMG_1.HEIC", cur.getString(0))
+            assertEquals("IMG_1", cur.getString(1))
+            assertTrue("an existing row is not a Live Photo video", cur.isNull(2))
+            assertTrue("an existing row has no link", cur.isNull(3))
+        }
+        db.execSQL("UPDATE import_staged SET liveOf = 'Trip/IMG_1.HEIC', linkId = 'link-1' WHERE entryName = 'Trip/IMG_1.HEIC'")
+
+        // Re-running the migration on an already-migrated database is harmless and keeps the values.
+        Migrations.MIGRATION_46_47.migrate(db)
+        db.query("SELECT liveOf, linkId FROM import_staged WHERE zipId = 'zip-a'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("Trip/IMG_1.HEIC", cur.getString(0))
+            assertEquals("link-1", cur.getString(1))
+        }
+    }
+
+    @Test
+    fun migrate_v47_to_v48_addsSourceSha1AndUserIdToLedger_keepsRows_andIsRepeatable() {
+        Migrations.MIGRATION_35_36.migrate(db)
+        Migrations.MIGRATION_36_37.migrate(db)
+        Migrations.MIGRATION_37_38.migrate(db)
+        db.execSQL(
+            "INSERT INTO import_uploaded (runId, linkId, sha1, name, dateMs, undone, alreadyInDrive) " +
+                "VALUES ('run-1', 'link-1', 'sha-1', 'a.jpg', 1000, 0, 0)"
+        )
+
+        Migrations.MIGRATION_47_48.migrate(db)
+
+        db.query("SELECT runId, linkId, sha1, name, sourceSha1, userId FROM import_uploaded").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("run-1", cur.getString(0))
+            assertEquals("link-1", cur.getString(1))
+            assertEquals("sha-1", cur.getString(2))
+            assertEquals("a.jpg", cur.getString(3))
+            assertTrue("an existing row has no source digest", cur.isNull(4))
+            assertTrue("an existing row has no account", cur.isNull(5))
+        }
+        db.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'index_import_uploaded_userId_sourceSha1'"
+        ).use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+        db.execSQL("UPDATE import_uploaded SET sourceSha1 = 'raw-1', userId = 'user-1' WHERE linkId = 'link-1'")
+
+        // Re-running the migration on an already-migrated database is harmless and keeps the values.
+        Migrations.MIGRATION_47_48.migrate(db)
+        db.query("SELECT sourceSha1, userId, COUNT(*) FROM import_uploaded").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("raw-1", cur.getString(0))
+            assertEquals("user-1", cur.getString(1))
+            assertEquals(1, cur.getInt(2))
+        }
+    }
+
+    @Test
+    fun migrate_v48_to_v49_backfillsLabelTimesFromTheLabels_andCreatesTheEmptyTables() {
+        Migrations.MIGRATION_41_42.migrate(db)
+        db.execSQL("INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) VALUES ('u', 'p1', 'Sea', 'sea', 10)")
+        db.execSQL("INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) VALUES ('u', 'p1', 'Trip', 'trip', 30)")
+        db.execSQL("INSERT INTO photo_label (userId, photoKey, label, labelKey, updatedAt) VALUES ('u', 'p2', 'Sea', 'sea', 20)")
+
+        Migrations.MIGRATION_48_49.migrate(db)
+        Migrations.MIGRATION_48_49.migrate(db)
+
+        db.query("SELECT photoKey, changedAt FROM photo_label_state WHERE userId = 'u' ORDER BY photoKey").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("p1", cur.getString(0))
+            assertEquals("a photo's time is its newest label's", 30L, cur.getLong(1))
+            assertTrue(cur.moveToNext())
+            assertEquals("p2", cur.getString(0))
+            assertEquals(20L, cur.getLong(1))
+            assertFalse("re-running adds no rows", cur.moveToNext())
+        }
+        for (table in listOf("photo_label_deleted", "drive_copy_applied")) {
+            db.query("SELECT COUNT(*) FROM $table").use { cur ->
+                assertTrue(cur.moveToFirst())
+                assertEquals(0, cur.getInt(0))
+            }
+        }
+        db.execSQL("INSERT INTO drive_copy_applied (userId, kind, deviceId, createdAt) VALUES ('u', 'LABELS', 'd1', 5)")
+        db.execSQL("INSERT OR REPLACE INTO drive_copy_applied (userId, kind, deviceId, createdAt) VALUES ('u', 'LABELS', 'd1', 9)")
+        db.query("SELECT COUNT(*), MAX(createdAt) FROM drive_copy_applied").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per account, kind and device", 1, cur.getInt(0))
+            assertEquals(9L, cur.getLong(1))
+        }
+    }
+
+    @Test
+    fun migrate_v49_to_v51_createsTheNameAndCurationTimeTables_withTheirKeys() {
+        Migrations.MIGRATION_49_50.migrate(db)
+        Migrations.MIGRATION_50_51.migrate(db)
+        Migrations.MIGRATION_49_50.migrate(db)
+        Migrations.MIGRATION_50_51.migrate(db)
+
+        db.execSQL("INSERT INTO person_name_state (userId, name, namedAt) VALUES ('u', 'Anna', 1)")
+        db.execSQL("INSERT OR REPLACE INTO person_name_state (userId, name, namedAt) VALUES ('u', 'Anna', 2)")
+        db.execSQL("INSERT INTO person_name_change (userId, fromName, toName, changedAt) VALUES ('u', 'Anna', 'Ann', 3)")
+        db.execSQL("INSERT OR IGNORE INTO person_name_change (userId, fromName, toName, changedAt) VALUES ('u', 'Anna', 'Ann', 3)")
+        db.execSQL(
+            "INSERT INTO face_curation_time (userId, kind, personName, ref, removed, changedAt) VALUES ('u', 1, 'Ann', 'p1', 0, 4)"
+        )
+        db.query("SELECT (SELECT COUNT(*) FROM person_name_state), (SELECT namedAt FROM person_name_state), " +
+            "(SELECT COUNT(*) FROM person_name_change), (SELECT COUNT(*) FROM face_curation_time)").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+            assertEquals(2L, cur.getLong(1))
+            assertEquals("the same change is kept once", 1, cur.getInt(2))
+            assertEquals(1, cur.getInt(3))
+        }
+    }
+
+    @Test
+    fun migrate_v51_to_v54_buildsTheCompressQueue_andAddsItsCountersWithZeroDefaults() {
+        Migrations.MIGRATION_51_52.migrate(db)
+        db.execSQL("INSERT INTO pending_cloud_compress (linkId, userId, enqueuedAt) VALUES ('l1', 'u', 7)")
+
+        Migrations.MIGRATION_52_53.migrate(db)
+        Migrations.MIGRATION_53_54.migrate(db)
+
+        db.query("SELECT linkId, enqueuedAt, newLinkId, attemptRun, attempts, carriedOver FROM pending_cloud_compress").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("l1", cur.getString(0))
+            assertEquals(7L, cur.getLong(1))
+            assertTrue(cur.isNull(2))
+            assertTrue(cur.isNull(3))
+            assertEquals("a queued photo has no failed tries yet", 0, cur.getInt(4))
+            assertEquals("nor carried anything over", 0, cur.getInt(5))
+        }
+        db.query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'index_pending_cloud_compress_enqueuedAt'"
+        ).use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v54_to_v55_addsTheSkippedFlag_withAZeroDefaultForEveryMarker() {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `face_scan` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, `hiResScanned` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`userId`, `photoKey`))")
+        db.execSQL("INSERT OR REPLACE INTO face_scan (userId, photoKey, hiResScanned) VALUES ('u', 'k1', 1)")
+
+        Migrations.MIGRATION_54_55.migrate(db)
+
+        db.execSQL("INSERT INTO face_scan (userId, photoKey, skipped) VALUES ('u', 'k2', 1)")
+        db.query("SELECT photoKey, hiResScanned, skipped FROM face_scan ORDER BY photoKey").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("k1", cur.getString(0))
+            assertEquals(1, cur.getInt(1))
+            assertEquals("an existing marker is not skipped", 0, cur.getInt(2))
+            assertTrue(cur.moveToNext())
+            assertEquals(1, cur.getInt(2))
+        }
+    }
+
+    @Test
+    fun migrate_v55_to_v56_createsTheExifCheckTable() {
+        Migrations.MIGRATION_55_56.migrate(db)
+
+        db.execSQL("INSERT INTO local_exif_check (uri, modifiedSeconds, gpsNone, dateRead) VALUES ('content://m/1', 100, 1, 0)")
+        db.execSQL("INSERT OR REPLACE INTO local_exif_check (uri, modifiedSeconds, gpsNone, dateRead) VALUES ('content://m/1', 200, 0, 1)")
+        db.query("SELECT uri, modifiedSeconds, gpsNone, dateRead FROM local_exif_check").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("content://m/1", cur.getString(0))
+            assertEquals("one row per file, the newer check replacing the older", 200L, cur.getLong(1))
+            assertEquals(0, cur.getInt(2))
+            assertEquals(1, cur.getInt(3))
+            assertTrue(!cur.moveToNext())
+        }
+    }
+
+    @Test
+    fun migrate_v56_to_v57_createsTheHiddenPeopleTable() {
+        Migrations.MIGRATION_56_57.migrate(db)
+
+        db.execSQL("INSERT INTO person_hidden (userId, name, hidden, changedAt) VALUES ('u', 'Anna', 1, 10)")
+        db.execSQL("INSERT OR REPLACE INTO person_hidden (userId, name, hidden, changedAt) VALUES ('u', 'Anna', 0, 20)")
+        db.query("SELECT hidden, changedAt FROM person_hidden").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per name, the newer choice replacing the older", 0, cur.getInt(0))
+            assertEquals(20L, cur.getLong(1))
+            assertTrue(!cur.moveToNext())
+        }
+    }
+
+    @Test
+    fun migrate_v57_to_v58_createsTheAlbumOrderTables() {
+        Migrations.MIGRATION_57_58.migrate(db)
+
+        db.execSQL("INSERT INTO album_photo_order (userId, albumKey, photoKey, position) VALUES ('u', 'a', 'p1', 1)")
+        db.execSQL("INSERT INTO album_photo_order (userId, albumKey, photoKey, position) VALUES ('u', 'a', 'p2', 0)")
+        db.execSQL("INSERT OR REPLACE INTO album_photo_order (userId, albumKey, photoKey, position) VALUES ('u', 'a', 'p1', 2)")
+        db.query("SELECT photoKey FROM album_photo_order WHERE userId = 'u' AND albumKey = 'a' ORDER BY position").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("p2", cur.getString(0))
+            assertTrue(cur.moveToNext())
+            assertEquals("one row per photo, the newer slot replacing the older", "p1", cur.getString(0))
+            assertTrue(!cur.moveToNext())
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'album_photo_order' AND name NOT LIKE 'sqlite_%'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("index_album_photo_order_userId_albumKey_position", cur.getString(0))
+        }
+
+        db.execSQL("INSERT INTO album_order_state (userId, albumKey, mode, modeAt) VALUES ('u', 'a', 'custom', 10)")
+        db.query("SELECT mode, modeAt, orderAt FROM album_order_state").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("custom", cur.getString(0))
+            assertEquals(10L, cur.getLong(1))
+            assertTrue("an order never saved has no time", cur.isNull(2))
+        }
+
+        Migrations.MIGRATION_57_58.migrate(db)
+        db.query("SELECT COUNT(*) FROM album_photo_order").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("running the step again keeps the rows", 2, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v58_to_v59_addsTheOriginalHashColumn_existingRowsHaveNone() {
+        // sync_state as v58 leaves it: the v14 columns plus the queue columns MIGRATION_14_15 added.
+        db.execSQL(
+            """
+            CREATE TABLE sync_state (
+              localUri TEXT NOT NULL PRIMARY KEY,
+              userId TEXT NOT NULL,
+              cloudFileId TEXT,
+              localHash TEXT NOT NULL,
+              cloudHash TEXT,
+              status TEXT NOT NULL,
+              lastSyncAttemptMs INTEGER NOT NULL,
+              lastSyncSuccessMs INTEGER,
+              backedUpAtMs INTEGER,
+              sizeBytes INTEGER NOT NULL,
+              queued INTEGER NOT NULL DEFAULT 0,
+              queueSource TEXT DEFAULT NULL,
+              queuedAt INTEGER DEFAULT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "INSERT INTO sync_state (localUri, userId, cloudFileId, localHash, cloudHash, status, " +
+                "lastSyncAttemptMs, lastSyncSuccessMs, backedUpAtMs, sizeBytes) " +
+                "VALUES ('uri-synced', 'u1', 'cloud-1', 'h1', 'c1', 'SYNCED', 20, 21, 22, 200)"
+        )
+
+        Migrations.MIGRATION_58_59.migrate(db)
+
+        db.query("SELECT localHash, backedUpAtMs, originalHash FROM sync_state WHERE localUri = 'uri-synced'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the row keeps its columns", "h1", cur.getString(0))
+            assertEquals(22L, cur.getLong(1))
+            assertTrue("a row backed up before the column has no original hash", cur.isNull(2))
+        }
+        db.execSQL("UPDATE sync_state SET originalHash = 'o1' WHERE localUri = 'uri-synced'")
+        db.query("SELECT originalHash FROM sync_state WHERE localUri = 'uri-synced'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("o1", cur.getString(0))
+        }
+        db.query("PRAGMA table_info(sync_state)").use { cur ->
+            var notNull: Int? = null
+            while (cur.moveToNext()) {
+                if (cur.getString(cur.getColumnIndexOrThrow("name")) == "originalHash") {
+                    notNull = cur.getInt(cur.getColumnIndexOrThrow("notnull"))
+                    assertEquals("TEXT", cur.getString(cur.getColumnIndexOrThrow("type")))
+                }
+            }
+            assertEquals("the column is nullable", 0, notNull)
+        }
+    }
+
+    @Test
+    fun migrate_v59_to_v60_addsTheLinkBasisColumn_existingRowsReadProven() {
+        // sync_state as v59 leaves it: the v58 columns plus originalHash.
+        db.execSQL(
+            """
+            CREATE TABLE sync_state (
+              localUri TEXT NOT NULL PRIMARY KEY,
+              userId TEXT NOT NULL,
+              cloudFileId TEXT,
+              localHash TEXT NOT NULL,
+              cloudHash TEXT,
+              status TEXT NOT NULL,
+              lastSyncAttemptMs INTEGER NOT NULL,
+              lastSyncSuccessMs INTEGER,
+              backedUpAtMs INTEGER,
+              sizeBytes INTEGER NOT NULL,
+              queued INTEGER NOT NULL DEFAULT 0,
+              queueSource TEXT DEFAULT NULL,
+              queuedAt INTEGER DEFAULT NULL,
+              originalHash TEXT DEFAULT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "INSERT INTO sync_state (localUri, userId, cloudFileId, localHash, cloudHash, status, " +
+                "lastSyncAttemptMs, lastSyncSuccessMs, backedUpAtMs, sizeBytes, originalHash) " +
+                "VALUES ('uri-synced', 'u1', 'cloud-1', 'h1', 'c1', 'SYNCED', 20, 21, 22, 200, 'o1')"
+        )
+
+        Migrations.MIGRATION_59_60.migrate(db)
+
+        db.query("SELECT localHash, originalHash, linkBasis FROM sync_state WHERE localUri = 'uri-synced'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("the row keeps its columns", "h1", cur.getString(0))
+            assertEquals("o1", cur.getString(1))
+            assertEquals("a row written before the column reads as proven", 0, cur.getInt(2))
+        }
+        db.execSQL("UPDATE sync_state SET linkBasis = 1 WHERE localUri = 'uri-synced'")
+        db.query("SELECT linkBasis FROM sync_state WHERE localUri = 'uri-synced'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+        db.query("PRAGMA table_info(sync_state)").use { cur ->
+            var notNull: Int? = null
+            while (cur.moveToNext()) {
+                if (cur.getString(cur.getColumnIndexOrThrow("name")) == "linkBasis") {
+                    notNull = cur.getInt(cur.getColumnIndexOrThrow("notnull"))
+                    assertEquals("INTEGER", cur.getString(cur.getColumnIndexOrThrow("type")))
+                    assertEquals("0", cur.getString(cur.getColumnIndexOrThrow("dflt_value")))
+                }
+            }
+            assertEquals("the column is NOT NULL", 1, notNull)
+        }
+    }
+
+    @Test
+    fun migrate_v60_to_v61_createsThePhotoTextTable() {
+        Migrations.MIGRATION_60_61.migrate(db)
+
+        db.execSQL("INSERT INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', 'tofu', 1)")
+        db.execSQL("INSERT OR REPLACE INTO photo_text (userId, photoKey, text, modelVersion) VALUES ('u', 'p1', '', 2)")
+        db.query("SELECT text, modelVersion FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("one row per photo, the newer read replacing the older", "", cur.getString(0))
+            assertEquals(2, cur.getInt(1))
+            assertTrue(!cur.moveToNext())
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'photo_text' AND name NOT LIKE 'sqlite_%'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("index_photo_text_userId", cur.getString(0))
+        }
+
+        Migrations.MIGRATION_60_61.migrate(db)
+        db.query("SELECT COUNT(*) FROM photo_text").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("running the step again keeps the rows", 1, cur.getInt(0))
+        }
+    }
+
+    @Test
+    fun migrate_v61_to_v62_addsSkipReasonAndRevision_keepingEveryRow() {
+        db.execSQL(
+            "CREATE TABLE `face_scan` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, " +
+                "`hiResScanned` INTEGER NOT NULL DEFAULT 0, `skipped` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`userId`, `photoKey`))",
+        )
+        db.execSQL(
+            "CREATE TABLE `image_embedding` (`userId` TEXT NOT NULL, `photoKey` TEXT NOT NULL, `embedding` BLOB NOT NULL, " +
+                "`modelVersion` INTEGER NOT NULL, `indexedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `photoKey`))",
+        )
+        db.execSQL("INSERT INTO face_scan (userId, photoKey, skipped) VALUES ('u', 'video-1', 1)")
+        db.execSQL("INSERT INTO image_embedding (userId, photoKey, embedding, modelVersion, indexedAt) VALUES ('u', 'video-1', x'00', 2, 5)")
+
+        Migrations.MIGRATION_61_62.migrate(db)
+
+        db.query("SELECT skipped, skipReason, skipRevision FROM face_scan WHERE photoKey = 'video-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+            assertTrue("a marker written before the column has no reason", cur.isNull(1))
+            assertTrue("a marker written before the column has no revision", cur.isNull(2))
+        }
+        db.query("SELECT modelVersion, skipReason, skipRevision FROM image_embedding WHERE photoKey = 'video-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(2, cur.getInt(0))
+            assertTrue(cur.isNull(1))
+            assertTrue(cur.isNull(2))
+        }
+        db.execSQL("INSERT INTO face_scan (userId, photoKey, skipped, skipReason, skipRevision) VALUES ('u', 'video-2', 1, 2, 'rev-a')")
+        db.query("SELECT skipReason, skipRevision FROM face_scan WHERE photoKey = 'video-2'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals(2, cur.getInt(0))
+            assertEquals("rev-a", cur.getString(1))
+        }
+    }
+
+    @Test
+    fun migrate_v62_to_v63_indexesSyncRowsByDrivePhoto_keepingEveryRow() {
+        db.execSQL(
+            "CREATE TABLE `sync_state` (`localUri` TEXT NOT NULL, `userId` TEXT NOT NULL, `cloudFileId` TEXT, PRIMARY KEY(`localUri`))",
+        )
+        db.execSQL("INSERT INTO sync_state (localUri, userId, cloudFileId) VALUES ('uri-1', 'u', 'link-1')")
+
+        Migrations.MIGRATION_62_63.migrate(db)
+        Migrations.MIGRATION_62_63.migrate(db)
+
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'index_sync_state_cloudFileId'").use { cur ->
+            assertTrue("the index exists", cur.moveToFirst())
+        }
+        db.query("SELECT localUri FROM sync_state WHERE cloudFileId = 'link-1'").use { cur ->
+            assertTrue(cur.moveToFirst())
+            assertEquals("uri-1", cur.getString(0))
+        }
+    }
+
+    @Test
+    fun migrations_registerEveryStepUpToV63() {
+        for (from in 48..62) {
+            assertTrue("$from -> ${from + 1}", Migrations.ALL.any { it.startVersion == from && it.endVersion == from + 1 })
+        }
+    }
+
+    @Test
+    fun migrations_registerTheV47ToV48Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 47 && it.endVersion == 48 })
+    }
+
+    @Test
+    fun migrations_registerTheV46ToV47Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 46 && it.endVersion == 47 })
+    }
+
+    @Test
+    fun migrations_registerTheV45ToV46Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 45 && it.endVersion == 46 })
+    }
+
+    @Test
+    fun migrations_registerTheV44ToV45Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 44 && it.endVersion == 45 })
+    }
+
+    @Test
+    fun migrations_registerTheV43ToV44Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 43 && it.endVersion == 44 })
+    }
+
+    @Test
+    fun migrations_registerTheV42ToV43Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 42 && it.endVersion == 43 })
+    }
+
+    @Test
+    fun migrations_registerTheV41ToV42Step() {
+        assertTrue(Migrations.ALL.any { it.startVersion == 41 && it.endVersion == 42 })
     }
 
     @Test

@@ -151,8 +151,10 @@ data class VideoEditorUiState(
     val saveStage: VideoSaveStage = VideoSaveStage.Idle,
     /** How the editor was entered — drives the save dispatch (device copy / cloud upload). */
     val source: VideoEditorSource? = null,
-    /** Latched after an [VideoEditorSource.External] save so the screen can show "Saved a copy". */
+    /** Latched after an [VideoEditorSource.External] save so the screen can show "Saved as a copy". */
     val savedAsCopy: Boolean = false,
+    /** The system consent to write over a device video the app does not own, for a Replace the original. */
+    val pendingWriteIntent: android.app.PendingIntent? = null,
     /** One-shot result of a still-frame grab, surfaced by the screen as a toast then consumed. */
     val frameGrabResult: FrameGrabResult? = null,
 )
@@ -186,7 +188,8 @@ fun VideoEditorUiState.effectiveColorMatrix4x4(): FloatArray? =
     effectiveColorMatrix4x5()?.let { colorMatrix4x5To4x4ColumnMajor(it) }
 
 sealed class VideoSaveResult {
-    data class Success(val uri: Uri?) : VideoSaveResult()
+    /** [messageRes] is the short toast that says which save it was, null for none. */
+    data class Success(val uri: Uri?, val messageRes: Int? = null) : VideoSaveResult()
     /** [message] is shown to the user. [asDialog] surfaces it in the bottom-sheet dialog for a genuine
      *  blocking failure (e.g. no internet on a cloud edit); the default keeps the existing toast + inline
      *  label, which suits the other, less severe save outcomes. */
@@ -589,6 +592,13 @@ class VideoEditorViewModel @Inject constructor(
     // Fast pre-check for a cloud edit's save: validated internet, so an offline save fails at once
     // instead of re-encoding and starting an upload that hangs on a connected-but-dead network.
     private val networkObserver: eu.akoos.photos.util.NetworkObserver,
+    // Tells the user when the upload of a cloud-only edit fails after the editor already closed.
+    private val editUploadNotifier: eu.akoos.photos.data.notification.EditUploadFailedNotifier,
+    private val staleUploadClaims: eu.akoos.photos.domain.usecase.StaleUploadClaims,
+    private val copyCarry: eu.akoos.photos.domain.usecase.CarryOverToCopy,
+    private val replaceCarry: eu.akoos.photos.domain.usecase.CarryOverToReplacement,
+    private val linkCheck: eu.akoos.photos.domain.usecase.CloudLinkCheck,
+    private val syncedReplace: eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(VideoEditorUiState())
@@ -811,7 +821,7 @@ class VideoEditorViewModel @Inject constructor(
             // Pull duration + rotation (for the additive rotate) via MediaMetadataRetriever.
             val retriever = MediaMetadataRetriever()
             val result = runCatching {
-                retriever.setDataSource(context, parsed)
+                retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, parsed))
                 val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
                 val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
@@ -909,7 +919,7 @@ class VideoEditorViewModel @Inject constructor(
             }
             val retriever = MediaMetadataRetriever()
             val result = runCatching {
-                retriever.setDataSource(context, parsed)
+                retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, parsed))
                 val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
                 val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
@@ -1020,10 +1030,10 @@ class VideoEditorViewModel @Inject constructor(
                 }
                 return@launch
             }
-            val parsed = Uri.fromFile(file)
+            val parsed = file.fileUri
             val retriever = MediaMetadataRetriever()
             val meta = runCatching {
-                retriever.setDataSource(context, parsed)
+                retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, parsed))
                 VideoMeta(
                     duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                         ?.toLongOrNull() ?: 0L,
@@ -1255,7 +1265,7 @@ class VideoEditorViewModel @Inject constructor(
                 }
                 val retriever = MediaMetadataRetriever()
                 val m = runCatching {
-                    retriever.setDataSource(context, parsed)
+                    retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, parsed))
                     VideoMeta(
                         duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
                         rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0,
@@ -1316,7 +1326,7 @@ class VideoEditorViewModel @Inject constructor(
                 }
                 return@launch
             }
-            addVideoSource(Uri.fromFile(file).toString(), photo.displayName, galleryKey = photo.linkId)
+            addVideoSource(file.fileUri.toString(), photo.displayName, galleryKey = photo.linkId)
         }
     }
 
@@ -1459,7 +1469,7 @@ class VideoEditorViewModel @Inject constructor(
             val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return@launch
             val retriever = MediaMetadataRetriever()
             val duration = runCatching {
-                retriever.setDataSource(context, parsed)
+                retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, parsed))
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             }.getOrDefault(0L)
             runCatching { retriever.release() }
@@ -1647,7 +1657,7 @@ class VideoEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val retriever = MediaMetadataRetriever()
             val result: FrameGrabResult = try {
-                retriever.setDataSource(context, Uri.parse(sourceUriStr))
+                retriever.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, Uri.parse(sourceUriStr)))
                 val bitmap = retriever.getFrameAtTime(
                     positionUs.coerceAtLeast(0L),
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
@@ -1704,11 +1714,17 @@ class VideoEditorViewModel @Inject constructor(
     }
 
     /**
-     * Save the edit as a new file. A video edit never writes back over its source: the save sheet
-     * offers copy only, so the device leg inserts a fresh MediaStore entry and the cloud leg uploads
-     * a new linkId, leaving the original in place either way.
+     * Saves the edit per [mode], the same way the photo editor does: [SaveMode.Copy] saves a new file beside
+     * the original and carries the original's albums, favourite and labels over to it; [SaveMode.Overwrite]
+     * (Replace the original) puts the edit in the original's place per [replaceRouteFor]. The editor writes
+     * MP4, so an original in another container gets a copy instead.
      */
-    fun save() {
+    fun save(
+        mode: SaveMode = SaveMode.Copy,
+        allowWriteRequestRecovery: Boolean = true,
+        /** The message a copy reports instead of the plain one, for a Replace that fell back to a copy. */
+        copyMessageRes: Int? = null,
+    ) {
         val s = _state.value
         val sourceUri = s.sourceUri ?: return
         if (s.isSaving) return
@@ -1762,6 +1778,22 @@ class VideoEditorViewModel @Inject constructor(
             // inside the cloud-fanout path — which doubled CPU + battery on every save AND
             // doubled the cryptoLock-holding encrypt phase that starves gallery decrypts.
             val isSynced = cloudPhoto == null && counterpart != null
+            val kind = editorSourceKind(
+                isExternal = s.source is VideoEditorSource.External,
+                isCloud = cloudPhoto != null,
+                hasCloudCounterpart = counterpart != null,
+            )
+            val route = if (mode == SaveMode.Overwrite) replaceRouteFor(kind, videoOverwritable(s.mimeType, s.displayName)) else null
+            val replacing = route != null && route != ReplaceRoute.SAVE_AS_COPY
+            val coercedToCopy = route == ReplaceRoute.SAVE_AS_COPY && kind != EditorSourceKind.FOREIGN
+            val doneMessageRes = when {
+                replacing -> R.string.editor_replaced
+                coercedToCopy -> R.string.editor_video_replace_coerced_to_copy
+                s.source is VideoEditorSource.External -> null
+                else -> copyMessageRes ?: R.string.editor_saved_as_copy
+            }
+            // Set when a refused in-place write has no consent route: the save then runs again as a copy.
+            var fallBackToCopy = false
             // Single timestamp shared across the device save AND any cloud-counterpart
             // upload for Synced videos. Used to derive both the stamped filename and the
             // DATE_TAKEN / captureTime metadata so ReconcileSyncStateUseCase.byNameAndDate
@@ -1802,6 +1834,21 @@ class VideoEditorViewModel @Inject constructor(
                         }
                         return@launch
                     }
+                }
+                // A synced replace writes the device file first, so with no internet Drive would be left behind.
+                if (route == ReplaceRoute.OVERWRITE_DEVICE_AND_REPLACE_ON_DRIVE && !networkObserver.currentlyValidated()) {
+                    _state.update {
+                        it.copy(
+                            isSaving = false,
+                            saveResult = VideoSaveResult.Failed(
+                                context.getString(R.string.editor_save_failed_no_network),
+                                asDialog = true,
+                            ),
+                            saveProgress = null,
+                            saveStage = VideoSaveStage.Idle,
+                        )
+                    }
+                    return@launch
                 }
                 // Cloud video edit: mux the .mp4 in cache HERE (viewModelScope, so the local
                 // re-encode finishes before returning), then run the network upload in appScope
@@ -1856,7 +1903,12 @@ class VideoEditorViewModel @Inject constructor(
                         val uploadUri = Uri.fromFile(cloudTempFile).toString()
                         val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(uploadUri))
                         try {
-                            uploadCloudEdit(s, cloudPhoto, editTimestampMs, cloudCaptureMs, cloudTempFile, userId)
+                            if (replacing) {
+                                replaceVideoOnDrive(s, cloudPhoto, cloudCaptureMs, cloudTempFile, userId)
+                            } else {
+                                val newLinkId = uploadCloudEdit(s, cloudPhoto, editTimestampMs, cloudCaptureMs, cloudTempFile, userId)
+                                EditorSavedCopies.record(setOf(cloudPhoto.linkId), newLinkId, copyIsLocal = false)
+                            }
                             transferCenter.progress(tid, 1)
                             transferCenter.log(
                                 TransferCenter.Kind.UPLOAD, count = 1,
@@ -1866,17 +1918,26 @@ class VideoEditorViewModel @Inject constructor(
                             // appScope is long-lived; a cancellation here is scope teardown, not a
                             // save failure, so re-throw it rather than swallowing.
                             if (t is kotlinx.coroutines.CancellationException) throw t
+                            // The edit exists nowhere else, so the muxed copy goes into the gallery, where
+                            // the normal backup uploads it, and the user is told either way.
+                            val keptUri = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    insertReencodedCopy(cloudTempFile, cloudPhoto.displayName, s.mimeType, editTimestampMs)
+                                }
+                            }.getOrNull()
+                            keptUri?.let { recordDeviceEditCopy(context.contentResolver, setOf(cloudPhoto.linkId), it) }
+                            editUploadNotifier.notifyFailed(keptUri != null)
                         } finally {
                             transferCenter.finish(tid)
                             cloudTempFile.delete()
                         }
                     }
-                    // Optimistic: the editor closes now; the linkId create and album re-attach
-                    // both run in the appScope block above.
+                    // Optimistic: the editor closes now; the upload and what the copy carries over both run in
+                    // the appScope block above.
                     _state.update {
                         it.copy(
                             isSaving = false,
-                            saveResult = VideoSaveResult.Success(null),
+                            saveResult = VideoSaveResult.Success(null, doneMessageRes),
                             saveProgress = null,
                             saveStage = VideoSaveStage.Idle,
                         )
@@ -1902,8 +1963,29 @@ class VideoEditorViewModel @Inject constructor(
                 // Reconcile later maps this bare sha1 to the cloud HMAC to re-pair the two as
                 // Synced; a blank localHash here would strand the edit as a split device/cloud pair.
                 val syncedLocalHash: String? = syncedTempFile?.let { sha1(it) }
-                val result = if (syncedTempFile != null) {
-                    saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile)
+                // The edited copy is claimed for the upload below the moment the media index names it,
+                // before any sync pass can list it (see [EditUploadClaim]).
+                val editUserId = if (syncedTempFile != null && counterpart != null) {
+                    accountManager.getPrimaryUserId().first()
+                } else {
+                    null
+                }
+                // A replace keeps the device file's own row, which the Drive replacement moves to the new link.
+                val editClaim = editUserId?.takeIf { !replacing }?.let {
+                    EditUploadClaim(syncStateRepo, staleUploadClaims, it, queueForRetry = true)
+                }
+                val result = if (syncedTempFile != null && replacing) {
+                    overwriteDeviceVideo(sourceUri, syncedTempFile)
+                    VideoSaveResult.Success(Uri.parse(sourceUri))
+                } else if (syncedTempFile != null) {
+                    try {
+                        saveLocalFromExistingFile(s, editTimestampMs, syncedTempFile) { uri ->
+                            editClaim?.claim(uri.toString(), syncedLocalHash.orEmpty(), syncedTempFile.length())
+                        }
+                    } catch (e: Exception) {
+                        editClaim?.release()
+                        throw e
+                    }
                 } else {
                     // Device-only: no cloud sibling carries this video's date, so the source itself is
                     // the only place the ORIGINAL capture instant lives, and the paths below stamp it
@@ -1911,6 +1993,7 @@ class VideoEditorViewModel @Inject constructor(
                     // Read inside this branch so the cloud and synced saves never pay for it.
                     val deviceCaptureMs = deviceSourceCaptureMs(Uri.parse(sourceUri), editTimestampMs)
                     when {
+                        replacing -> replaceDeviceVideo(s, sourceUri, finalRotation, needsReencode, deviceCaptureMs)
                         s.isMultiSource -> saveMultiSource(s, editTimestampMs, deviceCaptureMs)
                         needsReencode -> saveReencoded(s, finalRotation, editTimestampMs, deviceCaptureMs)
                         else -> saveStreamCopy(s, finalRotation, editTimestampMs, deviceCaptureMs)
@@ -1920,31 +2003,41 @@ class VideoEditorViewModel @Inject constructor(
                     is VideoSaveResult.Success -> result.uri
                     is VideoSaveResult.Failed -> null
                 }
+                // Synced video, Replace: the device file holds the edit now, and Drive gets a new video in the
+                // original's place with the device file paired to it. appScope owns the temp file from here.
+                if (syncedTempFile != null && counterpart != null && savedUri != null && replacing) {
+                    syncedTempHandedOff = true
+                    appScope.launch {
+                        val tid = transferCenter.start(TransferCenter.Kind.UPLOAD, total = 1, items = listOf(sourceUri))
+                        try {
+                            val landed = replaceVideoSyncedOnDrive(s, counterpart, sourceUri, syncedTempFile, syncedLocalHash.orEmpty())
+                            transferCenter.progress(tid, 1)
+                            if (landed) {
+                                transferCenter.log(
+                                    TransferCenter.Kind.UPLOAD, count = 1,
+                                    name = context.getString(R.string.activity_hist_edited), uris = listOf(sourceUri),
+                                )
+                            }
+                        } finally {
+                            transferCenter.finish(tid)
+                            syncedTempFile.delete()
+                        }
+                    }
+                }
                 // Synced video path: push the SAME bytes that just landed locally up to
                 // the cloud counterpart, but do NOT await the network upload here (that is the
-                // freeze). Seed the UPLOADING placeholder inline (the MediaStore insert above
-                // fired the OS-level content observer BackgroundSyncService listens on; without
-                // this row SyncWorker would race the fanout and upload the same edited bytes a
-                // second time), then run the upload in appScope so the editor returns immediately.
-                // On success the row goes SYNCED; on ANY failure it drops to LOCAL_ONLY (never
-                // left stuck at UPLOADING) so the normal SyncWorker retries it, no lost edit.
+                // freeze). The copy's UPLOADING row ([EditUploadClaim]) was written while the media
+                // index still held the copy pending; reconcile and SyncWorker skip UPLOADING, so the
+                // backup never uploads the same edited bytes a second time. The upload runs in
+                // appScope so the editor returns immediately. On success the row goes SYNCED; on ANY
+                // failure it drops to LOCAL_ONLY (never left stuck at UPLOADING) so the normal
+                // SyncWorker retries it, no lost edit.
                 if (syncedTempFile != null && counterpart != null && savedUri != null &&
-                    result !is VideoSaveResult.Failed) {
-                    val userId = accountManager.getPrimaryUserId().first()
-                    if (userId != null) {
+                    result !is VideoSaveResult.Failed && editClaim != null) {
+                    editUserId?.let { userId ->
                         val savedUriStr = savedUri.toString()
-                        val placeholderState = SyncState(
-                            localUri = savedUriStr,
-                            cloudFileId = null,
-                            localHash = syncedLocalHash.orEmpty(),
-                            cloudHash = null,
-                            status = SyncStatus.UPLOADING,
-                            lastSyncAttemptMs = System.currentTimeMillis(),
-                            lastSyncSuccessMs = null,
-                            backedUpAtMs = null,
-                            sizeBytes = syncedTempFile.length(),
-                        )
-                        runCatching { syncStateRepo.upsert(placeholderState, userId) }
+                        val placeholderState = editClaim.placeholder?.takeIf { it.localUri == savedUriStr }
+                            ?: editClaim.claim(savedUriStr, syncedLocalHash.orEmpty(), syncedTempFile.length())
                         // appScope owns the temp file from here; clear the viewModelScope finally's
                         // claim so the background upload can still read it after save() returns.
                         syncedTempHandedOff = true
@@ -1974,6 +2067,7 @@ class VideoEditorViewModel @Inject constructor(
                                         ),
                                         userId,
                                     )
+                                    syncStateRepo.clearQueuedForSynced(savedUriStr)
                                 }
                             } catch (t: Throwable) {
                                 // Demote to LOCAL_ONLY so the background SyncWorker retries instead
@@ -1984,6 +2078,12 @@ class VideoEditorViewModel @Inject constructor(
                                     syncStateRepo.upsert(
                                         placeholderState.copy(status = SyncStatus.LOCAL_ONLY),
                                         userId,
+                                    )
+                                    // Queued as the editor's, so the next pass retries it with backup off too.
+                                    syncStateRepo.markQueued(
+                                        savedUriStr,
+                                        eu.akoos.photos.domain.entity.QueueSource.EDITOR,
+                                        System.currentTimeMillis(),
                                     )
                                 }
                             } finally {
@@ -2000,13 +2100,40 @@ class VideoEditorViewModel @Inject constructor(
                 // returned above, so anything here is a device-backed save with a real URI.
                 if (savedUri != null) {
                     invalidateImageCache(savedUri)
+                    if (s.source !is VideoEditorSource.External) {
+                        recordDeviceEditCopy(context.contentResolver, setOfNotNull(s.sourceUri, counterpart?.linkId), savedUri)
+                        if (!replacing) copyCarry.toDeviceCopy(listOfNotNull(sourceUri, counterpart?.linkId), savedUri.toString())
+                    }
                 }
-                result
+                if (result is VideoSaveResult.Success) result.copy(messageRes = doneMessageRes) else result
+            } catch (e: SecurityException) {
+                // A device video the app does not own: ask for one-shot consent to write over it. With no way
+                // to ask, the edit is saved as a copy and the original stays where it is.
+                if (replacing && s.source is VideoEditorSource.Local) {
+                    val request = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && allowWriteRequestRecovery) {
+                        runCatching { MediaStore.createWriteRequest(context.contentResolver, listOf(Uri.parse(sourceUri))) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (request != null) {
+                        _state.update {
+                            it.copy(isSaving = false, saveProgress = null, saveStage = VideoSaveStage.Idle, pendingWriteIntent = request)
+                        }
+                        return@launch
+                    }
+                    fallBackToCopy = true
+                }
+                VideoSaveResult.Failed(context.getString(R.string.editor_no_permission))
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 VideoSaveResult.Failed(eu.akoos.photos.util.sanitizeErrorMessage(e.message ?: context.getString(R.string.editor_save_failed)))
             } finally {
                 if (!syncedTempHandedOff) syncedTempFile?.delete()
+            }
+            if (fallBackToCopy) {
+                _state.update { it.copy(isSaving = false, saveProgress = null, saveStage = VideoSaveStage.Idle) }
+                save(SaveMode.Copy, copyMessageRes = R.string.editor_saved_as_copy_toast)
+                return@launch
             }
             val markCopied = s.source is VideoEditorSource.External && saveResult is VideoSaveResult.Success
             _state.update {
@@ -2078,8 +2205,10 @@ class VideoEditorViewModel @Inject constructor(
         val multiWindow = windows.size > 1
         val keptWindowsUs = windows.map { it.startMs * 1000L..it.endMs * 1000L }
         val (musicStartUs, musicEndUs) = s.effectiveAudioTrimUs()
+        // Only the re-encodes read it here; the trim path reads its own.
+        val location = if (needsReencode) eu.akoos.photos.util.VideoLocationMetadata.read(context, sourceUri.toString()) else null
         when {
-            needsReencode && (needsGl || multiWindow) -> {
+            needsReencode && reencodeRendersFrames(needsGl, multiWindow) { streamCopyStartsOnTime(sourceUri, windows) } -> {
                 val crop = cropInSourcePixels(s)
                 VideoReencoder(context).transcode(
                     sourceUri = sourceUri,
@@ -2101,6 +2230,7 @@ class VideoEditorViewModel @Inject constructor(
                     keptWindowsUs = keptWindowsUs,
                     onProgress = { p -> _state.update { it.copy(saveProgress = p) } },
                     isActive = { isActive },
+                    location = location,
                 )
             }
             needsReencode -> {
@@ -2118,6 +2248,7 @@ class VideoEditorViewModel @Inject constructor(
                     musicAudioGain = s.musicAudioGain,
                     onProgress = { p -> _state.update { it.copy(saveProgress = p) } },
                     isActive = { isActive },
+                    location = location,
                 )
             }
             else -> muxTrimmedOrReencode(
@@ -2145,8 +2276,9 @@ class VideoEditorViewModel @Inject constructor(
         s: VideoEditorUiState,
         editTimestampMs: Long,
         tempFile: File,
+        whilePending: suspend (Uri) -> Unit,
     ): VideoSaveResult = withContext(Dispatchers.IO) {
-        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs)
+        val uri = insertReencodedCopy(tempFile, s.displayName, s.mimeType, editTimestampMs, whilePending)
         VideoSaveResult.Success(uri)
     }
 
@@ -2201,9 +2333,7 @@ class VideoEditorViewModel @Inject constructor(
             // The stripped copy is throwaway; the caller-owned [tempFile] must survive for the device row.
             if (uploadFile !== tempFile) uploadFile.delete()
         }
-        sourceCloudAlbumLinkId?.let { albumId ->
-            runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)) }
-        }
+        carryToDriveCopy(userId, cloud, newLinkId, labels = false)
         newLinkId
     }
 
@@ -2247,6 +2377,7 @@ class VideoEditorViewModel @Inject constructor(
         if (needsReencode) {
             val crop = cropInSourcePixels(s)
             val (musicStartUs, musicEndUs) = s.effectiveAudioTrimUs()
+            val location = eu.akoos.photos.util.VideoLocationMetadata.read(context, sourceUriStr)
             VideoReencoder(context).transcode(
                 sourceUri = sourceUri,
                 outputFile = tempFile,
@@ -2267,6 +2398,7 @@ class VideoEditorViewModel @Inject constructor(
                 keptWindowsUs = s.exportWindows().map { it.startMs * 1000L..it.endMs * 1000L },
                 onProgress = { p -> _state.update { it.copy(saveProgress = p) } },
                 isActive = { isActive },
+                location = location,
             )
         } else {
             muxTrimmedOrReencode(
@@ -2284,6 +2416,214 @@ class VideoEditorViewModel @Inject constructor(
             )
         }
         tempFile
+    }
+
+    /** Gives the Drive copy [copyLinkId] the albums, favourite and labels of [original], and tells the user when
+     *  it stays out of an album. [labels] is false when they went onto the device copy already. */
+    private suspend fun carryToDriveCopy(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        labels: Boolean = true,
+    ) {
+        if (!copyCarry.toDriveCopy(userId, original, copyLinkId, sourceCloudAlbumLinkId, labels)) {
+            editUploadNotifier.notifyAlbumAddFailed()
+        }
+    }
+
+    /**
+     * A replace whose Drive copy is up but whose original stays (the copy missed an album, or the trash was
+     * refused): the copy is kept as a copy of the original. One that has not taken the original's favourite
+     * and labels yet gets them now, and the user is told the original was kept.
+     */
+    private suspend fun originalKept(
+        userId: me.proton.core.domain.entity.UserId,
+        original: CloudPhoto,
+        copyLinkId: String,
+        carriedOver: Boolean,
+        albumMissed: Boolean,
+    ) {
+        EditorSavedCopies.record(setOf(original.linkId), copyLinkId, copyIsLocal = false)
+        if (!carriedOver) copyCarry.toDriveCopy(userId, original, copyLinkId, sourceCloudAlbumLinkId)
+        editUploadNotifier.notifyOriginalKept(albumMissed)
+    }
+
+    /**
+     * Replace the original for a video only in Drive: the muxed edit in [tempFile], under the original's name
+     * and capture time, replaces it through [CloudPhotoReplacement]. Throws when nothing reached Drive, so the
+     * caller keeps the edit in the gallery. The caller owns [tempFile].
+     */
+    private suspend fun replaceVideoOnDrive(
+        s: VideoEditorUiState,
+        cloudPhoto: CloudPhoto,
+        captureTimestampMs: Long,
+        tempFile: File,
+        userId: me.proton.core.domain.entity.UserId,
+    ) = withContext(Dispatchers.IO) {
+        val prepare = eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Prepare { _ ->
+            val (uploadFile, captureMs) = stripCopyForCloudUpload(tempFile, captureTimestampMs)
+            eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Prepared(
+                file = uploadFile,
+                item = LocalMediaItem(
+                    uri = Uri.fromFile(uploadFile).toString(),
+                    dateTaken = captureMs,
+                    displayName = cloudPhoto.displayName,
+                    mimeType = "video/mp4",
+                    sizeBytes = uploadFile.length(),
+                    bucketName = null,
+                    width = s.sourceWidth,
+                    height = s.sourceHeight,
+                    duration = editedDurationOf(s),
+                ),
+                xAttr = eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(),
+            )
+        }
+        val replacement = eu.akoos.photos.domain.usecase.CloudPhotoReplacement(context, cloudRepo, replaceCarry, linkCheck::isLive)
+        when (val r = replacement.replace(userId, cloudPhoto, prepare)) {
+            is eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Success -> Unit
+            eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Skipped -> error("nothing was uploaded")
+            is eu.akoos.photos.domain.usecase.CloudPhotoReplacement.Result.Failed -> {
+                val copy = r.copyLinkId ?: throw java.io.IOException(r.reason)
+                originalKept(userId, cloudPhoto, copy, r.carriedOver, r.albumMissed)
+            }
+        }
+    }
+
+    /**
+     * Replace the original for a video on the device and in Drive, once the device file holds the edit made in
+     * [editedFile]: those bytes, put through the upload strip, replace the Drive video, and the device file is
+     * paired to the new one. A replace that does not land leaves the device file paired to the original Drive
+     * video, which then keeps the version before the edit. The caller owns [editedFile]. Returns whether it landed.
+     */
+    private suspend fun replaceVideoSyncedOnDrive(
+        s: VideoEditorUiState,
+        cloud: CloudPhoto,
+        deviceUri: String,
+        editedFile: File,
+        deviceSha1: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            val (uploadFile, captureMs) = stripCopyForCloudUpload(editedFile, cloud.captureTime * 1000L)
+            try {
+                syncedReplace.replaceWithEdit(
+                    cloud, deviceUri,
+                    eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.EditedUpload(
+                        file = uploadFile,
+                        item = LocalMediaItem(
+                            uri = Uri.fromFile(uploadFile).toString(),
+                            dateTaken = captureMs,
+                            displayName = cloud.displayName,
+                            mimeType = "video/mp4",
+                            sizeBytes = uploadFile.length(),
+                            bucketName = null,
+                            width = s.sourceWidth,
+                            height = s.sourceHeight,
+                            duration = editedDurationOf(s),
+                        ),
+                        xAttr = eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(),
+                        sha1 = if (uploadFile === editedFile) deviceSha1 else sha1(uploadFile),
+                        deviceSha1 = deviceSha1,
+                        deviceSizeBytes = editedFile.length(),
+                    ),
+                )
+            } finally {
+                if (uploadFile !== editedFile) uploadFile.delete()
+            }
+        }
+        result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+        val failed = when (val r = result.getOrNull()) {
+            eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.Success,
+            eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.NothingToDo,
+            -> return@withContext true
+            is eu.akoos.photos.domain.usecase.WriteSyncedPhotoMetadataUseCase.Result.Failed -> r
+            null -> null
+        }
+        val copy = failed?.copyLinkId
+        val userId = accountManager.getPrimaryUserId().first()
+        if (copy != null && userId != null) {
+            originalKept(userId, cloud, copy, carriedOver = false, albumMissed = failed?.albumMissed == true)
+        } else {
+            // The device file holds the edit; Drive keeps the version before it.
+            editUploadNotifier.notifyFailed(keptOnDevice = true)
+        }
+        false
+    }
+
+    /** The edited video's length as an upload of it reports it. */
+    private fun editedDurationOf(s: VideoEditorUiState): Long = (s.trimEndMs - s.trimStartMs).coerceAtLeast(0L)
+
+    /** Replace the original for a video only on this device: the edit is muxed apart, then written over it. */
+    private suspend fun replaceDeviceVideo(
+        s: VideoEditorUiState,
+        sourceUri: String,
+        finalRotation: Int,
+        needsReencode: Boolean,
+        captureTimestampMs: Long,
+    ): VideoSaveResult {
+        val tempFile = createTempMuxFile()
+        try {
+            produceEditedTempFile(s, tempFile, finalRotation, needsReencode)
+            eu.akoos.photos.util.Mp4CreationTime.stamp(tempFile, captureTimestampMs)
+            mirrorStripVideoLocal(tempFile, captureTimestampMs)
+            overwriteDeviceVideo(sourceUri, tempFile)
+            return VideoSaveResult.Success(Uri.parse(sourceUri))
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    /**
+     * Writes [edited] over the device video at [uri] (a vaulted one through its plaintext, sealed back after).
+     * The original is backed up first and put back when the write fails part way. Throws [SecurityException],
+     * before anything is written, for a video the app may not write.
+     */
+    private fun overwriteDeviceVideo(uri: String, edited: File) {
+        eu.akoos.photos.data.localcrypto.VaultFiles.editingInPlace(
+            context,
+            uri,
+            changed = { true },
+            onError = { throw it },
+        ) { target ->
+            val targetUri = Uri.parse(target)
+            // Asks for write access without truncating, so a refusal leaves the original untouched.
+            context.contentResolver.openFileDescriptor(targetUri, "rw")?.close()
+                ?: error("the original video could not be opened")
+            val backup = File(eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context), "replace_${System.currentTimeMillis()}.bak")
+            try {
+                context.contentResolver.openInputStream(targetUri)?.use { input ->
+                    java.io.FileOutputStream(backup).use { input.copyTo(it) }
+                } ?: error("the original video could not be read")
+                try {
+                    context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                        edited.inputStream().use { it.copyTo(out) }
+                    } ?: error("the original video could not be written")
+                } catch (e: Exception) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                            backup.inputStream().use { it.copyTo(out) }
+                        }
+                    }
+                    throw e
+                }
+            } finally {
+                backup.delete()
+            }
+        }
+    }
+
+    /** The approval to write over a device video arrived: the Replace runs again, this time allowed to write. */
+    fun onWritePermissionGranted() {
+        _state.update { it.copy(pendingWriteIntent = null) }
+        save(SaveMode.Overwrite, allowWriteRequestRecovery = false)
+    }
+
+    fun onWritePermissionDenied() {
+        _state.update {
+            it.copy(
+                pendingWriteIntent = null,
+                saveResult = VideoSaveResult.Failed(context.getString(R.string.editor_save_cancelled)),
+            )
+        }
     }
 
     /**
@@ -2327,9 +2667,7 @@ class VideoEditorViewModel @Inject constructor(
             // The stripped copy is throwaway; the caller-owned [tempFile] must survive for its own cleanup.
             if (uploadFile !== tempFile) uploadFile.delete()
         }
-        sourceCloudAlbumLinkId?.let { albumId ->
-            runCatching { cloudRepo.addPhotosToAlbum(userId, albumId, listOf(newLinkId)) }
-        }
+        carryToDriveCopy(userId, cloudPhoto, newLinkId)
         newLinkId
     }
 
@@ -2337,16 +2675,10 @@ class VideoEditorViewModel @Inject constructor(
      * Hex-encodes the SHA-1 of the file's plaintext bytes. The upload pipeline
      * feeds this into `Common.Digests.SHA1` of the encrypted xAttr blob AND into
      * the `HMAC-SHA256(rootNodeHashKey, ...)` that produces the wire ContentHash.
-     * See `PhotoEditorViewModel.sha1` for the cross-client rationale.
+     * See `finishEditFile` for the cross-client rationale.
      */
     private fun sha1(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-1")
-        file.inputStream().use { stream ->
-            val buf = ByteArray(8192)
-            var read: Int
-            while (stream.read(buf).also { read = it } != -1) digest.update(buf, 0, read)
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return eu.akoos.photos.data.localcrypto.PlainContent.sha1Hex(file)
     }
 
     /** Original stream-copy save path — fast, no decode/encode. Used when only trim
@@ -2434,6 +2766,7 @@ class VideoEditorViewModel @Inject constructor(
         try {
             val crop = cropInSourcePixels(s)
             val (musicStartUs, musicEndUs) = s.effectiveAudioTrimUs()
+            val location = eu.akoos.photos.util.VideoLocationMetadata.read(context, sourceUriStr)
             VideoReencoder(context).transcode(
                 sourceUri = sourceUri,
                 outputFile = tempFile,
@@ -2456,6 +2789,7 @@ class VideoEditorViewModel @Inject constructor(
                     _state.update { it.copy(saveProgress = p) }
                 },
                 isActive = { isActive },
+                location = location,
             )
             // The encoder stamps its own run time into the output's mvhd, which is the box MediaStore
             // derives DATE_TAKEN from on scan, so the source's capture instant goes back in before the
@@ -2469,11 +2803,13 @@ class VideoEditorViewModel @Inject constructor(
         }
     }
 
-    private fun insertReencodedCopy(
+    private suspend fun insertReencodedCopy(
         muxFile: File,
         displayName: String,
         mimeType: String,
         editTimestampMs: Long = System.currentTimeMillis(),
+        /** Runs once the copy has its uri and before it is published, so no sync pass lists it first. */
+        whilePending: suspend (Uri) -> Unit = {},
     ): Uri? {
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val outName = stampedEditName(displayName, editTimestampMs)
@@ -2494,6 +2830,7 @@ class VideoEditorViewModel @Inject constructor(
         }
         val uri = context.contentResolver.insert(collection, values)
             ?: error("MediaStore insert failed")
+        whilePending(uri)
         context.contentResolver.openOutputStream(uri)?.use { out ->
             muxFile.inputStream().use { it.copyTo(out) }
         } ?: error("openOutputStream returned null for $uri")
@@ -2569,13 +2906,17 @@ class VideoEditorViewModel @Inject constructor(
     }
 
     /**
-     * Trims via the lossless stream-copy muxer, falling back to a re-encode when the muxer rejects the
-     * stream. Some sources (B-frame HEVC clips are the common case) hand the platform MP4 muxer a
-     * non-monotonic decode-order timeline it refuses to write; on any failure the partial output is
-     * deleted and the same kept [windows] are re-encoded through [VideoReencoder.transcode], which lays
-     * down a clean keyframe-led timeline. The lossless path stays first; only a thrown error re-encodes.
+     * Trims the kept [windows] from their exact in-points. When every in-point sits on a keyframe the
+     * lossless stream-copy muxer writes them. Otherwise a stream copy would start at the keyframe before
+     * the in-point, up to a whole keyframe interval early, so [exportExactTrim] clips at the in-point and
+     * re-encodes only the frames ahead of the next keyframe.
+     *
+     * Any failure re-encodes the same windows through [VideoReencoder.transcode], which renders only the
+     * frames inside them. Some sources (B-frame HEVC clips are the common case) hand the platform MP4
+     * muxer a non-monotonic decode-order timeline it refuses to write, which ends up there too. Every
+     * path writes the source's location into the output.
      */
-    private fun muxTrimmedOrReencode(
+    private suspend fun muxTrimmedOrReencode(
         s: VideoEditorUiState,
         sourceUri: Uri,
         outputFile: File,
@@ -2585,17 +2926,33 @@ class VideoEditorViewModel @Inject constructor(
         onProgress: (Float) -> Unit,
         isActive: () -> Boolean,
     ) {
+        val location = eu.akoos.photos.util.VideoLocationMetadata.read(context, sourceUri.toString())
         try {
-            muxTrimmed(
-                sourceUri = sourceUri,
-                outputFile = outputFile,
-                windows = windows,
-                orientationDegrees = finalRotation,
-                stripAudio = stripAudio,
-            )
+            if (windows.isNotEmpty() && !streamCopyStartsOnTime(sourceUri, windows)) {
+                exportExactTrim(
+                    context = context,
+                    sourceUri = eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri),
+                    outputFile = outputFile,
+                    windows = windows,
+                    // The user's turn on top of the source's own rotation, which the export keeps.
+                    rotationDeltaDegrees = normalizedRotation(finalRotation, -sourceRotationDegrees),
+                    removeAudio = stripAudio,
+                    location = location,
+                    onProgress = onProgress,
+                )
+            } else {
+                muxTrimmed(
+                    sourceUri = sourceUri,
+                    outputFile = outputFile,
+                    windows = windows,
+                    orientationDegrees = finalRotation,
+                    stripAudio = stripAudio,
+                    location = location,
+                )
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.w(TAG, "Stream-copy trim rejected by the muxer; re-encoding instead", e)
+            Log.w(TAG, "Trim export failed; re-encoding instead", e)
             outputFile.delete()
             val crop = cropInSourcePixels(s)
             val (musicStartUs, musicEndUs) = s.effectiveAudioTrimUs()
@@ -2619,9 +2976,35 @@ class VideoEditorViewModel @Inject constructor(
                 keptWindowsUs = windows.map { it.startMs * 1000L..it.endMs * 1000L },
                 onProgress = onProgress,
                 isActive = isActive,
+                location = location,
             )
         }
     }
+
+    /**
+     * Whether a stream copy of [windows] starts each one where the user asked, i.e. every in-point lies
+     * within one frame after the keyframe a copy has to begin at ([streamCopyStartsOnTime]). True when
+     * the source cannot be probed, so the lossless copy (and its own fallback) runs as before.
+     */
+    private fun streamCopyStartsOnTime(sourceUri: Uri, windows: List<VideoSegment>): Boolean = runCatching {
+        context.contentResolver.openFileDescriptor(
+            eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r",
+        )?.use { pfd ->
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(pfd.fileDescriptor)
+                val inPointsUs = windows.map { it.startMs * 1000L }
+                val allTracks = IntArray(extractor.trackCount) { it }
+                streamCopyStartsOnTime(
+                    inPointsUs = inPointsUs,
+                    keyframeStartsUs = keyframeStartsUs(extractor, allTracks, inPointsUs),
+                    frameUs = frameDurationUs(videoFrameRate(extractor)),
+                )
+            } finally {
+                extractor.release()
+            }
+        } ?: true
+    }.getOrDefault(true)
 
     /**
      * The core MediaExtractor + MediaMuxer stream-copy pipeline. Writes one or more kept [windows] of
@@ -2632,15 +3015,14 @@ class VideoEditorViewModel @Inject constructor(
      *  2. For each track, copy its MediaFormat into a new MediaMuxer; remember the
      *     mapping from source track index → muxer track index.
      *  3. Set the orientation hint on the muxer (must happen BEFORE muxer.start()).
-     *  4. Per track, copy each kept window in order, seeking to the window's preceding sync sample
-     *     (SYNC_PREVIOUS so we don't land mid-GOP) and rebasing each sample's timestamp past the kept
-     *     duration already written, so several windows join into one continuous timeline for BOTH the
-     *     video and the audio track.
+     *  4. Per track, copy each kept window in order from the video keyframe at or before its in-point
+     *     ([keyframeStartsUs]), rebasing each sample's timestamp past the kept duration already written,
+     *     so several windows join into one continuous timeline for BOTH the video and the audio track.
      *  5. Release everything in finally (stop() before release() on the muxer or the moov atom rots).
      *
      * Cut points are keyframe-aligned: a stream copy can only begin at a sync sample, so each window's
-     * in-point snaps to the nearest earlier keyframe. Frame-exact cuts would need a re-encode, which
-     * this path deliberately avoids to keep the export lossless.
+     * in-point snaps to the nearest earlier keyframe, for the audio too so the two stay in step. Frame-exact
+     * cuts would need a re-encode, which this path deliberately avoids to keep the export lossless.
      */
     private fun muxTrimmed(
         sourceUri: Uri,
@@ -2648,12 +3030,13 @@ class VideoEditorViewModel @Inject constructor(
         windows: List<VideoSegment>,
         orientationDegrees: Int,
         stripAudio: Boolean = false,
+        location: eu.akoos.photos.util.VideoLocation? = null,
     ) {
         var pfd: ParcelFileDescriptor? = null
         var extractor: MediaExtractor? = null
         var muxer: MediaMuxer? = null
         try {
-            pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+            pfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 ?: error("Could not open source video for reading")
             extractor = MediaExtractor().apply {
                 setDataSource(pfd.fileDescriptor)
@@ -2687,6 +3070,7 @@ class VideoEditorViewModel @Inject constructor(
             if (maxBufferSize <= 0) maxBufferSize = 1 shl 20 // 1 MB fallback
 
             muxer.setOrientationHint(orientationDegrees)
+            writeMuxerLocation(muxer, location)
             muxer.start()
 
             var buffer = ByteBuffer.allocate(maxBufferSize)
@@ -2696,6 +3080,9 @@ class VideoEditorViewModel @Inject constructor(
             // (they resolve to at least one window); fall back to copying the whole track so an
             // empty list never yields a partial file.
             val keep = windows.ifEmpty { listOf(VideoSegment(0L, Long.MAX_VALUE / 2000L)) }
+            // Where each window really starts: the video keyframe at or before its in-point. Starting the
+            // copy any later drops that keyframe, and the muxer then skips every frame up to the next one.
+            val startsUs = keyframeStartsUs(extractor, trackMap, keep.map { it.startMs * 1000L })
 
             for (srcIdx in 0 until trackCount) {
                 val muxIdx = trackMap[srcIdx]
@@ -2704,7 +3091,7 @@ class VideoEditorViewModel @Inject constructor(
                 if (keep.size == 1) {
                     // Single kept window: byte-for-byte the original trim path, so a never-split
                     // clip saves exactly as before.
-                    val startUs = keep[0].startMs * 1000L
+                    val startUs = startsUs[0]
                     val endUs = keep[0].endMs * 1000L
                     // SYNC_PREVIOUS keeps the first sample after seek a keyframe, required for
                     // video to decode correctly. For audio it lands on the closest packet, fine.
@@ -2736,17 +3123,15 @@ class VideoEditorViewModel @Inject constructor(
                         if (!extractor.advance()) break
                     }
                 } else {
-                    // Several kept windows: copy each in order, aligning every window's START (not the
-                    // keyframe before it) to the output timeline. Each window mirrors the single-window
-                    // path: skip the leading GOP (pts < winStart) so audio and video both begin at the cut
-                    // point and stay in A/V sync, offset by winStart, and keep the true intra-window PTS so
-                    // B-frame reordering survives. Because every kept pts >= winStart, each output pts is
-                    // >= writtenUs, so windows never overlap and need no monotonic clamp (which previously
-                    // rewrote B-frame timestamps and, by basing on the keyframe, drifted A/V per cut).
+                    // Several kept windows: copy each in order from its keyframe start (the same instant
+                    // for every track, so audio and video stay in step), offset by that start, keeping the
+                    // true intra-window PTS so B-frame reordering survives. Because every kept pts >=
+                    // winStart, each output pts is >= writtenUs, so windows never overlap and need no
+                    // monotonic clamp.
                     var writtenUs = 0L      // output pts where the NEXT window begins (past all written so far)
                     var lastOutUs = -1L     // greatest output pts emitted for this track
-                    for (win in keep) {
-                        val winStartUs = win.startMs * 1000L
+                    for ((winIdx, win) in keep.withIndex()) {
+                        val winStartUs = startsUs[winIdx]
                         val winEndUs = win.endMs * 1000L
                         extractor.seekTo(winStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                         while (true) {
@@ -2786,6 +3171,7 @@ class VideoEditorViewModel @Inject constructor(
             runCatching { extractor?.release() }
             runCatching { pfd?.close() }
         }
+        eu.akoos.photos.util.VideoLocationMetadata.carryOver(outputFile, location)
     }
 
     /**
@@ -2799,6 +3185,27 @@ class VideoEditorViewModel @Inject constructor(
             f = f or android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
         }
         return f
+    }
+
+    /**
+     * For each in-point in [inPointsUs], the time of the video keyframe at or before it: where a stream copy of
+     * that window has to begin. Read from the first video track [trackMap] keeps; with none (an audio-only
+     * source) the in-points stand as they are. The extractor is left with no track selected.
+     */
+    private fun keyframeStartsUs(extractor: MediaExtractor, trackMap: IntArray, inPointsUs: List<Long>): List<Long> {
+        val videoIdx = (0 until extractor.trackCount).firstOrNull { i ->
+            trackMap[i] >= 0 &&
+                extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+        } ?: return inPointsUs
+        extractor.selectTrack(videoIdx)
+        try {
+            return inPointsUs.map { inUs ->
+                extractor.seekTo(inUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                keyframeStartUs(inUs, extractor.sampleTime)
+            }
+        } finally {
+            extractor.unselectTrack(videoIdx)
+        }
     }
 
     private fun createTempMuxFile(): File {
@@ -2821,7 +3228,7 @@ class VideoEditorViewModel @Inject constructor(
                 if (uri.scheme == "file") {
                     uri.path?.let { File(it).length() } ?: 0L
                 } else {
-                    context.contentResolver.openFileDescriptor(uri, "r")
+                    context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri), "r")
                         ?.use { it.statSize.coerceAtLeast(0L) } ?: 0L
                 }
             }.getOrDefault(0L)
@@ -2852,7 +3259,7 @@ class VideoEditorViewModel @Inject constructor(
      *  through the descriptor the resolver hands out, because under scoped storage that is the only
      *  route to a MediaStore item's bytes. */
     private fun mvhdCaptureMs(uri: Uri): Long? = runCatching {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use {
+        context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri), "r")?.use {
             eu.akoos.photos.util.Mp4CreationTime.read(it.fileDescriptor)
         }
     }.getOrNull()
@@ -2882,6 +3289,13 @@ class VideoEditorViewModel @Inject constructor(
                 // touching the device copy.
                 tempFile.inputStream().use { input -> out.outputStream().use { input.copyTo(it) } }
             }
+            if (stripGps && !remuxed && !eu.akoos.photos.util.Mp4LocationAtoms.erase(out)) {
+                // The edited copy carries the source's location, so a strip that fails both ways must not
+                // upload it. The callers then keep the edit on the device only, so it reaches Drive through
+                // the backup and that upload's own strip.
+                out.delete()
+                error("Location strip of the edited video failed")
+            }
             // Stamp the mvhd AFTER any remux (MediaMuxer resets the creation time): the ORIGINAL when only
             // GPS was stripped, or "now" when the timestamp is stripped.
             eu.akoos.photos.util.Mp4CreationTime.stamp(out, captureMs)
@@ -2910,10 +3324,16 @@ class VideoEditorViewModel @Inject constructor(
                 val ok = runCatching {
                     VideoMetadataStripper.remuxWithoutLocation(context, Uri.fromFile(file).toString(), tmp)
                 }.getOrDefault(false)
-                if (ok) {
-                    runCatching { tmp.inputStream().use { i -> file.outputStream().use { o -> i.copyTo(o) } } }
-                }
+                // A rename in the same directory replaces the file in one step, so a failure part way can
+                // never leave the edited copy truncated.
+                val replaced = ok && tmp.renameTo(file)
                 tmp.delete()
+                // A remux or rename that fails erases the location atom in place instead, so the device
+                // copy never keeps a location the user asked to strip; a file that refuses both fails the
+                // save rather than keep it.
+                if (!replaced && !eu.akoos.photos.util.Mp4LocationAtoms.erase(file)) {
+                    error("Location strip of the edited video failed")
+                }
             }
             eu.akoos.photos.util.Mp4CreationTime.stamp(
                 file, if (stripTimestamp) System.currentTimeMillis() else originalCaptureMs,

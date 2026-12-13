@@ -124,4 +124,79 @@ class ErrorMessageSanitizerTest {
         assertEquals(sanitizeErrorMessage(raw), redact(raw))
         assertTrue(redact(raw).contains("<email>"))
     }
+
+    @Test
+    fun `a path with spaces is redacted to its end`() {
+        val out = sanitizeErrorMessage("open failed /storage/emulated/0/Pictures/Kovács család/IMG 1.jpg: ENOENT")
+        assertFalse(out.contains("Kovács"))
+        assertFalse(out.contains("család"))
+        assertTrue(out.contains("<path>"))
+        assertTrue(out.contains("ENOENT"))
+    }
+
+    @Test
+    fun `a media relative folder path is redacted`() {
+        val out = sanitizeErrorMessage("could not write Pictures/Anna Kovács/IMG_1.jpg (disk full)")
+        assertFalse(out.contains("Anna"))
+        assertFalse(out.contains("Kovács"))
+        assertTrue(out.contains("disk full"))
+    }
+
+    @Test
+    fun `a file name with spaces and accents is redacted whole`() {
+        val out = sanitizeErrorMessage("failed to encrypt Kovács Anna 2020.jpg before upload")
+        assertFalse(out.contains("Kovács"))
+        assertFalse(out.contains("Anna"))
+        assertTrue(out.contains("failed to encrypt"))
+        assertTrue(out.contains("before upload"))
+    }
+
+    @Test
+    fun `a file name in a non-latin script is redacted`() {
+        val out = sanitizeErrorMessage("decode failed for Árvíztűrő tükörfúrógép.JPG")
+        assertFalse(out.contains("Árvíz"))
+        assertFalse(out.contains("tükör"))
+    }
+
+    @Test
+    fun `a quoted name is redacted`() {
+        val out = sanitizeErrorMessage("album 'Family Kovács' not found, person \"Anna Nagy\" missing")
+        assertFalse(out.contains("Kovács"))
+        assertFalse(out.contains("Nagy"))
+        assertTrue(out.contains("not found"))
+    }
+
+    @Test
+    fun `a file name with any media extension is redacted, lowercase words of the name included`() {
+        for (ext in listOf("dng", "avif", "tif", "tiff", "heif", "cr2", "nef", "arw", "jxl", "mts", "zip")) {
+            val out = sanitizeErrorMessage("upload of my cat sasha.$ext failed")
+            assertFalse(out, out.contains("cat"))
+            assertFalse(out, out.contains("sasha"))
+            assertFalse(out, out.contains(" my "))
+            assertTrue(out, out.contains("upload of"))
+            assertTrue(out, out.contains("failed"))
+        }
+    }
+
+    @Test
+    fun `an unquoted name after a naming key is dropped with the rest of the message`() {
+        val album = sanitizeErrorMessage("cannot add to album Summer at Anna Kovacs house")
+        assertFalse(album, album.contains("Summer"))
+        assertFalse(album, album.contains("Kovacs"))
+        assertTrue(album, album.contains("cannot add to album"))
+
+        val person = sanitizeErrorMessage("merge failed for person Anna Nagy")
+        assertFalse(person, person.contains("Nagy"))
+
+        val keyed = sanitizeErrorMessage("conflict: name=holiday at the lake, file: beach day")
+        assertFalse(keyed, keyed.contains("holiday"))
+        assertFalse(keyed, keyed.contains("beach"))
+        assertTrue(keyed, keyed.contains("conflict"))
+    }
+
+    @Test
+    fun `a naming key followed by plain words keeps the message readable`() {
+        assertEquals("album not found", sanitizeErrorMessage("album not found"))
+        assertEquals("A file with the same name already exists", sanitizeErrorMessage("A file with the same name already exists"))
+    }
 }

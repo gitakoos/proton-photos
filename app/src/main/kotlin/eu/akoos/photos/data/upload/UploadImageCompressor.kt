@@ -29,6 +29,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import eu.akoos.photos.domain.entity.UploadCompressionTier
+import eu.akoos.photos.domain.entity.compression.CompressionOutcome
+import eu.akoos.photos.domain.entity.compression.CompressionSkipReason
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
 import java.io.File
@@ -50,15 +52,41 @@ private const val TAG = "UploadImageCompressor"
  */
 object UploadImageCompressor {
 
+    /** One photo compression: the smaller [JPEG_MIME] temp (caller-owned), or null and the [reason]. */
+    data class Outcome(
+        val file: File?,
+        val reason: CompressionSkipReason?,
+        val sourceBytes: Long,
+    ) {
+        val outcome: CompressionOutcome
+            get() = when {
+                file != null -> CompressionOutcome.COMPRESSED
+                reason == CompressionSkipReason.ENCODER_ERROR -> CompressionOutcome.FAILED
+                else -> CompressionOutcome.SKIPPED
+            }
+    }
+
     /**
      * Recompress the image at [sourceUri] according to [tier] and return the temp [File], or null
-     * when it can't (or shouldn't) be recompressed:
+     * when it can't (or shouldn't) be recompressed. A thin wrapper over [compress] for callers that
+     * only need the file.
+     */
+    fun compressToTemp(
+        context: Context,
+        sourceUri: String,
+        tier: UploadCompressionTier,
+        stripConfig: MetadataStripConfig = MetadataStripConfig(),
+    ): File? = compress(context, sourceUri, tier, stripConfig).file
+
+    /**
+     * Recompress the image at [sourceUri] according to [tier] and report the [Outcome]. The file is
+     * set only when the result is genuinely smaller:
      *
      *  - Decode failure, OOM, or an unreadable source → null (upload the original).
      *  - A format that a single-frame JPEG would silently damage → null (upload the original):
      *    a GIF or animated WebP (would drop every frame but one) and any image with a real alpha
-     *    channel (flattening to JPEG would lose the transparency). JPEG/HEIC and opaque, non-animated
-     *    PNG/WebP still recompress. These guards run before the expensive decode+encode where they can.
+     *    channel (flattening to JPEG would lose the transparency). HEIC / HEIF uploads as it is.
+     *    JPEG and opaque, non-animated PNG/WebP still recompress. These guards run before the expensive decode+encode where they can.
      *  - The produced file is not strictly smaller than the source → null, so a compression that
      *    would inflate the file (already-optimised JPEG, tiny image) never ships a larger copy.
      *
@@ -77,18 +105,20 @@ object UploadImageCompressor {
      * including one whose container ExifInterface cannot rewrite in place (for example HEIC). The
      * default config strips nothing, keeping the full-metadata behaviour when strip-on-upload is off.
      */
-    fun compressToTemp(
+    fun compress(
         context: Context,
         sourceUri: String,
         tier: UploadCompressionTier,
         stripConfig: MetadataStripConfig = MetadataStripConfig(),
-    ): File? {
-        val parsed = runCatching { Uri.parse(sourceUri) }.getOrNull() ?: return null
+    ): Outcome {
+        val parsed = runCatching { Uri.parse(sourceUri) }.getOrNull()
+            ?: return Outcome(null, CompressionSkipReason.UNREADABLE, 0L)
 
         // Size of the source bytes, to enforce the never-inflate rule below. If it can't be read we
         // treat compression as not worthwhile rather than risk shipping a bigger file.
         val sourceSize = readSourceSize(context, parsed)
-        if (sourceSize <= 0L) return null
+        if (sourceSize <= 0L) return Outcome(null, CompressionSkipReason.UNREADABLE, 0L)
+        fun skip(reason: CompressionSkipReason) = Outcome(null, reason, sourceSize)
 
         var decoded: Bitmap? = null
         var oriented: Bitmap? = null
@@ -101,11 +131,12 @@ object UploadImageCompressor {
             // In bounds-only mode decodeStream returns null by design (it only fills outWidth and
             // outHeight), so the null-guard must be on the stream opening, NOT on the decode result,
             // otherwise the dimensions are never read and every image falls back to the original.
-            val boundsStream = context.contentResolver.openInputStream(parsed) ?: return null
+            val boundsStream = context.contentResolver.openInputStream(parsed)
+                ?: return skip(CompressionSkipReason.UNREADABLE)
             boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
             val srcW = bounds.outWidth
             val srcH = bounds.outHeight
-            if (srcW <= 0 || srcH <= 0) return null
+            if (srcW <= 0 || srcH <= 0) return skip(CompressionSkipReason.UNREADABLE)
 
             // Type-safety guard, cheap checks first. The bounds pass already resolved the source mime;
             // fall back to the content resolver when it's null. GIFs may be animated (a JPEG would keep
@@ -113,13 +144,17 @@ object UploadImageCompressor {
             val mime = bounds.outMimeType?.takeIf { it.isNotBlank() }
                 ?: runCatching { context.contentResolver.getType(parsed) }.getOrNull()
             val mimeLower = mime?.lowercase(Locale.ROOT)
+            if (isHeifFamily(mimeLower.orEmpty())) {
+                Log.d(TAG, "compress skipped, HEIC/HEIF goes up as it is: $sourceUri")
+                return skip(CompressionSkipReason.ALREADY_EFFICIENT)
+            }
             if (mimeLower == "image/gif") {
                 Log.d(TAG, "compress skipped, GIF may be animated: $sourceUri")
-                return null
+                return skip(CompressionSkipReason.ANIMATED)
             }
             if (isAnimatedWebp(context, parsed)) {
                 Log.d(TAG, "compress skipped, animated WebP: $sourceUri")
-                return null
+                return skip(CompressionSkipReason.ANIMATED)
             }
 
             val cap = tier.maxLongEdgePx
@@ -128,7 +163,7 @@ object UploadImageCompressor {
             }
             decoded = context.contentResolver.openInputStream(parsed)?.use {
                 BitmapFactory.decodeStream(it, null, opts)
-            } ?: return null
+            } ?: return skip(CompressionSkipReason.UNREADABLE)
 
             // Transparency guard, reusing the decode just done (no second decode). BitmapFactory sets
             // hasAlpha from the source's alpha channel, so an opaque RGB PNG/WebP decodes hasAlpha=false
@@ -136,7 +171,7 @@ object UploadImageCompressor {
             // JPEG would drop the transparency, so skip and let the caller upload the original.
             if (decoded.hasAlpha()) {
                 Log.d(TAG, "compress skipped, transparent image: $sourceUri")
-                return null
+                return skip(CompressionSkipReason.TRANSPARENT)
             }
 
             // BitmapFactory ignores the EXIF orientation tag; bake it into the pixels so the encoded
@@ -149,13 +184,13 @@ object UploadImageCompressor {
             // the cap. A cap of 0 (or an already-smaller image) keeps the decoded dimensions.
             scaled = if (cap > 0) scaleToLongEdge(oriented, cap) else oriented
 
-            out = File.createTempFile("compressed_", ".jpg", context.cacheDir)
+            out = File.createTempFile("compressed_", ".jpg", eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context))
             val encoded = FileOutputStream(out).use { fos ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, tier.quality, fos)
             }
             if (!encoded) {
                 out.delete()
-                return null
+                return skip(CompressionSkipReason.ENCODER_ERROR)
             }
 
             // Re-inject the original EXIF (capture time, GPS, camera make/model, software, ISO, lens,
@@ -173,17 +208,17 @@ object UploadImageCompressor {
             // it and let the caller upload the original untouched.
             if (out.length() in 1 until sourceSize) {
                 Log.d(TAG, "compressed $sourceSize -> ${out.length()} bytes (q${tier.quality}, cap ${tier.maxLongEdgePx}, ${srcW}x${srcH})")
-                return out
+                return Outcome(file = out, reason = null, sourceBytes = sourceSize)
             }
             Log.d(TAG, "compress skipped, not smaller: src=$sourceSize out=${out.length()} (q${tier.quality}, cap ${tier.maxLongEdgePx}, ${srcW}x${srcH})")
             out.delete()
-            return null
+            return skip(CompressionSkipReason.NOT_SMALLER)
         } catch (e: Throwable) {
             // Catch Throwable so an OutOfMemoryError on a huge bitmap also falls back to the original
             // instead of propagating and failing the upload.
             Log.w(TAG, "Compression failed for $sourceUri; uploading original: ${e.message}")
             out?.delete()
-            return null
+            return skip(CompressionSkipReason.ENCODER_ERROR)
         } finally {
             // Free every intermediate bitmap. scaled may alias oriented (cap == 0), and oriented may
             // alias decoded (NORMAL orientation), so recycle each distinct instance once.
@@ -201,8 +236,9 @@ object UploadImageCompressor {
      *  - [mimeType] is an image whose container CAN embed EXIF location but that ExifInterface cannot
      *    rewrite in place (HEIC / HEIF / AVIF): the in-place strip silently no-ops, so the original
      *    bytes would ship with their GPS / camera EXIF intact, AND
-     *  - [compressWillRun] is false: a running compressor re-encodes a fresh JPEG and rebuilds a gated
-     *    EXIF block itself, so the strip is already enforced and a separate transcode is moot.
+     *  - [compressWillRun] is false, or the source is HEIC / HEIF, which the compressor never
+     *    re-encodes: a running compressor rebuilds a gated EXIF block itself, so the strip is already
+     *    enforced and a separate transcode is moot.
      *
      * Everything else is false: a writable container (JPEG / PNG / WebP) strips in place; a format
      * carrying no EXIF GPS or that a single JPEG frame would damage (GIF / BMP, animated) is excluded
@@ -229,7 +265,10 @@ object UploadImageCompressor {
         return normalized in JPEG_MIMES
     }
 
-    private val JPEG_MIMES = setOf("image/jpeg", "image/jpg")
+    /** The MIME type of every file this compressor (and the strip transcode) writes. */
+    const val JPEG_MIME = "image/jpeg"
+
+    private val JPEG_MIMES = setOf(JPEG_MIME, "image/jpg")
 
     fun needsStripTranscode(
         mimeType: String,
@@ -237,11 +276,19 @@ object UploadImageCompressor {
         compressWillRun: Boolean,
         isMotionPhoto: () -> Boolean = { false },
     ): Boolean {
-        if (!stripOnUpload || compressWillRun) return false
-        val normalized = mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
-        if (normalized !in EXIF_UNWRITABLE_IMAGE_MIMES) return false
+        if (!stripOnUpload) return false
+        if (!isExifUnwritable(mimeType)) return false
+        if (compressWillRun && !isHeifFamily(mimeType)) return false
         return !isMotionPhoto()
     }
+
+    /** HEIC and HEIF: already about as small as a JPEG of the same quality, so they upload as they are. */
+    fun isHeifFamily(mimeType: String): Boolean =
+        mimeType.substringBefore(';').trim().lowercase(Locale.ROOT) in HEIF_MIMES
+
+    /** True for an image container whose EXIF the strip cannot rewrite (the HEIC family and AVIF). */
+    fun isExifUnwritable(mimeType: String): Boolean =
+        mimeType.substringBefore(';').trim().lowercase(Locale.ROOT) in EXIF_UNWRITABLE_IMAGE_MIMES
 
     /**
      * Pure decision: must the image compressor be SKIPPED for this upload because the bytes carry an
@@ -250,16 +297,18 @@ object UploadImageCompressor {
      * second image and with it the HDR rendition. So one is never compressed and its bytes upload as
      * they are, exactly like the motion-photo skip.
      *
-     * [hasGainMap] is queried LAST, after [compressOnUpload] and the image [mimeType], so the header
-     * probe it performs never runs for an upload that would not be compressed anyway. Side-effect-free
+     * [compressHdrPhotos] is the user's opt-in to compress such a photo anyway, flattening its HDR.
+     * [hasGainMap] is queried LAST, after [compressOnUpload], [compressHdrPhotos] and the image
+     * [mimeType], so the header probe it performs never runs for an upload that would not be skipped. Side-effect-free
      * apart from that caller-supplied probe, so a plain JVM test pins it with no Android and no file.
      */
     fun skipsCompressionForGainMap(
         mimeType: String,
         compressOnUpload: Boolean,
+        compressHdrPhotos: Boolean = false,
         hasGainMap: () -> Boolean = { false },
     ): Boolean {
-        if (!compressOnUpload || !isImageMime(mimeType)) return false
+        if (!compressOnUpload || compressHdrPhotos || !isImageMime(mimeType)) return false
         return hasGainMap()
     }
 
@@ -335,7 +384,7 @@ object UploadImageCompressor {
             val orientation = ExifHelper.readOrientation(context, sourceUri)
             oriented = ExifHelper.applyOrientation(decoded, orientation)
 
-            out = File.createTempFile("stripped_", ".jpg", context.cacheDir)
+            out = File.createTempFile("stripped_", ".jpg", eu.akoos.photos.data.localcrypto.VaultFiles.plainStagingDir(context))
             val encoded = FileOutputStream(out).use { fos ->
                 oriented.compress(Bitmap.CompressFormat.JPEG, STRIP_TRANSCODE_JPEG_QUALITY, fos)
             }
@@ -408,10 +457,9 @@ object UploadImageCompressor {
 
     /** Source byte count in O(1) from the asset file descriptor, falling back to a full stream read
      *  only when the descriptor length is unavailable. [AssetFileDescriptor.UNKNOWN_LENGTH] is -1, so
-     *  the > 0L filter drops it (and a zero-length descriptor) into the stream count. Mirrors the same
-     *  helper in [VideoUploadCompressor]. Any read error yields 0 (compression treated as not
-     *  worthwhile). */
-    private fun readSourceSize(context: Context, uri: Uri): Long = runCatching {
+     *  the > 0L filter drops it (and a zero-length descriptor) into the stream count. Also used by the
+     *  video probe. Any read error yields 0 (compression treated as not worthwhile). */
+    internal fun readSourceSize(context: Context, uri: Uri): Long = runCatching {
         context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
             ?.takeIf { it > 0L }
             ?: context.contentResolver.openInputStream(uri)?.use { input ->
@@ -462,11 +510,12 @@ object UploadImageCompressor {
      *  these must transcode a stripped JPEG (see [needsStripTranscode] / [transcodeStrippedJpeg]) rather
      *  than ship the original. Deliberately EXCLUDES writable containers (JPEG / PNG / WebP strip in
      *  place) and formats with no EXIF GPS or that a single JPEG frame would damage (GIF / BMP). */
-    private val EXIF_UNWRITABLE_IMAGE_MIMES = setOf(
+    private val HEIF_MIMES = setOf(
         "image/heic",
         "image/heif",
         "image/heic-sequence",
         "image/heif-sequence",
-        "image/avif",
     )
+
+    private val EXIF_UNWRITABLE_IMAGE_MIMES = HEIF_MIMES + "image/avif"
 }

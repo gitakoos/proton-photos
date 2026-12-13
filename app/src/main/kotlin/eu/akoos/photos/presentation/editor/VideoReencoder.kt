@@ -32,6 +32,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import coil.imageLoader
 import eu.akoos.photos.R
+import eu.akoos.photos.util.VideoLocation
+import eu.akoos.photos.util.VideoLocationMetadata
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -91,6 +93,8 @@ internal class VideoReencoder(private val context: Context) {
         onProgress: (Float) -> Unit,
         /** Cooperative cancellation probe checked per loop iteration; false → release codecs and throw. */
         isActive: () -> Boolean = { true },
+        /** The output's location, with the source's own string when it has one; null writes none. */
+        location: VideoLocation? = null,
     ) {
         var sourcePfd: ParcelFileDescriptor? = null
         var audioPfd: ParcelFileDescriptor? = null
@@ -103,7 +107,7 @@ internal class VideoReencoder(private val context: Context) {
         var outputSurface: OutputSurface? = null
 
         try {
-            sourcePfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+            sourcePfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 ?: error("Could not open source video for reading")
             videoExtractor = MediaExtractor().apply { setDataSource(sourcePfd.fileDescriptor) }
             val videoTrackIdx = selectTrack(videoExtractor, "video/")
@@ -142,7 +146,7 @@ internal class VideoReencoder(private val context: Context) {
                 if (fromFormat > 0) return@run fromFormat
                 runCatching {
                     val mmr = android.media.MediaMetadataRetriever()
-                    mmr.setDataSource(context, sourceUri)
+                    mmr.setDataSource(context, eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri))
                     val totalBr = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)
                         ?.toIntOrNull() ?: 0
                     mmr.release()
@@ -212,6 +216,7 @@ internal class VideoReencoder(private val context: Context) {
             // Rotation via container orientation hint (matches muxTrimmed); GL pixel-rotation double-rotated.
             val outputRotation = ((rotationDegrees % 360) + 360) % 360
             muxer.setOrientationHint(outputRotation)
+            writeMuxerLocation(muxer, location)
 
             videoExtractor.seekTo(trimStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
@@ -271,11 +276,11 @@ internal class VideoReencoder(private val context: Context) {
 
             // Stream-copy extractor (mix path opens its own inside AudioMixer.decodeAudioToPcm).
             if (streamCopyOverlay) {
-                audioPfd = context.contentResolver.openFileDescriptor(audioOverlayUri!!, "r")
+                audioPfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, audioOverlayUri!!), "r")
                     ?: error("Could not open audio overlay for reading")
                 audioExtractor = MediaExtractor().apply { setDataSource(audioPfd.fileDescriptor) }
             } else if (streamCopySource) {
-                val audioPfd2 = context.contentResolver.openFileDescriptor(sourceUri, "r")
+                val audioPfd2 = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 if (audioPfd2 != null) {
                     audioPfd = audioPfd2
                     audioExtractor = MediaExtractor().apply { setDataSource(audioPfd.fileDescriptor) }
@@ -490,6 +495,7 @@ internal class VideoReencoder(private val context: Context) {
             runCatching { sourcePfd?.close() }
             runCatching { audioPfd?.close() }
         }
+        VideoLocationMetadata.carryOver(outputFile, location)
     }
 
     /**
@@ -516,6 +522,8 @@ internal class VideoReencoder(private val context: Context) {
         onProgress: (Float) -> Unit,
         /** Cancellation probe; see [transcode]. */
         isActive: () -> Boolean = { true },
+        /** The output's location, with the source's own string when it has one; null writes none. */
+        location: VideoLocation? = null,
     ) {
         var sourcePfd: ParcelFileDescriptor? = null
         var videoExtractor: MediaExtractor? = null
@@ -523,7 +531,7 @@ internal class VideoReencoder(private val context: Context) {
         var streamCopyAudioExtractor: MediaExtractor? = null
         var muxer: MediaMuxer? = null
         try {
-            sourcePfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+            sourcePfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 ?: error("Could not open source for stream-copy")
             videoExtractor = MediaExtractor().apply { setDataSource(sourcePfd.fileDescriptor) }
             val videoTrackIdx = selectTrack(videoExtractor, "video/")
@@ -534,11 +542,12 @@ internal class VideoReencoder(private val context: Context) {
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outputRotation = ((rotationDegrees % 360) + 360) % 360
             muxer.setOrientationHint(outputRotation)
+            writeMuxerLocation(muxer, location)
             val videoMuxerTrack = muxer.addTrack(videoFormat)
 
             // Audio decision tree — same logic as transcode's audio path.
             val sourceHasAudio = run {
-                val probePfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+                val probePfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 val probe = MediaExtractor()
                 try {
                     probe.setDataSource(probePfd!!.fileDescriptor)
@@ -576,7 +585,7 @@ internal class VideoReencoder(private val context: Context) {
             val mixTargetFormat: Pair<Int, Int>?
 
             if (streamCopySrc) {
-                streamCopyAudioPfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+                streamCopyAudioPfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, sourceUri), "r")
                 streamCopyAudioExtractor = MediaExtractor().apply {
                     setDataSource(streamCopyAudioPfd!!.fileDescriptor)
                 }
@@ -585,7 +594,7 @@ internal class VideoReencoder(private val context: Context) {
                 audioMuxerTrack = muxer.addTrack(streamCopyAudioExtractor.getTrackFormat(idx))
                 mixTargetFormat = null
             } else if (streamCopyOvl) {
-                streamCopyAudioPfd = context.contentResolver.openFileDescriptor(audioOverlayUri!!, "r")
+                streamCopyAudioPfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, audioOverlayUri!!), "r")
                 streamCopyAudioExtractor = MediaExtractor().apply {
                     setDataSource(streamCopyAudioPfd!!.fileDescriptor)
                 }
@@ -606,13 +615,16 @@ internal class VideoReencoder(private val context: Context) {
             muxer.start()
 
             // ── Stream-copy video samples in the trim window ──
+            // The copy starts at the keyframe at or before the in-point: starting later drops that keyframe,
+            // and the muxer then skips every frame up to the next one. The audio follows the same start.
             videoExtractor.seekTo(trimStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val copyStartUs = keyframeStartUs(trimStartUs, videoExtractor.sampleTime)
             val maxBuf = if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))
                 videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceAtLeast(1 shl 20)
             else 4 * 1024 * 1024
             val buf = ByteBuffer.allocate(maxBuf)
             val info = MediaCodec.BufferInfo()
-            val totalUs = (trimEndUs - trimStartUs).coerceAtLeast(1L)
+            val totalUs = (trimEndUs - copyStartUs).coerceAtLeast(1L)
             var lastReported = -1f
             while (true) {
                 if (!isActive()) throw CancellationException("Video stream-copy cancelled")
@@ -621,14 +633,14 @@ internal class VideoReencoder(private val context: Context) {
                 if (read < 0) break
                 val pts = videoExtractor.sampleTime
                 if (pts > trimEndUs) break
-                if (pts >= trimStartUs) {
+                if (pts >= copyStartUs) {
                     info.offset = 0
                     info.size = read
-                    info.presentationTimeUs = (pts - trimStartUs).coerceAtLeast(0L)
+                    info.presentationTimeUs = (pts - copyStartUs).coerceAtLeast(0L)
                     info.flags = extractorFlagsToBufferFlagsLocal(videoExtractor.sampleFlags)
                     muxer.writeSampleData(videoMuxerTrack, buf, info)
                     // Copy is fast but still report progress (capped every 2%) so the bar advances.
-                    val p = ((pts - trimStartUs).toFloat() / totalUs.toFloat()) * 0.6f
+                    val p = ((pts - copyStartUs).toFloat() / totalUs.toFloat()) * 0.6f
                     if (p - lastReported >= 0.02f) {
                         lastReported = p
                         onProgress(p.coerceIn(0f, 0.6f))
@@ -640,15 +652,15 @@ internal class VideoReencoder(private val context: Context) {
             // ── Audio (stream-copy or mix-encode) ──
             // A stream-copied music overlay is cut at the video window so a slice longer than the trim
             // cannot leave an audio-only tail past the last frame.
-            val overlayCopyEndUs = min(audioTrimEndUs, audioTrimStartUs + (trimEndUs - trimStartUs))
+            val overlayCopyEndUs = min(audioTrimEndUs, audioTrimStartUs + (trimEndUs - copyStartUs))
             if (audioMuxerTrack >= 0 && streamCopyAudioExtractor != null) {
                 copyAudioSamples(
                     extractor = streamCopyAudioExtractor,
                     muxer = muxer,
                     muxerTrackIdx = audioMuxerTrack,
-                    startUs = if (streamCopyOvl) audioTrimStartUs else trimStartUs,
+                    startUs = if (streamCopyOvl) audioTrimStartUs else copyStartUs,
                     endUs = if (streamCopyOvl) overlayCopyEndUs else trimEndUs,
-                    timeOriginUs = if (streamCopyOvl) audioTrimStartUs else trimStartUs,
+                    timeOriginUs = if (streamCopyOvl) audioTrimStartUs else copyStartUs,
                     isActive = isActive,
                 )
             } else if (audioMuxerTrack >= 0 && needsAudioEncode && mixTargetFormat != null) {
@@ -657,7 +669,7 @@ internal class VideoReencoder(private val context: Context) {
                     context = context,
                     sourceUri = sourceUri,
                     overlayUri = audioOverlayUri,
-                    sourceTrimStartUs = trimStartUs,
+                    sourceTrimStartUs = copyStartUs,
                     sourceTrimEndUs = trimEndUs,
                     overlayTrimStartUs = audioTrimStartUs,
                     overlayTrimEndUs = audioTrimEndUs,
@@ -688,6 +700,7 @@ internal class VideoReencoder(private val context: Context) {
             runCatching { streamCopyAudioExtractor?.release() }
             runCatching { streamCopyAudioPfd?.close() }
         }
+        VideoLocationMetadata.carryOver(outputFile, location)
     }
 
     /** Local copy of VideoEditorViewModel.extractorFlagsToBufferFlags to avoid cross-class plumbing. */
@@ -748,7 +761,7 @@ internal class VideoReencoder(private val context: Context) {
         var pfd: ParcelFileDescriptor? = null
         val extractor = MediaExtractor()
         return try {
-            pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            pfd = context.contentResolver.openFileDescriptor(eu.akoos.photos.data.localcrypto.VaultFiles.readableUri(context, uri), "r") ?: return null
             extractor.setDataSource(pfd.fileDescriptor)
             val idx = selectTrack(extractor, "audio/") ?: return null
             extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME)
@@ -818,3 +831,22 @@ internal fun audioNeedsReencode(
     (useOverlayAudio && !overlayIsAac) ||
     overlayHasGaps ||
     overlayDelayed
+
+/**
+ * Writes [location]'s latitude and longitude as [muxer]'s location; the platform muxer writes none unless
+ * told to. Must run before the muxer starts. A null location, or one the muxer refuses as out of range,
+ * writes none. The muxer has no altitude, so the source's own string goes in once the file is closed
+ * ([VideoLocationMetadata.carryOver]).
+ */
+internal fun writeMuxerLocation(muxer: MediaMuxer, location: VideoLocation?) {
+    location ?: return
+    runCatching { muxer.setLocation(location.latitude.toFloat(), location.longitude.toFloat()) }
+}
+
+/**
+ * Where a stream copy asked to start at [inPointUs] really begins: [keyframeUs], the sync sample a
+ * SEEK_TO_PREVIOUS_SYNC landed on, when it is a real sample at or before the in-point; the in-point itself
+ * when the seek found none (an extractor at the end reports -1) or one past it.
+ */
+internal fun keyframeStartUs(inPointUs: Long, keyframeUs: Long): Long =
+    if (keyframeUs in 0L..inPointUs) keyframeUs else inPointUs

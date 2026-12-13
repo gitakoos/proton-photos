@@ -32,10 +32,12 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.upload.LocalOverwriteGuard
 import eu.akoos.photos.util.ExifDateFormat
 import eu.akoos.photos.util.ExifHelper
 import eu.akoos.photos.util.MetadataStripConfig
 import eu.akoos.photos.util.Mp4CreationTime
+import eu.akoos.photos.util.PlaceScrubber
 import eu.akoos.photos.util.StripResult
 import eu.akoos.photos.util.isExifWritableImageMime as isExifWritableImageMimeShared
 import eu.akoos.photos.util.mimeFromPath
@@ -53,7 +55,7 @@ private const val TAG = "WriteLocalMetadata"
 /** Video containers built on the ISO base media format, so they carry an mvhd box whose creation time
  *  MediaStore re-derives DATE_TAKEN from. Anything else (Matroska, WebM, AVI) has no such box and keeps
  *  only the MediaStore column. */
-private val MVHD_STAMPABLE_MIMES = setOf("video/mp4", "video/quicktime", "video/3gpp", "video/3gpp2")
+private val MVHD_STAMPABLE_MIMES = setOf("video/mp4", "video/x-m4v", "video/quicktime", "video/3gpp", "video/3gpp2")
 
 /** The outcome of a metadata write against a local (device) photo. */
 sealed interface MetadataWriteResult {
@@ -167,11 +169,49 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
      * behaviour of a container with no mvhd at all.
      */
     private fun stampVideoCaptureDate(uri: String, newDateTakenMs: Long): MetadataWriteResult =
+        eu.akoos.photos.data.localcrypto.VaultFiles.editingInPlace(
+            context,
+            uri,
+            changed = { it is MetadataWriteResult.Success },
+            onError = { MetadataWriteResult.Failed(it.message ?: "video date write failed") },
+        ) { target -> stampVideoCaptureDateAt(target, newDateTakenMs) }
+
+    private fun stampVideoCaptureDateAt(uri: String, newDateTakenMs: Long): MetadataWriteResult =
         try {
             val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "rw")
                 ?: return MetadataWriteResult.Failed("could not open $uri")
-            val stamped = pfd.use { Mp4CreationTime.stamp(it.fileDescriptor, newDateTakenMs) }
-            if (!stamped) Log.w(TAG, "mvhd stamp did not complete for $uri")
+            // A video is rewritten without the guard the photos run behind, so it announces itself, with
+            // the bytes before and after the stamp from one read of the file and its measures from before.
+            val announce = eu.akoos.photos.data.upload.OwnDeviceWrites.listening
+            val beforeStamp = if (announce) {
+                runCatching { eu.akoos.photos.data.repository.DeviceFileStamps.read(context, uri) }.getOrNull()
+            } else {
+                null
+            }
+            val journaledAt = if (announce) eu.akoos.photos.data.upload.OwnWriteJournal(context).started(uri) else 0L
+            val result = pfd.use {
+                Mp4CreationTime.stamp(
+                    it.fileDescriptor,
+                    newDateTakenMs,
+                    read = if (announce) {
+                        {
+                            context.contentResolver.openInputStream(Uri.parse(uri))
+                                ?.let { stream -> eu.akoos.photos.data.localcrypto.LocalCryptoFormat.guardPlain(stream) }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            if (result.stamped) {
+                if (result.before != null && result.after != null) {
+                    eu.akoos.photos.data.upload.OwnDeviceWrites.wrote(
+                        eu.akoos.photos.data.upload.OwnDeviceWrite(uri, result.before, beforeStamp, result.after, journaledAt),
+                    )
+                }
+            } else {
+                Log.w(TAG, "mvhd stamp did not complete for $uri")
+            }
             MetadataWriteResult.Success
         } catch (e: CancellationException) {
             throw e
@@ -192,7 +232,7 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
             // setLatLong sets the coordinate plus its N/S and E/W reference tags, matching
             // ExifHelper.writeGpsLocation; the "rw" descriptor is what a foreign MediaStore file needs
             // (a raw path write is refused under scoped storage) and is where consent is demanded.
-            editExifViaFd(uri) { exif -> exif.setLatLong(latitude, longitude) }
+            editExifViaFd(uri, scrubOldPlace = true) { exif -> exif.setLatLong(latitude, longitude) }
         }
 
     /** Removes the GPS EXIF block. Image-only, mirroring [writeLocation]. Reuses the audited GPS tag
@@ -266,19 +306,38 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
         }
 
     /**
-     * Opens a "rw" descriptor on [uri], runs [mutate] against its [ExifInterface], and saves. Maps a
-     * recoverable [SecurityException] to [MetadataWriteResult.NeedsPermission]; rethrows cancellation
-     * before any other handling so a cancelled write never reports Failed.
+     * Opens a "rw" descriptor on [uri], runs [mutate] against its [ExifInterface], and saves. With
+     * [scrubOldPlace] the copies of the old place outside the EXIF GPS block are blanked too
+     * ([PlaceScrubber]). Maps a recoverable [SecurityException] to [MetadataWriteResult.NeedsPermission];
+     * rethrows cancellation before any other handling so a cancelled write never reports Failed.
      */
-    private fun editExifViaFd(uri: String, mutate: (ExifInterface) -> Unit): MetadataWriteResult =
+    private fun editExifViaFd(
+        uri: String,
+        scrubOldPlace: Boolean = false,
+        mutate: (ExifInterface) -> Unit,
+    ): MetadataWriteResult =
+        eu.akoos.photos.data.localcrypto.VaultFiles.editingInPlace(
+            context,
+            uri,
+            changed = { it is MetadataWriteResult.Success },
+            onError = { MetadataWriteResult.Failed(it.message ?: "exif write failed") },
+        ) { target -> editExifViaFdAt(target, scrubOldPlace, mutate) }
+
+    private fun editExifViaFdAt(uri: String, scrubOldPlace: Boolean, mutate: (ExifInterface) -> Unit): MetadataWriteResult =
         try {
             val parsed = Uri.parse(uri)
-            val pfd = context.contentResolver.openFileDescriptor(parsed, "rw")
-                ?: return MetadataWriteResult.Failed("could not open $uri")
-            pfd.use {
-                val exif = ExifInterface(it.fileDescriptor)
-                mutate(exif)
-                exif.saveAttributes()
+            // The save rewrites the file in place, so it runs behind a backup that is put back when it fails.
+            LocalOverwriteGuard(context).run(uri) {
+                val pfd = context.contentResolver.openFileDescriptor(parsed, "rw")
+                    ?: throw java.io.IOException("could not open $uri")
+                pfd.use {
+                    val exif = ExifInterface(it.fileDescriptor)
+                    mutate(exif)
+                    exif.saveAttributes()
+                    if (scrubOldPlace) {
+                        PlaceScrubber.scrubDescriptor(it.fileDescriptor, removePlace = true, keepMainExifPlace = true)
+                    }
+                }
             }
             MetadataWriteResult.Success
         } catch (e: CancellationException) {
@@ -369,6 +428,13 @@ class WriteLocalPhotoMetadataUseCase @Inject constructor(
          *  [MVHD_STAMPABLE_MIMES]). Case- and parameter-insensitive. Pure. */
         internal fun isMvhdStampableMime(mimeType: String): Boolean =
             normalizeMime(mimeType) in MVHD_STAMPABLE_MIMES
+
+        /** True when a capture date written to a [mimeType] file reaches only the MediaStore column: the
+         *  container has neither an EXIF block ExifInterface can save nor an mvhd to stamp (HEIC, GIF, RAW,
+         *  a Matroska video). A media scan re-derives the column from the file, so such a date holds only
+         *  once the app also records it as a capture-date override. Pure. */
+        internal fun dateLivesOnlyInColumn(mimeType: String): Boolean =
+            !isExifWritableImageMime(mimeType) && !isMvhdStampableMime(mimeType)
 
         private fun normalizeMime(mimeType: String): String =
             mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)

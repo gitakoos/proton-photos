@@ -24,12 +24,17 @@ package eu.akoos.photos.presentation.gallery
 
 
 import eu.akoos.photos.domain.entity.GalleryItem
+import java.time.LocalDate
 
 data class GalleryUiState(
     val isLoading: Boolean = true,
+    /** The list shown is not the whole library yet: the kept screen or a first list, so no count is shown for it. */
+    val isPartialList: Boolean = false,
+    /** The list shown is the screen kept by the last run: for looking at only, never for selecting or acting on. */
+    val isScreenCache: Boolean = false,
     val items: List<GalleryItem> = emptyList(),
     val filteredItems: List<GalleryItem> = emptyList(),
-    /** Month buckets of [filteredItems] ("MMMM yyyy" label → items, encounter order) precomputed
+    /** Month buckets of [filteredItems] ([monthYearFormat] label → items, encounter order) precomputed
      *  off the main thread in the ViewModel. The timeline grid iterates this directly instead of
      *  running SimpleDateFormat per item inside composition on every list re-emission. */
     val monthGroups: List<Pair<String, List<GalleryItem>>> = emptyList(),
@@ -111,6 +116,8 @@ data class GalleryUiState(
     /** Photo keys ([GalleryItem.stableId]) the selected person appears in. [applyFilter] keeps only
      *  feed items in this set while [selectedPersonId] is non-null, composing like the Offline set. */
     val personPhotoKeys: Set<String> = emptySet(),
+    /** The account's labels with their photo counts, most used first, for the label filter. */
+    val labelUsage: List<eu.akoos.photos.data.db.dao.LabelUsage> = emptyList(),
 ) {
     val storageFraction: Float
         get() = if (cloudMaxBytes > 0L)
@@ -120,6 +127,39 @@ data class GalleryUiState(
     val isSelectionMode: Boolean get() = selectedItems.isNotEmpty()
     val selectedCount: Int get() = selectedItems.size
 }
+
+/**
+ * The fast-changing back-up and transfer flags: they move with every uploaded photo, so they live in
+ * their own flow ([GalleryViewModel.progress]) and only the avatar and the progress pill read them,
+ * rather than the whole screen recomposing beside its full-library lists on each tick.
+ */
+data class GalleryProgress(
+    val isSyncing: Boolean = false,
+    val hasActiveUpload: Boolean = false,
+    val hasActiveDownload: Boolean = false,
+    val uploadDoneIdx: Int = 0,
+    val uploadTotalCount: Int = 0,
+)
+
+internal fun GalleryUiState.progress() = GalleryProgress(
+    isSyncing = isSyncing,
+    hasActiveUpload = hasActiveUpload,
+    hasActiveDownload = hasActiveDownload,
+    uploadDoneIdx = uploadDoneIdx,
+    uploadTotalCount = uploadTotalCount,
+)
+
+/** This state with the fields [progress] carries reset, so two states that differ only in back-up
+ *  ticks compare equal. */
+internal fun GalleryUiState.withoutProgress() = copy(
+    isSyncing = false,
+    hasActiveUpload = false,
+    hasActiveDownload = false,
+    uploadDoneIdx = 0,
+    uploadTotalCount = 0,
+    pendingUploadCount = 0,
+    uploadedCount = 0,
+)
 
 sealed class MultiDeleteState {
     data object Idle    : MultiDeleteState()
@@ -147,8 +187,15 @@ sealed class AddToAlbumState {
     data object Idle : AddToAlbumState()
     data object Working : AddToAlbumState()
     /** [cloudAdded] attached to a cloud album; [localMoved] queued to back up then join; [skipped]
-     *  the target couldn't accept. Surfaced as a partial-success snackbar for mixed selections. */
-    data class Done(val cloudAdded: Int, val localMoved: Int, val skipped: Int, val albumName: String) : AddToAlbumState()
+     *  the target couldn't accept; [already] the album held before. Surfaced as a partial-success
+     *  snackbar for mixed selections. */
+    data class Done(
+        val cloudAdded: Int,
+        val localMoved: Int,
+        val skipped: Int,
+        val albumName: String,
+        val already: Int = 0,
+    ) : AddToAlbumState()
     data class Failed(val message: String) : AddToAlbumState()
 }
 
@@ -198,10 +245,24 @@ data class ContentFilter(
     // Inclusive end of a day range within (year, month); when set, [day] is the range start. A single
     // day leaves this null. Only meaningful alongside a month, since a range is swept in one month grid.
     val dayEnd: Int? = null,
-)
+    // An inclusive run of days that may cross a month or a year, as a week does. Search sets it in place
+    // of the year, month and day above, which cannot hold such a run; picking a date there clears it.
+    val dateFrom: LocalDate? = null,
+    val dateTo: LocalDate? = null,
+    // The labels photos must carry, by their folded key ([eu.akoos.photos.util.LabelNormalizer.fold]): any of
+    // them, or every one when [labelsMatchAll] is set. Set them through [withLabels].
+    val labelKeys: Set<String> = emptySet(),
+    val labelsMatchAll: Boolean = false,
+    // Search's file-name pills, as typed: a photo's file name must hold every one, folded as a typed `name:` term.
+    val nameTerms: List<String> = emptyList(),
+) {
+    /** This filter narrowed to [keys]; matching every label only means something with two or more. */
+    fun withLabels(keys: Set<String>, matchAll: Boolean = labelsMatchAll): ContentFilter =
+        copy(labelKeys = keys, labelsMatchAll = matchAll && keys.size >= 2)
+}
 
 enum class MediaType { All, PhotosOnly, VideosOnly }
-enum class SyncStatusFilter { All, LocalOnly, BackedUp, CloudOnly }
+enum class SyncStatusFilter { All, LocalOnly, BackedUp, CloudOnly, Offline }
 
 enum class TimelineGrouping { None, Day, Month, Year }
 
@@ -234,13 +295,14 @@ data class FaceBox(
 
 /**
  * Adapt a domain [eu.akoos.photos.domain.model.PersonSummary] to the UI [PersonUi], dropping a person
- * with no resolvable cover (so a tile never renders blank). Shared by every surface that lists people.
+ * with no resolvable cover (so a tile never renders blank). A reserved hidden-group name reads as no name.
+ * Shared by every surface that lists people.
  */
 fun eu.akoos.photos.domain.model.PersonSummary.toPersonUi(): PersonUi? {
     val cover = coverPhotoKey ?: return null
     return PersonUi(
         personId = personId,
-        displayName = displayName,
+        displayName = eu.akoos.photos.domain.usecase.HiddenPersonToken.visibleName(displayName),
         coverPhotoKey = cover,
         faceBox = faceBox?.let { FaceBox(it.left, it.top, it.right, it.bottom) },
         faceCount = faceCount,

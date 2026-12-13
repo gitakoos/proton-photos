@@ -27,11 +27,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.db.dao.FaceCurationTimeDao
+import eu.akoos.photos.data.face.FaceCurationLog
+import eu.akoos.photos.data.face.FaceEditCounter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.proton.core.accountmanager.domain.AccountManager
 import eu.akoos.photos.data.db.dao.FaceDao
@@ -41,6 +46,7 @@ import eu.akoos.photos.data.face.FaceIndexingScheduler
 import eu.akoos.photos.data.preferences.SettingsKeys
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.presentation.gallery.FaceBox
+import eu.akoos.photos.presentation.gallery.PersonUi
 import javax.inject.Inject
 
 /** One excluded face reduced to what a tile needs: which face, its photo, and the box to crop to. */
@@ -67,8 +73,8 @@ data class FaceExclusionsUiState(
 }
 
 /**
- * Backs [eu.akoos.photos.presentation.people.FaceExclusionsScreen]: the two kinds of face-recognition
- * exclusion the user can undo. A "Not this person" removal recorded a `not_person` row against the
+ * Backs [eu.akoos.photos.presentation.people.FaceExclusionsScreen]: the kinds of face-recognition
+ * exclusion the user can undo (plus the hidden people, shown again here). A "Not this person" removal recorded a `not_person` row against the
  * person's name; a "Not a person" dismissal set `rejected` on a cluster's faces. Both are listed here
  * with a face crop, and each undo reverses the underlying DB state so the face is re-evaluated on the
  * next clustering pass. Read once and re-read after an undo; gated like the People surfaces, so with the
@@ -79,12 +85,24 @@ class FaceExclusionsViewModel @Inject constructor(
     private val accountManager: AccountManager,
     private val faceDao: FaceDao,
     private val notPersonDao: NotPersonDao,
+    private val faceCurationTimeDao: FaceCurationTimeDao,
     private val faceIndexingScheduler: FaceIndexingScheduler,
+    private val faceEdits: FaceEditCounter,
+    private val hiddenPeopleSource: HiddenPeople,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FaceExclusionsUiState())
     val uiState: StateFlow<FaceExclusionsUiState> = _uiState.asStateFlow()
+
+    /** The people the user hid, live; null until the first read, so the screen is not called empty meanwhile. */
+    val hiddenPeople: StateFlow<List<PersonUi>?> = hiddenPeopleSource.observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    /** Show a hidden person again; the list follows on its own. */
+    fun showPerson(personId: Long) {
+        viewModelScope.launch(Dispatchers.IO) { hiddenPeopleSource.show(personId) }
+    }
 
     /** Read both kinds of exclusion. A no-op (empty, not loading) with face recognition off, matching
      *  how the People screen gates on the same two switches. */
@@ -119,7 +137,11 @@ class FaceExclusionsViewModel @Inject constructor(
     fun undoNotThisPerson(name: String, faceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()
-            notPersonDao.deleteMark(userId?.id ?: PhotoLocationEntity.LOCAL_USER, name, faceId)
+            val account = userId?.id ?: PhotoLocationEntity.LOCAL_USER
+            faceEdits.edit {
+                notPersonDao.deleteMark(account, name, faceId)
+                FaceCurationLog.notPerson(faceCurationTimeDao, account, name, listOf(faceId), removed = true, System.currentTimeMillis())
+            }
             faceIndexingScheduler.requestIndex(userId)
             load()
         }
@@ -130,7 +152,7 @@ class FaceExclusionsViewModel @Inject constructor(
     fun undoIgnored(faceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val userId = accountManager.getPrimaryUserId().first()
-            faceDao.unrejectFace(faceId)
+            faceEdits.edit { faceDao.unrejectFace(faceId) }
             faceIndexingScheduler.requestIndex(userId)
             load()
         }

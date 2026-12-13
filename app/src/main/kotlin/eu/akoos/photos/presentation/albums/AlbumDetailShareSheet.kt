@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -47,12 +48,12 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -76,6 +77,7 @@ import eu.akoos.photos.R
 import eu.akoos.photos.domain.entity.ShareExternalInvitation
 import eu.akoos.photos.domain.entity.ShareInvitation
 import eu.akoos.photos.domain.entity.ShareMember
+import eu.akoos.photos.presentation.common.AppModalSheet
 import eu.akoos.photos.presentation.common.ShimmerBox
 import eu.akoos.photos.presentation.common.ShimmerTextLine
 import eu.akoos.photos.presentation.theme.Accent
@@ -87,6 +89,8 @@ import eu.akoos.photos.presentation.theme.FgPrimary
 import eu.akoos.photos.presentation.theme.Line2
 import eu.akoos.photos.presentation.theme.PillBg
 import eu.akoos.photos.presentation.theme.PillBorder
+import eu.akoos.photos.presentation.viewer.ShareE2eLine
+import eu.akoos.photos.presentation.viewer.ShareItemIcon
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -142,7 +146,7 @@ internal fun ShareAlbumSheet(
         members.isNotEmpty() || invitations.isNotEmpty() || externalInvitations.isNotEmpty()
     val hasPendingInvites = pendingEmails.isNotEmpty()
 
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = { resetInputs(); onDismiss() },
         sheetState = sheetState,
         containerColor = appColors.sheetBg,
@@ -162,6 +166,8 @@ internal fun ShareAlbumSheet(
                     .padding(bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                ShareItemIcon(Icons.Default.PhotoAlbum)
+                Spacer(Modifier.width(12.dp))
                 Text(
                     stringResource(R.string.share_sheet_title, albumName),
                     color = FgPrimary,
@@ -570,6 +576,16 @@ internal fun ShareAlbumSheet(
             }
 
             // No public-link card: Drive rejects public URLs on album shares (code 2511); album sharing is invite-only.
+            Spacer(Modifier.height(16.dp))
+            Text(
+                stringResource(R.string.share_album_invite_only),
+                color = FgDim, fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PillBg, RoundedCornerShape(12.dp))
+                    .border(0.5.dp, PillBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            )
 
             // Footer — "Stop sharing" revokes all member access.
             if (hasActiveShares) {
@@ -592,6 +608,7 @@ internal fun ShareAlbumSheet(
                 }
             }
 
+            ShareE2eLine(modifier = Modifier.padding(top = 12.dp))
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -807,7 +824,7 @@ internal fun SharedWithMeInfoSheet(
     sharedByEmail: String,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
+    AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = AppColors.current.sheetBg,

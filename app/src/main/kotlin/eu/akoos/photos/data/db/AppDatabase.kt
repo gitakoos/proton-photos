@@ -28,6 +28,15 @@ package eu.akoos.photos.data.db
 
 import androidx.room.Database
 import androidx.room.TypeConverters
+import eu.akoos.photos.data.db.dao.FaceCurationTimeDao
+import eu.akoos.photos.data.db.dao.LocalExifCheckDao
+import eu.akoos.photos.data.db.dao.AlbumOrderDao
+import eu.akoos.photos.data.db.dao.PendingCloudCompressDao
+import eu.akoos.photos.data.db.entity.FaceCurationTimeEntity
+import eu.akoos.photos.data.db.entity.LocalExifCheckEntity
+import eu.akoos.photos.data.db.entity.AlbumOrderStateEntity
+import eu.akoos.photos.data.db.entity.AlbumPhotoOrderEntity
+import eu.akoos.photos.data.db.entity.PendingCloudCompressEntity
 import me.proton.core.account.data.db.AccountConverters
 import me.proton.core.account.data.db.AccountDatabase
 import me.proton.core.account.data.db.AccountDao
@@ -117,6 +126,7 @@ import eu.akoos.photos.data.db.dao.DayMetaDao
 import eu.akoos.photos.data.db.dao.FaceDao
 import eu.akoos.photos.data.db.dao.FaceScanDao
 import eu.akoos.photos.data.db.dao.ImageEmbeddingDao
+import eu.akoos.photos.data.db.dao.PhotoTextDao
 import eu.akoos.photos.data.db.dao.ImportAlbumMemberDao
 import eu.akoos.photos.data.db.dao.ImportHistoryDao
 import eu.akoos.photos.data.db.dao.ImportStagedDao
@@ -129,6 +139,10 @@ import eu.akoos.photos.data.db.dao.PersonCoverDao
 import eu.akoos.photos.data.db.dao.PersonDao
 import eu.akoos.photos.data.db.dao.PendingMetadataEditDao
 import eu.akoos.photos.data.db.dao.PersonManualPhotoDao
+import eu.akoos.photos.data.db.dao.PersonHiddenDao
+import eu.akoos.photos.data.db.dao.PersonNameDao
+import eu.akoos.photos.data.db.dao.PhotoLabelDao
+import eu.akoos.photos.data.db.dao.DriveCopyAppliedDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.PhotoLocationDao
 import eu.akoos.photos.data.db.dao.SyncStateDao
@@ -140,6 +154,7 @@ import eu.akoos.photos.data.db.entity.DayMetaEntity
 import eu.akoos.photos.data.db.entity.FaceEntity
 import eu.akoos.photos.data.db.entity.FaceScanEntity
 import eu.akoos.photos.data.db.entity.ImageEmbeddingEntity
+import eu.akoos.photos.data.db.entity.PhotoTextEntity
 import eu.akoos.photos.data.db.entity.ImportAlbumMemberEntity
 import eu.akoos.photos.data.db.entity.ImportHistoryEntity
 import eu.akoos.photos.data.db.entity.ImportStagedEntity
@@ -152,6 +167,14 @@ import eu.akoos.photos.data.db.entity.NotPersonEntity
 import eu.akoos.photos.data.db.entity.PersonCoverEntity
 import eu.akoos.photos.data.db.entity.PersonEntity
 import eu.akoos.photos.data.db.entity.PersonManualPhotoEntity
+import eu.akoos.photos.data.db.entity.PersonNameChangeEntity
+import eu.akoos.photos.data.db.entity.PersonHiddenEntity
+import eu.akoos.photos.data.db.entity.PersonNameStateEntity
+import eu.akoos.photos.data.db.entity.PhotoLabelEntity
+import eu.akoos.photos.data.db.entity.PhotoLabelNameEntity
+import eu.akoos.photos.data.db.entity.PhotoLabelStateEntity
+import eu.akoos.photos.data.db.entity.PhotoLabelDeletedEntity
+import eu.akoos.photos.data.db.entity.DriveCopyAppliedEntity
 import eu.akoos.photos.data.db.entity.PhotoListingEntity
 import eu.akoos.photos.data.db.entity.PhotoLocationEntity
 import eu.akoos.photos.data.db.entity.SyncStateEntity
@@ -181,6 +204,7 @@ import eu.akoos.photos.data.db.entity.UploadAlbumTargetEntity
         PerceptualHashEntity::class,
         UploadAlbumTargetEntity::class,
         PendingMetadataEditEntity::class,
+        PendingCloudCompressEntity::class,
         ImportStagedEntity::class,
         ImportHistoryEntity::class,
         ImportUploadedEntity::class,
@@ -194,6 +218,19 @@ import eu.akoos.photos.data.db.entity.UploadAlbumTargetEntity
         PersonCoverEntity::class,
         ClusterSummaryEntity::class,
         ImageEmbeddingEntity::class,
+        PhotoTextEntity::class,
+        PhotoLabelEntity::class,
+        PhotoLabelNameEntity::class,
+        PhotoLabelStateEntity::class,
+        PhotoLabelDeletedEntity::class,
+        DriveCopyAppliedEntity::class,
+        PersonNameStateEntity::class,
+        PersonHiddenEntity::class,
+        PersonNameChangeEntity::class,
+        FaceCurationTimeEntity::class,
+        LocalExifCheckEntity::class,
+        AlbumPhotoOrderEntity::class,
+        AlbumOrderStateEntity::class,
         // Account
         AccountEntity::class,
         AccountMetadataEntity::class,
@@ -233,7 +270,7 @@ import eu.akoos.photos.data.db.entity.UploadAlbumTargetEntity
         // Telemetry
         TelemetryEventEntity::class,
     ],
-    version = 41,
+    version = 63,
     exportSchema = true,
 )
 abstract class AppDatabase : BaseDatabase(),
@@ -263,6 +300,7 @@ abstract class AppDatabase : BaseDatabase(),
     abstract fun perceptualHashDao(): PerceptualHashDao
     abstract fun uploadAlbumTargetDao(): UploadAlbumTargetDao
     abstract fun pendingMetadataEditDao(): PendingMetadataEditDao
+    abstract fun pendingCloudCompressDao(): PendingCloudCompressDao
     abstract fun importStagedDao(): ImportStagedDao
     abstract fun importHistoryDao(): ImportHistoryDao
     abstract fun importUploadedDao(): ImportUploadedDao
@@ -276,6 +314,14 @@ abstract class AppDatabase : BaseDatabase(),
     abstract fun personCoverDao(): PersonCoverDao
     abstract fun clusterSummaryDao(): ClusterSummaryDao
     abstract fun imageEmbeddingDao(): ImageEmbeddingDao
+    abstract fun photoTextDao(): PhotoTextDao
+    abstract fun photoLabelDao(): PhotoLabelDao
+    abstract fun driveCopyAppliedDao(): DriveCopyAppliedDao
+    abstract fun personNameDao(): PersonNameDao
+    abstract fun personHiddenDao(): PersonHiddenDao
+    abstract fun faceCurationTimeDao(): FaceCurationTimeDao
+    abstract fun localExifCheckDao(): LocalExifCheckDao
+    abstract fun albumOrderDao(): AlbumOrderDao
 
     abstract override fun accountDao(): AccountDao
     abstract override fun sessionDao(): SessionDao

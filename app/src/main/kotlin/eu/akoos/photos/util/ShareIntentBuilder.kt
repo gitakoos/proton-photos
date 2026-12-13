@@ -23,10 +23,12 @@
 package eu.akoos.photos.util
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import eu.akoos.photos.domain.entity.GalleryItem
+import eu.akoos.photos.presentation.share.ShareBackupActivity
 
 /**
  * Builds the ACTION_SEND / ACTION_SEND_MULTIPLE intents that hand decrypted media to other
@@ -107,4 +109,27 @@ object ShareIntentBuilder {
             }
         }
     }
+
+    /**
+     * The share sheet for [target], without the app's own "Back up to Drive": a photo shared from
+     * inside the app is backed up from its own Back up action.
+     */
+    fun chooser(context: Context, target: Intent, title: CharSequence): Intent =
+        Intent.createChooser(target, title).putExtra(
+            Intent.EXTRA_EXCLUDE_COMPONENTS,
+            arrayOf(ComponentName(context, ShareBackupActivity::class.java)),
+        )
+
+    /**
+     * The "Set as" intent galleries send: ACTION_ATTACH_DATA on the photo's uri, which the system's
+     * wallpaper setter and the contacts app answer. The `mimeType` extra is the one those receivers
+     * read when the uri's own type is not enough. [Intent.createChooser] carries the data uri and the
+     * read grant over to the app picked.
+     */
+    fun buildSetAsIntent(uri: Uri, mime: String): Intent =
+        Intent(Intent.ACTION_ATTACH_DATA).apply {
+            setDataAndType(uri, mime)
+            putExtra("mimeType", mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
 }

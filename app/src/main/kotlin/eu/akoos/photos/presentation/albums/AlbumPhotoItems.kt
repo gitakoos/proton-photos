@@ -22,16 +22,18 @@
 
 package eu.akoos.photos.presentation.albums
 
+import eu.akoos.photos.data.albumorder.AlbumOrderSnapshot
 import eu.akoos.photos.domain.entity.CloudPhoto
 import eu.akoos.photos.domain.entity.GalleryItem
 import eu.akoos.photos.domain.entity.LocalMediaItem
+import eu.akoos.photos.domain.usecase.PhotoArrangement
 import eu.akoos.photos.presentation.common.PhotoSortOrder
 
 /**
  * The direction an album — or a device folder, which offers the same choice — lists its photos in
  * (#85).
  *
- * Both values sort on the same effective capture time, so the month headers, the scrubber and the
+ * Both values sort on the same effective capture time, so the date headers, the scrubber and the
  * viewer-return index maths read one order and need no direction of their own.
  *
  * Persisted as an ordinal in [eu.akoos.photos.data.preferences.SettingsKeys.ALBUM_PHOTO_SORT_MODE]
@@ -43,7 +45,18 @@ enum class AlbumPhotoSortMode {
     NewestFirst,
 
     /** Oldest photo first. */
-    OldestFirst;
+    OldestFirst,
+
+    /** The order the user arranged by hand, photos added since at the end. */
+    Custom;
+
+    /** The word the album-order file carries for this mode. */
+    val word: String
+        get() = when (this) {
+            NewestFirst -> AlbumOrderSnapshot.MODE_NEWEST
+            OldestFirst -> AlbumOrderSnapshot.MODE_OLDEST
+            Custom -> AlbumOrderSnapshot.MODE_CUSTOM
+        }
 
     companion object {
         /** What an album has always opened on, so an install that never picks a direction sees no
@@ -53,12 +66,65 @@ enum class AlbumPhotoSortMode {
         /** Read back a persisted ordinal, tolerating an absent or out-of-range value. */
         fun fromOrdinal(ordinal: Int?): AlbumPhotoSortMode =
             ordinal?.let { entries.getOrNull(it) } ?: Default
+
+        /** The mode an album-order word names, or null for none or an unknown one. */
+        fun fromWord(word: String?): AlbumPhotoSortMode? = entries.firstOrNull { it.word == word }
     }
 }
 
 /**
+ * The span of capture dates each header inside an album gathers, a choice a device folder offers
+ * too.
+ *
+ * Only the headers change. The photos keep their [AlbumPhotoSortMode] order, which runs on the same
+ * capture time the headers are read from, so each section stays one run in either direction.
+ *
+ * Persisted as an ordinal in [eu.akoos.photos.data.preferences.SettingsKeys.ALBUM_PHOTO_GROUPING]
+ * and, for a folder, [eu.akoos.photos.data.preferences.SettingsKeys.DEVICE_FOLDER_PHOTO_GROUPING],
+ * the same way [AlbumPhotoSortMode] is stored, so these values must keep their positions.
+ */
+enum class AlbumPhotoGrouping {
+    /** One header per calendar month. */
+    Month,
+
+    /** One header per day. */
+    Day,
+
+    /** One header per year. */
+    Year;
+
+    companion object {
+        /** The headers albums and folders have always shown, so an install that never picks a
+         *  grouping sees no change. */
+        val Default = Month
+
+        /** Read back a persisted ordinal, tolerating an absent or out-of-range value. */
+        fun fromOrdinal(ordinal: Int?): AlbumPhotoGrouping =
+            ordinal?.let { entries.getOrNull(it) } ?: Default
+    }
+}
+
+/**
+ * The steps a pinch on an album or device-folder grid moves its headers through, widest span first
+ * as on the timeline: spreading the fingers steps towards [AlbumPhotoGrouping.Day], pinching them
+ * together towards [AlbumPhotoGrouping.Year].
+ *
+ * Its own list, because the enum order is the persisted one and does not run from wide to fine.
+ */
+object AlbumGroupingLadder {
+
+    val levels: List<AlbumPhotoGrouping> =
+        listOf(AlbumPhotoGrouping.Year, AlbumPhotoGrouping.Month, AlbumPhotoGrouping.Day)
+
+    fun levelOf(grouping: AlbumPhotoGrouping): Int = levels.indexOf(grouping)
+
+    /** The grouping at [level], a step past either end staying on that end. */
+    fun atLevel(level: Int): AlbumPhotoGrouping = levels[level.coerceIn(0, levels.lastIndex)]
+}
+
+/**
  * Turns an album member into the same [GalleryItem] every other surface builds for that photo, so the
- * album's month headers, order, scrubber, scroll pill and viewer read one capture time and one set of
+ * album's date headers, order, scrubber, scroll pill and viewer read one capture time and one set of
  * file facts rather than the raw Drive values.
  *
  * An album row is a bare [CloudPhoto]. [twin] is its device file as the merged library paired it,
@@ -98,13 +164,20 @@ object AlbumPhotoItems {
      * A member whose Drive captureTime is sub-floor sorts on its twin's date and lands where the
      * timeline already puts it, instead of sinking to the tail. The key map is built once here so a
      * member's twin costs one hash lookup rather than a fresh resolve.
+     *
+     * [AlbumPhotoSortMode.Custom] follows [arrangement] instead, the photos it does not place at the
+     * end by their Drive capture time, so every device draws the same order without a twin.
      */
     fun ordered(
         photos: List<CloudPhoto>,
         twins: Map<String, LocalMediaItem>,
         mode: AlbumPhotoSortMode = AlbumPhotoSortMode.Default,
+        arrangement: List<String> = emptyList(),
     ): List<CloudPhoto> {
         if (photos.size < 2) return photos
+        if (mode == AlbumPhotoSortMode.Custom) {
+            return PhotoArrangement.ordered(photos, arrangement, idOf = { it.linkId }, timeOf = { it.captureTimeMs })
+        }
         val keys = HashMap<String, Long>(photos.size)
         for (photo in photos) keys[photo.linkId] = captureTimeMs(photo, twins[photo.linkId])
         return PhotoSortOrder.ordered(

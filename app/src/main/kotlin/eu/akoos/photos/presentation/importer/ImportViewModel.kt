@@ -27,6 +27,7 @@ package eu.akoos.photos.presentation.importer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
@@ -42,12 +43,16 @@ import eu.akoos.photos.data.db.entity.ImportHistoryEntity
 import eu.akoos.photos.data.db.entity.ImportStagedEntity
 import eu.akoos.photos.data.db.entity.ImportUploadedEntity
 import eu.akoos.photos.domain.entity.CloudPhoto
+import eu.akoos.photos.data.importer.ImportScanCache
 import eu.akoos.photos.domain.importer.ImportAlbumMode
+import eu.akoos.photos.domain.importer.ImportFailureKind
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
+import eu.akoos.photos.domain.usecase.StagePhase
 import eu.akoos.photos.domain.usecase.UndoImportUseCase
 import eu.akoos.photos.domain.usecase.UndoResult
 import eu.akoos.photos.worker.ImportWorker
 import eu.akoos.photos.worker.StageImportWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,14 +76,25 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
+private const val TAG = "ImportViewModel"
+
 /** What the import screen shows, derived from the stage worker's live [WorkInfo] and the staged rows. */
 sealed interface ImportUiState {
     /** No import picked and nothing pending review: the screen offers the picker. */
     data object Idle : ImportUiState
 
     /** The picked zip is being staged into the review queue. [total] is 0 until the zip scan has
-     *  counted its media entries, so the screen shows an indeterminate bar in that window. */
-    data class Staging(val done: Int, val total: Int) : ImportUiState
+     *  counted its media entries, so the screen shows an indeterminate bar in that window. [phase] says
+     *  whether the archive is being read for the first time, caught up to where an earlier attempt
+     *  stopped, or staged, and [bytesDone] of [bytesTotal] (0 when unknown) is how far into the file
+     *  the read is. */
+    data class Staging(
+        val done: Int,
+        val total: Int,
+        val phase: StagePhase? = null,
+        val bytesDone: Long = 0L,
+        val bytesTotal: Long = 0L,
+    ) : ImportUiState
 
     /** The zip has staged rows waiting for review. [rows] is the whole set (excluded entries kept in
      *  the list so they can be brought back), [includedCount] is how many would upload on confirm. */
@@ -86,6 +102,9 @@ sealed interface ImportUiState {
         val zipId: String,
         val rows: List<ImportStagedEntity>,
         val includedCount: Int,
+        val incomplete: ImportFailureKind? = null,
+        val unreadable: Int = 0,
+        val cutShort: Boolean = false,
     ) : ImportUiState
 
     /** The confirmed set is uploading. Driven by the upload worker's live progress; the shape mirrors
@@ -108,8 +127,13 @@ sealed interface ImportUiState {
         val runId: String,
     ) : ImportUiState
 
-    /** Staging ended in an error; the screen offers to pick a zip again. */
-    data object Failed : ImportUiState
+    /** Staging or the upload ended in an error of the given [kind]; the screen says what went wrong and
+     *  offers to pick the zip again. */
+    data class Failed(val kind: ImportFailureKind = ImportFailureKind.OTHER) : ImportUiState
+
+    /** The source was read to its end and held no photo or video the app takes; the screen says so and
+     *  offers to pick another. */
+    data object NothingFound : ImportUiState
 }
 
 /**
@@ -133,7 +157,7 @@ data class ImportDetailData(
 )
 
 /**
- * Drives the Google Takeout / Ente import screen. Picking a zip takes a persistable read grant on it
+ * Drives the Google Takeout / Ente import screen. Picking a zip or folder takes a persistable read grant on it
  * (so the stage worker can reopen it after a process death), enqueues [StageImportWorker], and observes
  * both that unique work's [WorkInfo] and the rows it stages, mapping the pair into [ImportUiState].
  *
@@ -221,8 +245,8 @@ class ImportViewModel @Inject constructor(
     private var observeJob: Job? = null
 
     // The album-reconstruction choice for the run under review, carried into the upload worker on
-    // confirm. Reset to NONE whenever a fresh run starts so a previous run's choice never leaks in.
-    val albumMode = MutableStateFlow(ImportAlbumMode.NONE)
+    // confirm. Back to the default whenever a fresh run starts so a previous run's choice never leaks in.
+    val albumMode = MutableStateFlow(ImportAlbumMode.DEFAULT)
 
     /** Sets which of the three album modes the confirmed run uploads under. */
     fun setAlbumMode(mode: ImportAlbumMode) {
@@ -363,7 +387,7 @@ class ImportViewModel @Inject constructor(
         observeJob = null
         currentZipId.value = null
         activeRunId = null
-        albumMode.value = ImportAlbumMode.NONE
+        albumMode.value = ImportAlbumMode.DEFAULT
         _detailRunId.value = null
         _undoResult.value = null
         _undoInFlight.value = false
@@ -371,13 +395,14 @@ class ImportViewModel @Inject constructor(
     }
 
     /**
-     * Called with the zip the picker returned. Persists the read grant, enqueues the staging pass
-     * (unique on the uri with KEEP, so a re-pick of a still-staging zip attaches to the live run rather
-     * than a second one), and starts observing its progress and staged rows.
+     * Called with the zip or folder a picker returned. Persists the read grant, enqueues the staging
+     * pass (unique on the uri with KEEP, so a re-pick of a source still staging attaches to the live run
+     * rather than a second one), and starts observing its progress and staged rows.
      */
-    fun onZipPicked(uri: Uri) {
+    fun onSourcePicked(uri: Uri) {
         val zipUri = uri.toString()
-        // Persist read access so a stage restart after a process kill can reopen the same zip.
+        // Persist read access so a restart after a process kill can reopen the same zip or folder; a
+        // folder's grant covers every file under it.
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -391,9 +416,9 @@ class ImportViewModel @Inject constructor(
         // Optimistic scanning state so the picker button does not flash back before the worker's first
         // progress publish lands.
         _uiState.value = ImportUiState.Staging(done = 0, total = 0)
-        // A fresh pick is a new import: drop the default album mode and any prior run id so a later confirm
-        // mints its own rather than reusing a finished run's.
-        albumMode.value = ImportAlbumMode.NONE
+        // A fresh pick is a new import: back to the default album mode, and drop any prior run id so a later
+        // confirm mints its own rather than reusing a finished run's.
+        albumMode.value = ImportAlbumMode.DEFAULT
         activeRunId = null
         StageImportWorker.enqueue(context, zipUri)
         observe(zipUri)
@@ -408,7 +433,15 @@ class ImportViewModel @Inject constructor(
     private fun setExcluded(entryNames: List<String>, excluded: Boolean) {
         if (entryNames.isEmpty()) return
         val zipId = currentZipId.value ?: return
-        viewModelScope.launch { importStagedDao.setExcluded(zipId, entryNames, excluded) }
+        viewModelScope.launch {
+            try {
+                importStagedDao.setExcluded(zipId, entryNames, excluded)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "setExcluded failed for ${entryNames.size} entries: ${e.message}")
+            }
+        }
     }
 
     /**
@@ -420,13 +453,14 @@ class ImportViewModel @Inject constructor(
         observeJob?.cancel()
         currentZipId.value = null
         activeRunId = null
-        albumMode.value = ImportAlbumMode.NONE
+        albumMode.value = ImportAlbumMode.DEFAULT
         _uiState.value = ImportUiState.Idle
         viewModelScope.launch(Dispatchers.IO) {
             importStagedDao.thumbPaths(zipId).forEach { path ->
                 path?.let { runCatching { File(it).delete() } }
             }
             importStagedDao.clearForZip(zipId)
+            ImportScanCache(File(context.cacheDir, ImportScanCache.DIR_NAME)).delete(zipId)
         }
     }
 
@@ -548,7 +582,7 @@ class ImportViewModel @Inject constructor(
                             runId = out.getString(ImportWorker.KEY_RESULT_RUN_ID) ?: "",
                         )
                     }
-                WorkInfo.State.FAILED -> return ImportUiState.Failed
+                WorkInfo.State.FAILED -> return ImportUiState.Failed(failureKindOf(terminalUpload.outputData))
                 // The active states returned above; a cancelled upload falls through so the still-pending
                 // rows can be reviewed and confirmed again.
                 else -> Unit
@@ -562,14 +596,53 @@ class ImportViewModel @Inject constructor(
             return ImportUiState.Staging(
                 done = p.getInt(StageImportWorker.KEY_DONE, 0),
                 total = p.getInt(StageImportWorker.KEY_TOTAL, 0),
+                phase = p.getString(StageImportWorker.KEY_PHASE)
+                    ?.let { name -> StagePhase.entries.firstOrNull { it.name == name } },
+                bytesDone = p.getLong(StageImportWorker.KEY_BYTES_DONE, 0L),
+                bytesTotal = p.getLong(StageImportWorker.KEY_BYTES_TOTAL, 0L),
             )
         }
-        if (rows.isNotEmpty()) return ImportUiState.Review(zipId, rows, included)
-        return when (stageInfos.lastOrNull()?.state) {
-            WorkInfo.State.FAILED -> ImportUiState.Failed
-            WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED -> ImportUiState.Idle
+        val lastStage = stageInfos.lastOrNull()
+        if (rows.isNotEmpty()) {
+            // A stage that did not read the whole archive still leaves what it staged to review; the
+            // review says it is partial and why, so a short list is not mistaken for the whole export. A zip
+            // that is itself cut short has nothing more to give on a second pick, so it says that instead.
+            val succeeded = lastStage?.takeIf { it.state == WorkInfo.State.SUCCEEDED }?.outputData
+            val cutShort = succeeded?.getBoolean(StageImportWorker.KEY_RESULT_CUT_SHORT, false) == true
+            val incomplete = when {
+                lastStage?.state == WorkInfo.State.FAILED -> failureKindOf(lastStage?.outputData)
+                cutShort -> null
+                succeeded?.getBoolean(StageImportWorker.KEY_RESULT_ENDED_EARLY, false) == true ->
+                    ImportFailureKind.ARCHIVE_DAMAGED
+                else -> null
+            }
+            val unreadable = succeeded?.getInt(StageImportWorker.KEY_RESULT_UNREADABLE, 0) ?: 0
+            return ImportUiState.Review(zipId, rows, included, incomplete, unreadable, cutShort)
+        }
+        return when (lastStage?.state) {
+            WorkInfo.State.FAILED -> ImportUiState.Failed(failureKindOf(lastStage?.outputData))
+            WorkInfo.State.SUCCEEDED ->
+                if (stagedNothing(lastStage?.outputData)) ImportUiState.NothingFound else ImportUiState.Idle
+            WorkInfo.State.CANCELLED -> ImportUiState.Idle
             // No work visible yet: hold the optimistic scanning state from a fresh pick, else idle.
             else -> if (fallback is ImportUiState.Staging) fallback else ImportUiState.Idle
         }
     }
+
+    /** The failure kind a worker recorded on its failed result, or [ImportFailureKind.OTHER] when it did
+     *  not record one (a failure from before the kind was reported). */
+    private fun failureKindOf(data: androidx.work.Data?): ImportFailureKind =
+        runCatching { ImportFailureKind.valueOf(data?.getString(StageImportWorker.KEY_FAILURE_KIND).orEmpty()) }
+            .getOrDefault(ImportFailureKind.OTHER)
 }
+
+/**
+ * Whether a finished stage pass, by its result [out], read its whole source and found no photo or video in
+ * it. A pass that wrote no result (a guest's no-op) or stopped early is not one.
+ */
+internal fun stagedNothing(out: androidx.work.Data?): Boolean =
+    out != null &&
+        out.keyValueMap.containsKey(StageImportWorker.KEY_RESULT_STAGED) &&
+        out.getInt(StageImportWorker.KEY_RESULT_STAGED, 0) == 0 &&
+        out.getInt(StageImportWorker.KEY_RESULT_UNREADABLE, 0) == 0 &&
+        !out.getBoolean(StageImportWorker.KEY_RESULT_ENDED_EARLY, false)

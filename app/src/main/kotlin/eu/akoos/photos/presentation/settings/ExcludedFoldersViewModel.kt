@@ -28,14 +28,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import eu.akoos.photos.data.preferences.AlbumMirrorFolders
 import eu.akoos.photos.data.preferences.SettingsKeys
+import eu.akoos.photos.data.preferences.albumMirrorFolders
+import eu.akoos.photos.data.preferences.putAlbumMirrorFolders
 import eu.akoos.photos.data.preferences.settingsDataStore
 import eu.akoos.photos.domain.repository.LocalMediaRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -58,12 +64,14 @@ import javax.inject.Inject
 class ExcludedFoldersViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localMediaRepo: LocalMediaRepository,
+    private val folderAlbumBackfill: eu.akoos.photos.domain.usecase.FolderAlbumBackfill,
 ) : ViewModel() {
 
     data class ExcludedFolder(
         val name: String,
         val coverUri: String?,
         val itemCount: Int,
+        val videoCount: Int = 0,
         /** True = excluded from backup. False = included (default). */
         val isExcluded: Boolean,
         /** True = also surfaced as a Drive album (the second per-folder checkbox). */
@@ -79,9 +87,8 @@ class ExcludedFoldersViewModel @Inject constructor(
     }
 
     private var excludedNames: Set<String> = emptySet()
-    // Folders opted in to also surface as a Drive album — the same ALBUM_OPT_IN_FOLDER_NAMES set
-    // the include picker and the upload pipeline read.
-    private var mirroredNames: Set<String> = emptySet()
+    // Which folders also surface as a Drive album: the rule the include picker and the upload pipeline read.
+    private var mirror = AlbumMirrorFolders()
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -92,22 +99,23 @@ class ExcludedFoldersViewModel @Inject constructor(
             // already carries the persisted exclusions.
             val initial = context.settingsDataStore.data.first()
             excludedNames = initial[SettingsKeys.EXCLUDED_FOLDER_NAMES] ?: emptySet()
-            mirroredNames = initial[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] ?: emptySet()
+            mirror = initial.albumMirrorFolders()
 
-            localMediaRepo.observeLocalMedia().collectLatest { items ->
-                val populated = items
-                    .filter { it.bucketName != null }
-                    .groupBy { it.bucketName!! }
-                    .map { (name, groupItems) ->
-                        val sorted = groupItems.sortedByDescending { it.dateTaken }
-                        ExcludedFolder(
-                            name       = name,
-                            coverUri   = sorted.firstOrNull()?.uri,
-                            itemCount  = sorted.size,
-                            isExcluded = name in excludedNames,
-                            isMirrored = name in mirroredNames,
-                        )
-                    }
+            // The grouping walks the whole device list, so it runs off the main thread (see deviceBuckets).
+            val buckets = localMediaRepo.observeLocalMedia()
+                .map { deviceBuckets(it) }
+                .flowOn(Dispatchers.Default)
+            buckets.collectLatest { found ->
+                val populated = found.map { bucket ->
+                    ExcludedFolder(
+                        name       = bucket.name,
+                        coverUri   = bucket.coverUri,
+                        itemCount  = bucket.itemCount,
+                        videoCount = bucket.videoCount,
+                        isExcluded = bucket.name in excludedNames,
+                        isMirrored = bucket.name in mirror,
+                    )
+                }
                 val populatedNames = populated.map { it.name }.toSet()
 
                 // Surface previously-excluded folders that have no photos right now (deleted
@@ -115,7 +123,7 @@ class ExcludedFoldersViewModel @Inject constructor(
                 val emptyExcluded = excludedNames
                     .filter { it.isNotBlank() && it !in populatedNames }
                     .map { name ->
-                        ExcludedFolder(name, coverUri = null, itemCount = 0, isExcluded = true, isMirrored = name in mirroredNames)
+                        ExcludedFolder(name, coverUri = null, itemCount = 0, isExcluded = true, isMirrored = name in mirror)
                     }
                     .sortedBy { it.name.lowercase() }
 
@@ -143,15 +151,15 @@ class ExcludedFoldersViewModel @Inject constructor(
     /** Opt a folder in/out of also surfacing as a Drive album — the second per-folder checkbox,
      *  writing the same set the include picker and the upload pipeline use. */
     fun toggleMirror(folderName: String) {
-        val next = if (folderName in mirroredNames) mirroredNames - folderName
-                   else mirroredNames + folderName
-        mirroredNames = next
+        val next = mirror.flipped(folderName)
+        mirror = next
         _uiState.update { s ->
             s.copy(folders = s.folders.map { f -> f.copy(isMirrored = f.name in next) })
         }
         viewModelScope.launch {
-            context.settingsDataStore.edit { it[SettingsKeys.ALBUM_OPT_IN_FOLDER_NAMES] = next }
+            context.settingsDataStore.edit { it.putAlbumMirrorFolders(next) }
         }
+        if (folderName in next) folderAlbumBackfill.onAlbumTurnedOn(folderName)
     }
 
     fun excludeAll() {
@@ -168,6 +176,7 @@ class ExcludedFoldersViewModel @Inject constructor(
     }
 
     private fun persist(names: Set<String>) {
+        eu.akoos.photos.data.preferences.BackupScopeChanges.markChanged()
         viewModelScope.launch {
             context.settingsDataStore.edit { it[SettingsKeys.EXCLUDED_FOLDER_NAMES] = names }
             // Kick a fresh reconcile so any LOCAL_ONLY rows that just landed in the

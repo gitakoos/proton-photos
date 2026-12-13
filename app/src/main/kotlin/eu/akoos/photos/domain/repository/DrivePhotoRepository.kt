@@ -23,6 +23,7 @@
 package eu.akoos.photos.domain.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import me.proton.core.domain.entity.UserId
 import eu.akoos.photos.domain.entity.Album
 import eu.akoos.photos.domain.entity.AlbumChild
@@ -40,6 +41,14 @@ interface DrivePhotoRepository {
     suspend fun getVolumeId(userId: UserId): String
     suspend fun getShareId(userId: UserId, volumeId: String): String
     fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>>
+
+    /** [observeCloudPhotos]'s photos captured from [fromSec] until before [untilSec], read on their own. */
+    suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        observeCloudPhotos(userId).first().filter { it.captureTime >= fromSec && it.captureTime < untilSec }
+
+    /** [observeCloudPhotos]'s photos among [linkIds], read on their own. */
+    suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        observeCloudPhotos(userId).first().filter { it.linkId in linkIds }
     /** Cloud photo linkIds in any client-side hidden album, so listings can drop them everywhere. */
     fun observeHiddenAlbumMemberLinkIds(): Flow<Set<String>>
     fun observePhotosByLinkIds(linkIds: List<String>): Flow<List<CloudPhoto>>
@@ -55,6 +64,12 @@ interface DrivePhotoRepository {
      * available; cells with null thumbnailUrl will trigger the lazy decrypt scheduler on view.
      */
     suspend fun loadAlbumsCached(): List<Album>
+
+    /** Album linkIds holding [photoLinkId] according to the local membership table, no network. */
+    suspend fun getCachedAlbumIdsForPhoto(photoLinkId: String): Set<String>
+
+    /** [loadAlbumsCached] as a stream: emits again whenever the cached album rows change. */
+    fun observeAlbumsCached(): Flow<List<Album>>
 
     /** Cached shared-with-me albums this user has edit rights on, for the add-to-album picker. */
     suspend fun loadSharedAddableAlbumsCached(): List<Album>
@@ -140,7 +155,7 @@ interface DrivePhotoRepository {
      * to ~250 ms by the implementation, plus a guaranteed final emission at 100%. Used by the
      * photo viewer to render a percentage instead of an opaque spinner on multi-MB videos.
      *
-     * Cached output lives in `cacheDir/fullres/` and survives across screens. Eviction is
+     * Cached output lives in `cacheDir/fullres/`, encrypted, and survives across screens. Eviction is
      * handled by a TTL sweeper ([PhotoDownloadService.pruneStaleFullResCache]) — files older
      * than the TTL are reclaimed when the device is online. The sweeper holds off while
      * offline so cached photos stay viewable until the network returns.
@@ -150,7 +165,14 @@ interface DrivePhotoRepository {
         photo: CloudPhoto,
         preResolvedLinkDetail: eu.akoos.photos.data.api.dto.BatchLinkDto? = null,
         onProgress: ((doneBytes: Long, totalBytes: Long) -> Unit)? = null,
-    ): File
+    ): eu.akoos.photos.data.localcrypto.CachedOriginal
+
+    /** Record the GPS fix [photo]'s copy at [fileUri] carries for the map, when the photo has no fix yet. Never throws. */
+    suspend fun recordFileLocation(userId: UserId, photo: CloudPhoto, fileUri: String)
+
+    /** Whether [photo]'s own file may show or plot a place its Drive attributes do not hold; false when unsure. */
+    suspend fun fileMayFillPlace(userId: UserId, photo: CloudPhoto): Boolean
+
     /**
      * [uploadUri] overrides [item].uri — used when metadata has been stripped to a temp file.
      *
@@ -177,12 +199,47 @@ interface DrivePhotoRepository {
     ): String
 
     /**
+     * The link of a live photo of [userId]'s library named exactly [name] whose bytes have SHA-1 [sha1Hex], as
+     * another app's backup or an earlier upload left it, or null when there is none or it cannot be told.
+     * One lookup per call, never a walk of the library.
+     */
+    suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String): String? = null
+
+    /** Carries what an upload would (the device heart and labels) from [item] to [linkId], a photo
+     *  [findUploadedPhoto] found already on Drive. Never throws. */
+    suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) {}
+
+    /**
+     * Uploads one half of a Live Photo. The still is sent with [extraTags] holding the Live Photo tag; the
+     * video is sent with [mainPhotoLinkId] set to the link the still ended up under, so Drive keeps the pair
+     * as one photo with a related video. Everything else is as [uploadFile].
+     */
+    suspend fun uploadFileLinked(
+        userId: UserId,
+        item: LocalMediaItem,
+        sha1HexContentDigest: String,
+        uploadUri: String = item.uri,
+        xAttrMetadata: eu.akoos.photos.data.repository.drive.UploadXAttrMetadata =
+            eu.akoos.photos.data.repository.drive.UploadXAttrMetadata(),
+        mainPhotoLinkId: String? = null,
+        extraTags: Set<Int> = emptySet(),
+        onProgress: ((
+            phase: eu.akoos.photos.data.repository.drive.UploadPhase,
+            doneBytes: Long,
+            totalBytes: Long,
+        ) -> Unit)? = null,
+    ): String = uploadFile(userId, item, sha1HexContentDigest, uploadUri, xAttrMetadata, onProgress)
+
+    /**
      * Retries any uncommitted-node cleanup deletes that failed during an earlier upload failure.
      * A non-retryable upload best-effort deletes the just-created file node; if that delete also
      * fails it is persisted, and this drains that queue so a failed cleanup never leaves an
      * invisible orphan node wasting Drive quota. Cheap no-op when the queue is empty.
      */
     suspend fun retryPendingOrphanDeletes(userId: UserId)
+
+    /** Drops the partial and resume files a stopped download of [photo] left in the cache. */
+    fun discardPartialDownload(photo: CloudPhoto) {}
 
     /**
      * Adds photos to an album. Returns an explicit breakdown of per-photo crypto failures so
@@ -196,10 +253,15 @@ interface DrivePhotoRepository {
         photoLinkIds: List<String>,
     ): AddPhotosToAlbumResult
 
+    /** [succeededLinkIds] are in the album now; [alreadyLinkIds] are those of them it held before the call. */
     data class AddPhotosToAlbumResult(
         val succeededLinkIds: List<String>,
         val failedLinkIds: List<String>,
-    )
+        val alreadyLinkIds: List<String> = emptyList(),
+    ) {
+        /** The photos this call put into the album, not counting those it already held. */
+        val newlyAdded: Int get() = succeededLinkIds.count { it !in alreadyLinkIds }
+    }
     /** Moves photos to the server-side trash. Returns the per-link outcome so callers can tell
      *  whether some links stayed on the cloud (and avoid reporting a full success). */
     suspend fun deleteFiles(
@@ -301,23 +363,32 @@ interface DrivePhotoRepository {
      */
     suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String
 
-    /** Returns the existing public share-URL for a single photo, or null if it isn't shared. */
-    suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String?
+    /** Returns the existing public link of a single photo, or null if it isn't shared by link. */
+    suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String): eu.akoos.photos.domain.entity.PhotoPublicLink?
 
     /**
      * Stops sharing a single photo by link: deletes the photo's share URL(s) and then the
-     * share itself. Tolerant of an already-unshared photo. Only share metadata is removed.
+     * share itself when nobody else is on it. Tolerant of an already-unshared photo. Only share metadata is removed.
      */
     suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String)
 
     /**
-     * Sets or clears the custom password on a photo's existing public link, returning the new
-     * full link string. A null/blank [password] clears it back to a random "anyone with the
-     * link" share (the returned URL carries the password in its `#fragment`); a non-blank
-     * [password] makes the link require that typed password (the returned URL is bare).
-     * Only share metadata is touched. The photo must already have a public link.
+     * Sets or clears the custom password on a photo's existing public link. A null/blank
+     * [password] clears it; a non-blank one must also be typed by whoever opens the link. The
+     * link's URL and its other settings stay. Only share metadata is touched.
      */
-    suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String
+    suspend fun setPhotoLinkPassword(
+        userId: UserId,
+        photoLinkId: String,
+        password: String?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
+
+    /** Sets ([expiresAt] in epoch ms) or clears (null) the expiry of a photo's existing public link. */
+    suspend fun setPhotoLinkExpiration(
+        userId: UserId,
+        photoLinkId: String,
+        expiresAt: Long?,
+    ): eu.akoos.photos.domain.entity.PhotoPublicLink
 
     /** Invites a Proton user (by email) to an album with the given permission bitmap
      *  (4 = viewer, 6 = editor); returns the share id the invitation lands on. */
@@ -339,6 +410,19 @@ interface DrivePhotoRepository {
         sourceAlbumDecryptedName: String,
         sourceVolumeId: String,
     ): SaveSharedAlbumOutcome
+
+    /**
+     * Copies the given photos of a shared-with-me album into this user's own library, without making an album
+     * of them. The album is looked up among the cached shared albums by [albumLinkId]. A photo the library
+     * already holds is counted as skipped, not copied twice.
+     */
+    suspend fun saveSharedPhotosToOwnLibrary(
+        userId: UserId,
+        albumLinkId: String,
+        photoLinkIds: List<String>,
+    ): SaveSharedPhotosOutcome = throw UnsupportedOperationException("saveSharedPhotosToOwnLibrary")
+
+    data class SaveSharedPhotosOutcome(val copiedCount: Int, val failedCount: Int, val skippedCount: Int)
 
     data class SaveSharedAlbumOutcome(
         val newAlbumLinkId: String,
@@ -468,8 +552,10 @@ interface DrivePhotoRepository {
      * Coil caches, and the per-user DataStore anchors are cleared by the caller (it owns the
      * Context + WorkManager). Leaving the cloud rows behind caused stale photos to reappear with
      * black thumbnails and an occasional 404 on re-login (the events anchor pointed at old state).
+     *
+     * [vault] says how much of the hidden vault goes with it; see [VaultWipe].
      */
-    suspend fun clearCacheForSignOut(userId: UserId)
+    suspend fun clearCacheForSignOut(userId: UserId, vault: VaultWipe)
 
     // ── Lazy thumbnail decrypt ────────────────────────────────────────────
     //
@@ -528,12 +614,13 @@ interface DrivePhotoRepository {
     fun backfillThumbnails(userId: UserId)
 
     /**
-     * Walk the cloud photos whose encrypted XAttr hasn't been geocoded yet, decrypt each to recover
-     * its GPS Location block, and persist the coordinates so the map plots synced photos. Resumable
-     * and idempotent, a re-run only touches rows not yet checked. Needs no runtime permission
-     * (cloud GPS comes from the photo's own encrypted metadata, not the device MediaStore).
+     * Start the walk that recovers the GPS of every cloud photo for the map, from its encrypted XAttr and,
+     * where that has none, from the file's own first and last blocks. Returns at once: the walk runs on its
+     * own scope, so leaving the screen that started it does not stop it. Resumable, idempotent and
+     * self-collapsing. With [respectHealthGate] false (the user opened the map) a running walk stops
+     * waiting for the phone to cool down or charge.
      */
-    suspend fun backfillCloudGps(userId: UserId)
+    fun startCloudGpsBackfill(userId: UserId, respectHealthGate: Boolean)
 
     /**
      * Walk the cloud videos whose duration isn't known yet, decrypt each one's XAttr to recover its

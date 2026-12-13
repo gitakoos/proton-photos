@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
@@ -28,7 +27,7 @@ base {
 
 android {
     namespace = "eu.akoos.photos"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         // applicationId is intentionally OUTSIDE the me.proton.* namespace — this is an
@@ -41,8 +40,8 @@ android {
         // versionCode bumped per release tag — keep monotonically increasing.
         // versionName mirrors the GitHub release tag (e.g. v2.0.0 → "2.0.0") so the About
         // screen and the published APK report the same version the user downloaded.
-        versionCode = 272
-        versionName = "2.5.0"
+        versionCode = 288
+        versionName = "2.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -83,10 +82,23 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Privacy: every Log call is stripped from a published release. A local measurement build
+            // passes -PpfpKeepLogs to keep them readable over adb; it is never published.
+            if (!project.hasProperty("pfpKeepLogs")) {
+                proguardFiles("proguard-strip-logs.pro")
+            }
             // Apply the release-signing config only when keystore.properties is present.
             // CI / fresh clones without the keystore still build (unsigned) so contributors
             // can iterate.
             if (keystoreProps != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        debug {
+            // A local run passes -PpfpSignWithRelease to sign the debug build (and its test APK) with the
+            // release key, so it installs over a release-signed app and keeps its data, and the release
+            // build can replace it later the same way. Never used for anything that is published.
+            if (project.hasProperty("pfpSignWithRelease") && keystoreProps != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -113,17 +125,15 @@ android {
         }
     }
 
+    // The dependency list Google embeds in the signing block is readable only by Google Play.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-        // Apply Hilt @ApplicationContext / @Inject etc. to BOTH the value parameter and the
-        // backing field. Without this Kotlin 2.x emits a deprecation warning per inject site
-        // (KT-73255). Behaviour matches what Hilt's KSP processor expects.
-        freeCompilerArgs += "-Xannotation-default-target=param-property"
     }
 
     buildFeatures {
@@ -134,9 +144,22 @@ android {
         aidl = true
     }
 
+    // The device tests build databases at the versions earlier releases shipped from the exported schemas.
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        // The Robolectric database tests share one test JVM; its default heap runs out part way through the suite.
+        unitTests.all { it.maxHeapSize = "2g" }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -147,7 +170,13 @@ ksp {
 }
 
 dependencies {
+    // Media3 brings in an older Guava with a known deserialization flaw; the fixed one is required instead.
+    constraints {
+        implementation(libs.guava)
+    }
+
     // Proton Core
+    implementation(libs.proton.drive.sdk)
     implementation(libs.proton.auth)
     implementation(libs.proton.auth.presentation)
     implementation(libs.proton.account)
@@ -229,6 +258,10 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    implementation(libs.sqlcipher.android) { artifact { type = "aar" } }
+    implementation(libs.androidx.sqlite)
+    // The unit tests declare their own small @Database classes; Room generates them from the test sources too.
+    kspTest(libs.room.compiler)
 
     // Compose
     implementation(platform(libs.compose.bom))
@@ -247,10 +280,13 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     implementation(libs.coil.gif)
+    // Its classes use only the platform and the Kotlin stdlib, so the AppCompat, Material and core-ktx it lists stay out.
+    implementation(libs.jxl.coder) { isTransitive = false }
 
     // Video playback
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation(libs.media3.inspector)
 
     // Video upload compression (opt-in transcode)
     implementation(libs.media3.transformer)
@@ -260,16 +296,17 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // WorkManager
     implementation(libs.work.runtime.ktx)
 
     // AppCompat (for language/locale switching)
-    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
 
     // EXIF reading/writing
     implementation(libs.exifinterface)
+    implementation(libs.zip4j)
 
     // Biometric authentication (hidden album)
     implementation("androidx.biometric:biometric:1.1.0")

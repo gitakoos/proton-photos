@@ -286,6 +286,106 @@ class TextBlockCleanupTest {
         listOf(1, 2, 0), listOf(2, 0, 1), listOf(2, 1, 0),
     )
 
+    // ─── a strip two readings of one line share ─────────────────────────────
+
+    /** A detector region by its corners from top left round, as the pipeline measured it. */
+    private fun at(vararg xy: Float) = TextQuad(
+        topLeft = FitPoint(xy[0], xy[1]),
+        topRight = FitPoint(xy[2], xy[3]),
+        bottomRight = FitPoint(xy[4], xy[5]),
+        bottomLeft = FitPoint(xy[6], xy[7]),
+    )
+
+    private fun texts(blocks: List<RecognizedTextBlock>) = blocks.map { it.text }
+
+    @Test
+    fun `the end of a word the next reading also picked up is kept once`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("Market street", 0.995f, at(73f, 736.6f, 631.5f, 739.1f, 631f, 831.1f, 72.6f, 828.6f)),
+                block("t 1", 0.992f, at(586.9f, 748.9f, 670.1f, 748.9f, 670.1f, 813.2f, 586.9f, 813.2f)),
+            ),
+        )
+        assertEquals(listOf("Market street 1"), texts(cleaned))
+    }
+
+    @Test
+    fun `the start of a word the reading before also picked up is kept once`() {
+        val receipt = cleanTextBlocks(
+            listOf(
+                block("PFPTEST r", 0.91f, at(68.2f, 125.2f, 642.9f, 129.7f, 641.9f, 254.5f, 67.2f, 250f)),
+                block("receipt 1296", 0.997f, at(566.2f, 123.5f, 1229f, 119.4f, 1229.9f, 266.7f, 567.1f, 270.7f)),
+            ),
+        )
+        assertEquals(listOf("PFPTEST receipt 1296"), texts(receipt))
+    }
+
+    @Test
+    fun `a shared digit at the start of a number is kept once`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("receipt 2", 0.985f, at(590.4f, 130.2f, 1007.5f, 136.4f, 1005.6f, 264f, 588.5f, 257.8f)),
+                block("2295", 1f, at(936.3f, 137.8f, 1217.1f, 131.2f, 1219.9f, 248.6f, 939.1f, 255.2f)),
+            ),
+        )
+        assertEquals(listOf("receipt 2295"), texts(cleaned))
+    }
+
+    @Test
+    fun `a shared letter at the start of a word is kept once`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("thank y", 0.976f, at(69.9f, 985.3f, 354.4f, 989.3f, 353f, 1089.1f, 68.5f, 1085.1f)),
+                block("you A17", 0.98f, at(295.1f, 988.5f, 656.8f, 980.8f, 659.1f, 1085.9f, 297.4f, 1093.6f)),
+            ),
+        )
+        assertEquals(listOf("thank you A17"), texts(cleaned))
+    }
+
+    @Test
+    fun `the space a reading swallowed before the shared start of the next word goes back in`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("total5", 0.932f, at(69f, 438.1f, 356f, 438.1f, 356f, 546.7f, 69f, 546.7f)),
+                block("57.33", 1f, at(294.6f, 433.9f, 615.4f, 433.9f, 615.4f, 546.1f, 294.6f, 546.1f)),
+                block("EUR", 1f, at(585.1f, 433.3f, 861.9f, 433.3f, 861.9f, 545.7f, 585.1f, 545.7f)),
+            ),
+        )
+        // The margins of the number and the currency only reach into the gap between them.
+        assertEquals(listOf("total 57.33", "EUR"), texts(cleaned))
+    }
+
+    @Test
+    fun `overlapping words of one line that share no characters are joined with a space`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("total", 1f, at(70f, 438.2f, 356f, 438.2f, 356f, 546.7f, 70f, 546.7f)),
+                block("3.07", 0.977f, at(295.9f, 437.7f, 541.8f, 434.5f, 543.2f, 542.8f, 297.3f, 545.9f)),
+            ),
+        )
+        assertEquals(listOf("total 3.07"), texts(cleaned))
+        // Five characters read at one and four at 0.977, over the nine of them.
+        assertEquals(0.9898f, cleaned.single().confidence, 0.001f)
+    }
+
+    @Test
+    fun `two columns with a gap between them are not joined`() {
+        val cleaned = cleanTextBlocks(
+            listOf(
+                block("Market street", 0.997f, at(73.3f, 736.8f, 621.3f, 739.6f, 620.8f, 830.8f, 72.8f, 828f)),
+                block("17", 1f, at(623.5f, 741.7f, 730.5f, 741.7f, 730.5f, 821.5f, 623.5f, 821.5f)),
+            ),
+        )
+        assertEquals(listOf("Market street", "17"), texts(cleaned))
+    }
+
+    @Test
+    fun `a letter that only matches in another case is not shared`() {
+        val start = block("Frozen", 0.90f, TextQuad.upright(100f, 100f, 400f, 160f))
+        val end = block("No More", 0.80f, TextQuad.upright(260f, 100f, 520f, 160f))
+        assertEquals("Frozen No More", fusedRuns(listOf(start, end)).single().text)
+    }
+
     // ─── what counts as text at all ─────────────────────────────────────────
 
     @Test

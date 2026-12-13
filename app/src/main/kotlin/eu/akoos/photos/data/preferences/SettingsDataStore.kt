@@ -31,13 +31,26 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import eu.akoos.photos.data.localcrypto.encryptedPreferencesDataStore
 import eu.akoos.photos.util.MetadataStripConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+/**
+ * The settings. A change that cannot be written encrypted is not saved and does not reach the caller: the user is
+ * told instead ([eu.akoos.photos.data.localcrypto.GuardedPreferencesStore]). A write whose correctness depends on
+ * landing goes through [settingsDataStoreStrict].
+ */
+val Context.settingsDataStore: DataStore<Preferences> by encryptedPreferencesDataStore(name = "settings")
+
+/**
+ * The same settings, with a change that cannot be written encrypted thrown back to the caller as
+ * [eu.akoos.photos.data.localcrypto.SettingsWriteRefusedException]: for a write the code later trusts as stored
+ * (the Hidden vault's records, the sign-out markers), whose caller handles the failure.
+ */
+val Context.settingsDataStoreStrict: DataStore<Preferences>
+    get() = (settingsDataStore as? eu.akoos.photos.data.localcrypto.GuardedPreferencesStore)?.strict ?: settingsDataStore
 
 object SettingsKeys {
     val AUTO_SYNC = booleanPreferencesKey("auto_sync")
@@ -45,6 +58,10 @@ object SettingsKeys {
 
     /** When false, the gallery hides the "On this day" memories carousel. Default true. */
     val SHOW_ON_THIS_DAY = booleanPreferencesKey("show_on_this_day")
+
+    /** How many whole days either side of today's date count as "On this day", 0 to 3. Absent reads as 0:
+     *  only the day itself. */
+    val ON_THIS_DAY_WINDOW_DAYS = intPreferencesKey("on_this_day_window_days")
 
     /** When true, a floating month/year label fades in over the Photos timeline while it is
      *  actively scrolling, giving a time reference for the topmost visible photo. Off by default. */
@@ -81,6 +98,34 @@ object SettingsKeys {
      *  install that never picks a mode keeps the grid it already had. */
     val ALBUMS_SORT_MODE = intPreferencesKey("albums_sort_mode")
 
+    /** When false, the Albums grid drops the pinned Collection card from its first cell; the people,
+     *  places and On this day behind it stay reachable from Search. Absent = true (shown). A view
+     *  preference of the phone rather than of the account, like [ALBUM_GRID_COLUMNS]: it holds in a
+     *  guest session and survives a sign-out. */
+    val ALBUMS_SHOW_COLLECTION = booleanPreferencesKey("albums_show_collection")
+
+    /** How the Albums tab lays out its albums and device folders, an AlbumsViewMode ordinal
+     *  (0 = Grid, 1 = List). Absent = Grid. A view preference of the phone rather than of the
+     *  account, like [ALBUMS_SHOW_COLLECTION]: it holds in a guest session and survives a sign-out. */
+    val ALBUMS_VIEW_MODE = intPreferencesKey("albums_view_mode")
+
+    /** When true, the People page lays its people out as the Albums tab lays out its albums, by
+     *  [ALBUMS_VIEW_MODE] and [ALBUM_GRID_COLUMNS]; when false, by [PEOPLE_VIEW_MODE] and
+     *  [PEOPLE_GRID_COLUMNS]. Absent = true. A view preference of the phone, like the Albums ones. */
+    val PEOPLE_FOLLOW_ALBUMS = booleanPreferencesKey("people_follow_albums")
+
+    /** The People page's own layout while [PEOPLE_FOLLOW_ALBUMS] is off, an AlbumsViewMode ordinal.
+     *  Absent = Grid. */
+    val PEOPLE_VIEW_MODE = intPreferencesKey("people_view_mode")
+
+    /** The People page's own cards per row (2, 3 or 4) while [PEOPLE_FOLLOW_ALBUMS] is off. Absent = 2. */
+    val PEOPLE_GRID_COLUMNS = intPreferencesKey("people_grid_columns")
+
+    /** How the Calendar is laid out, a CalendarLayout stored value ("month" or "scroll"). Absent =
+     *  "month". A view preference of the phone, like the Albums ones; not in the settings sync, as the
+     *  desktop keeps its own. */
+    val CALENDAR_LAYOUT = stringPreferencesKey("calendar_layout")
+
     /** Direction the photos inside an album are listed in, an AlbumPhotoSortMode ordinal
      *  (0 = NewestFirst, 1 = OldestFirst). Absent = NewestFirst, the order albums have always
      *  opened on. One global choice every album shares: a per-album key would grow with the
@@ -90,18 +135,60 @@ object SettingsKeys {
     /** Direction the photos inside a device folder are listed in, an AlbumPhotoSortMode ordinal
      *  (0 = NewestFirst, 1 = OldestFirst). Absent = NewestFirst, the order a folder opens on. Its
      *  own key rather than [ALBUM_PHOTO_SORT_MODE]: a folder and an album are browsed for different
-     *  reasons, so a direction chosen in one has no claim on the other. One global choice every
-     *  folder shares, since a per-folder key would grow with the device's bucket list and rewrite
-     *  the whole preferences file on each change. */
+     *  reasons, so a direction chosen in one has no claim on the other. The default a folder with no choice of its own follows; a choice made on one folder is kept apart, per folder. */
     val DEVICE_FOLDER_PHOTO_SORT_MODE = intPreferencesKey("device_folder_photo_sort_mode")
+
+    /** Span of dates each header inside an album gathers, an AlbumPhotoGrouping ordinal
+     *  (0 = Month, 1 = Day, 2 = Year). Absent = Month, the headers albums have always shown. One
+     *  global choice every album shares: a per-album key would grow with the library and rewrite
+     *  the whole preferences file on each change. */
+    val ALBUM_PHOTO_GROUPING = intPreferencesKey("album_photo_grouping")
+
+    /** Span of dates each header inside a device folder gathers, an AlbumPhotoGrouping ordinal
+     *  (0 = Month, 1 = Day, 2 = Year). Absent = Month, the headers a folder has always shown. Its
+     *  own key rather than [ALBUM_PHOTO_GROUPING]: a folder and an album are browsed for different
+     *  reasons, so a grouping chosen in one has no claim on the other. The default a folder with no choice of its own follows; a choice made on one folder is kept apart, per folder. */
+    val DEVICE_FOLDER_PHOTO_GROUPING = intPreferencesKey("device_folder_photo_grouping")
+
+    /** The albums whose photo direction was chosen on that album, entries "ordinal:linkId". Only the
+     *  albums that differ from [ALBUM_PHOTO_SORT_MODE] have one. */
+    val ALBUM_PHOTO_SORT_OVERRIDES = stringSetPreferencesKey("album_photo_sort_overrides")
+
+    /** The albums whose header span was chosen on that album, entries "ordinal:linkId". */
+    val ALBUM_PHOTO_GROUPING_OVERRIDES = stringSetPreferencesKey("album_photo_grouping_overrides")
+
+    /** The device folders whose photo direction was chosen on that folder, entries "ordinal:folderName". */
+    val DEVICE_FOLDER_PHOTO_SORT_OVERRIDES = stringSetPreferencesKey("device_folder_photo_sort_overrides")
+
+    /** The device folders whose header span was chosen on that folder, entries "ordinal:folderName". */
+    val DEVICE_FOLDER_PHOTO_GROUPING_OVERRIDES = stringSetPreferencesKey("device_folder_photo_grouping_overrides")
 
     /** The user's own Albums-grid arrangement, a '|'-separated list of album linkIds, read only
      *  when [ALBUMS_SORT_MODE] is Custom. Absent or empty = no arrangement yet, which Custom
      *  resolves as LastActivity. '|' matches [PENDING_ORPHAN_DELETES] and the widget's id lists,
      *  since a Drive linkId is base64 and can end in '=' padding. Holds ids the grid is not
-     *  currently showing, so a hidden album keeps its slot for its return; never pruned against
-     *  what is on screen. */
+     *  currently showing, so a hidden album, or one taken off the grid with [ALBUMS_GRID_EXCLUDED],
+     *  keeps its slot for its return; never pruned against what is on screen. */
     val ALBUMS_CUSTOM_ORDER = stringPreferencesKey("albums_custom_order")
+
+    /**
+     * Albums and device folders the user took off the Albums grid, one entry per card: "album:" and
+     * a cloud album's linkId, or "folder:" and a device folder's MediaStore bucket display name, the
+     * identity every per-folder preference here uses. The prefixes keep the two kinds apart, so a
+     * folder named like an album's id never matches it. Read and written through
+     * [eu.akoos.photos.presentation.albums.AlbumsGridExclusion].
+     *
+     * Only the grid reads it, and its Excluded filter lists these entries so each can be put back.
+     * Nothing else changes: the files stay where they are, backup and the timeline carry on, and
+     * every picker and search still finds the album. Deliberately NOT [HIDDEN_ALBUM_IDS] or
+     * [HIDDEN_FOLDER_NAMES], which also take the photos out of every listing and move a folder's
+     * photos into the vault.
+     *
+     * Device-wide rather than per account, like [ALBUMS_SHOW_COLLECTION]: it holds in a guest session
+     * and survives a sign-out, and an id of an album the signed-in account does not hold matches no
+     * card.
+     */
+    val ALBUMS_GRID_EXCLUDED = stringSetPreferencesKey("albums_grid_excluded")
 
     /** When true (default), the viewer + editor will NOT auto-download cloud full-res
      *  blobs on metered networks. Wifi-only is the data-conscious default; users on
@@ -129,6 +216,8 @@ object SettingsKeys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
     /** Legacy — kept only so old installs migrate cleanly to [THEME_MODE]. */
     val DARK_MODE = booleanPreferencesKey("dark_mode")
+    /** One-shot flag for [settleThemeDefault]: set on the first start that knows the "system" default. */
+    val THEME_DEFAULT_SETTLED = booleanPreferencesKey("theme_default_settled")
     /**
      * Accent-color palette selection. Independent of [THEME_MODE] — palette only swaps
      * the accent/accent2 tokens, never the light/dark base surfaces. Default value is
@@ -144,6 +233,13 @@ object SettingsKeys {
      */
     val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
 
+    /** Frosted pills: the menu, the top bar's pills and the photo viewer's blur what is under them. Off by
+     *  default, and only offered on Android 12 and newer. */
+    val LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
+
+    /** The festive app logo inside the app during a holiday season. Absent means on. */
+    val SEASONAL_LOGO = booleanPreferencesKey("seasonal_logo")
+
     /** When true, the green "backed up" cloud badges are tinted with the palette accent colour instead of
      *  the fixed green. Off by default, so the badges stay green unless the user turns it on. */
     val TINT_CLOUD_WITH_ACCENT = booleanPreferencesKey("tint_cloud_with_accent")
@@ -154,6 +250,11 @@ object SettingsKeys {
 
     /** When true, an album cover that is a GIF animates; off shows a still first frame. Off by default. */
     val GIF_AUTOPLAY_COVERS = booleanPreferencesKey("gif_autoplay_covers")
+
+    /** When true, a long press on the photo in the viewer opens the top-right menu, the one its button
+     *  opens, instead of selecting the text on the photo. Off by default, so the long press keeps selecting
+     *  text unless the user switches it. */
+    val VIEWER_LONG_PRESS_OPENS_MENU = booleanPreferencesKey("viewer_long_press_opens_menu")
 
     /** true = the classic OpenStreetMap tile map; false (default) = the modern world map. */
     val MAP_STYLE_OSM = booleanPreferencesKey("map_style_osm")
@@ -202,7 +303,19 @@ object SettingsKeys {
      *  the eye button on the Timeline filter screen. Absent / empty = every category shows. */
     val CATEGORY_RAIL_HIDDEN = stringSetPreferencesKey("category_rail_hidden")
 
+    /** User's order for the shortcut tiles on the Albums tab, a CSV of LibraryTile enum names. Absent =
+     *  the default order. */
+    val ALBUMS_TILE_ORDER = stringPreferencesKey("albums_tile_order")
+
+    /** LibraryTile enum names the user has hidden from the Albums tab's shortcut row. Absent / empty =
+     *  every tile shows. */
+    val ALBUMS_TILE_HIDDEN = stringSetPreferencesKey("albums_tile_hidden")
+
     val LANGUAGE = stringPreferencesKey("language")
+
+    /** How the time of day is written: [eu.akoos.photos.presentation.util.ClockFormat] key `auto`, `24h` or
+     *  `12h`. Absent = auto, the phone's own 12 or 24 hour setting. Independent of [LANGUAGE]. */
+    val CLOCK_FORMAT = stringPreferencesKey("clock_format")
 
     /** Which top-level gallery tab opens on app start: 0 = Photos, 1 = Albums, 2 = Shared.
      *  Default 0 keeps the historical Photos-first behaviour. Applied once per cold start;
@@ -284,6 +397,14 @@ object SettingsKeys {
      */
     val HIDDEN_URI_ORIGINAL_NAME_MAP = stringSetPreferencesKey("hidden_uri_original_name_map")
 
+    /** The optional vault password, encrypted under a key that never leaves the Android Keystore (see
+     *  VaultPasswordStore). Absent when no password is set. Machine-level: it survives a sign-out. */
+    val VAULT_PASSWORD_BLOB = stringPreferencesKey("vault_password_blob")
+
+    /** User ids whose sign-out cleanup started and has not finished, so the next launch can finish it
+     *  (see SignOutCleanup.replayPlan). Machine-level: never part of the account-scoped wipe. */
+    val SIGN_OUT_CLEANUP_PENDING = stringSetPreferencesKey("sign_out_cleanup_pending")
+
     /**
      * hiddenUri → everything else the hidden photo owned that is keyed by its device uri, as a set of
      * "hiddenUri|sourceUri|favourite|userTags|coverFolder|albums" strings (same flatten as the maps
@@ -309,6 +430,29 @@ object SettingsKeys {
      * payload: it is what tells a later reconciliation whether the delete ever happened.
      */
     val HIDDEN_PENDING_HIDES = stringSetPreferencesKey("hidden_pending_hides")
+
+    /**
+     * When each journalled hide asked for its original to be deleted, as "hiddenUri|epochMs" strings.
+     *
+     * The system delete prompt outlives the screen and even the process that opened it, and tapping
+     * Allow later still removes the original. While a prompt may still be answered, a vault copy whose
+     * original is still on the device is kept: dropping it then would leave the photo nowhere.
+     */
+    val HIDDEN_DELETE_REQUESTS = stringSetPreferencesKey("hidden_delete_requests")
+
+    /**
+     * Accounts whose sign-out from Settings started and has not reached the end, where the account is
+     * disabled. Written before the first step, so a process that dies part way leaves the next launch the
+     * work of finishing it (see [eu.akoos.photos.util.SignOutCleanup.userSignOutReplayPlan]).
+     */
+    val USER_SIGN_OUT_PENDING = stringSetPreferencesKey("user_sign_out_pending")
+
+    /**
+     * Vault uris whose file was changed in place (an edit, an EXIF write) after it was hidden. A Drive
+     * copy recorded for one of them holds only the version before the change, so a sign-out treats the
+     * file as the only copy of what it now holds.
+     */
+    val HIDDEN_URI_EDITED = stringSetPreferencesKey("hidden_uri_edited")
 
     /**
      * mediaUri → capture-date-ms mapping for files whose MediaStore DATE_TAKEN is missing or
@@ -371,6 +515,14 @@ object SettingsKeys {
     const val PENDING_ALBUM_ADD_NO_ALBUM = "__force_upload_no_album__"
 
     /**
+     * How many upload passes a queued add to an album shared with this user has missed, one
+     * "count|albumLinkId|localUri" entry per queued pair. Such an add is a copy under a new link id,
+     * so the album's children cannot confirm it the way they confirm an add to an owned album; the
+     * pair is let go after a bounded number of misses instead of being retried on every pass.
+     */
+    val FOREIGN_ALBUM_JOIN_MISSES = stringSetPreferencesKey("foreign_album_join_misses")
+
+    /**
      * Folder names the user opted in to mirror as Drive albums. When a photo is uploaded
      * from a device bucket whose name is in this set, the upload pipeline also creates
      * (or reuses) a matching Drive album and adds the photo. Names not in this set never
@@ -386,6 +538,12 @@ object SettingsKeys {
      * backed up but NOT mirrored.
      */
     val ALBUM_OPT_IN_FOLDER_NAMES = stringSetPreferencesKey("album_opt_in_folder_names")
+
+    /** Folders the user switched the album off for while "Back up everything" makes every folder one; see [AlbumMirrorFolders]. */
+    val ALBUM_OPT_OUT_FOLDER_NAMES = stringSetPreferencesKey("album_opt_out_folder_names")
+
+    /** Set when "Back up everything" is turned on (or picked in the setup): every folder becomes a Drive album unless switched off. Absent on an install that already had it on. */
+    val ALBUM_ALL_BY_DEFAULT = booleanPreferencesKey("album_all_by_default")
 
     /**
      * One-shot migration flag. False on first launch after the opt-in feature ships;
@@ -429,6 +587,10 @@ object SettingsKeys {
      *  upload path can tell "the whole cloud library has been listed at least once" from "a refresh
      *  is mid-walk". The bulk upload waits on this after a reinstall so photos already on Drive —
      *  whose listing rows haven't been re-fetched yet — aren't re-uploaded as duplicates. */
+    /** The app version code the one-off display pair repair last started in, see
+     *  [eu.akoos.photos.worker.DisplayPairRepairWorker]. */
+    val PAIR_REPAIR_RAN_FOR_VERSION = intPreferencesKey("display_pair_repair_ran_for_version")
+
     fun photoListingEverCompleteKey(userId: String, volumeId: String) =
         booleanPreferencesKey("photo_listing_ever_complete_${userId}_$volumeId")
 
@@ -459,6 +621,36 @@ object SettingsKeys {
     fun cloudVerifiedAtKey(userId: String) =
         longPreferencesKey("cloud_verified_at_$userId")
 
+    /** Drive link ids whose copy holds fewer bytes than the device file it came from
+     *  ([eu.akoos.photos.domain.repository.ShortCloudCopyStore]). */
+    val SHORT_CLOUD_COPY_IDS = stringSetPreferencesKey("short_cloud_copy_ids")
+
+    /** Drive link ids of photo editor copies whose shortness cannot be told: kept on the device for good. */
+    val UNVERIFIABLE_CLOUD_COPY_IDS = stringSetPreferencesKey("unverifiable_cloud_copy_ids")
+
+    /** `linkId|deviceUri` for each short Drive copy whose device file is queued to be backed up again; the
+     *  short copy goes to Drive's trash once the whole one is up. */
+    val SHORT_CLOUD_COPY_REPLACEMENTS = stringSetPreferencesKey("short_cloud_copy_replacements")
+
+    /** Device uris taken off the pending delete queue because their Drive copy was short; deleted after
+     *  their whole backup, as delete-after-backup asked. */
+    val DELETE_AFTER_WHOLE_BACKUP_URIS = stringSetPreferencesKey("delete_after_whole_backup_uris")
+
+    /** `linkId|sha1|deviceUri` for each Drive copy a changed device file goes up to replace. */
+    val CHANGED_COPY_REPLACES = stringSetPreferencesKey("changed_copy_replaces")
+
+    /** When this account first looked for device files changed in place; only changes after it replace. */
+    val CHANGED_COPY_BASELINE_MS = longPreferencesKey("changed_copy_baseline_ms")
+
+    /** Whether the one-time look for the photo editor's short Drive copies ran for this account. Until it
+     *  has, free-up checks each such copy itself. */
+    fun editorCopiesCheckedKey(userId: String) =
+        booleanPreferencesKey("editor_copies_checked_$userId")
+
+    /** When that look first ran for this account, as epoch millis; only copies backed up before it count. */
+    fun editorCopiesCheckStartedKey(userId: String) =
+        longPreferencesKey("editor_copies_check_started_$userId")
+
     /** Notification preferences. Producers read these before posting; the Notifications settings
      *  screen toggles them. NOTIFY_ALBUM_DOWNLOAD and NOTIFY_DELETE_REMINDER are opt-OUTS: absent =
      *  true (shown). NOTIFY_BACKUP_STATUS is the opposite, an opt-IN: absent = false (hidden), since
@@ -467,6 +659,12 @@ object SettingsKeys {
     val NOTIFY_BACKUP_STATUS = booleanPreferencesKey("notify_backup_status")
     val NOTIFY_ALBUM_DOWNLOAD = booleanPreferencesKey("notify_album_download")
     val NOTIFY_DELETE_REMINDER = booleanPreferencesKey("notify_delete_reminder")
+
+    /** The disguise icons turn off the share sheet entry and the external picker entry while they are
+     *  active. An opt-out: absent = on. DISGUISE_SAVED_PICKER holds the picker's own state from before
+     *  that, only while the entries are off, so leaving the disguise restores it. */
+    val DISGUISE_CUTS_ENTRIES = booleanPreferencesKey("disguise_cuts_entries")
+    val DISGUISE_SAVED_PICKER = booleanPreferencesKey("disguise_saved_picker")
 
     // Metadata stripping — which fields to strip when uploading photos
     val STRIP_GPS = booleanPreferencesKey("strip_gps")
@@ -494,6 +692,10 @@ object SettingsKeys {
      *  [COMPRESS_ON_UPLOAD]; its quality tier is [COMPRESS_UPLOAD_TIER_VIDEO]. The on-device original
      *  is never touched. Off by default. */
     val COMPRESS_VIDEO_ON_UPLOAD = booleanPreferencesKey("compress_video_on_upload")
+    /** When true, an Ultra HDR photo is compressed like any other and loses its HDR rendition; when
+     *  false it uploads whole so the gain map survives. Only read while [COMPRESS_ON_UPLOAD] is on.
+     *  Off by default. */
+    val COMPRESS_HDR_PHOTOS = booleanPreferencesKey("compress_hdr_photos")
     /** Ordinal of the PHOTO compression tier, mapping to an [eu.akoos.photos.domain.entity.UploadCompressionTier]
      *  value. Absent = the Balanced default. Consulted by the photo ([COMPRESS_ON_UPLOAD]) path; the
      *  video path reads its own [COMPRESS_UPLOAD_TIER_VIDEO]. */
@@ -507,6 +709,10 @@ object SettingsKeys {
      *  upgrading install keeps its level on both paths, then flips this true so the seed never
      *  re-runs. */
     val COMPRESS_TIER_SPLIT_MIGRATED = booleanPreferencesKey("compress_tier_split_migrated")
+    /** Video compression codec, a [eu.akoos.photos.domain.entity.compression.VideoCodecChoice] key. */
+    val COMPRESS_VIDEO_CODEC = stringPreferencesKey("compress_video_codec")
+    /** One-shot flag for the video codec migration in `App.kt`. */
+    val COMPRESS_CODEC_MIGRATED = booleanPreferencesKey("compress_codec_migrated")
     /** When true, "strip on upload" also wipes the on-device original (with MANAGE_MEDIA), so the
      *  backed-up copy and the local file stay byte-identical and pair by content hash. */
     val MIRROR_STRIP_TO_LOCAL = booleanPreferencesKey("mirror_strip_to_local")
@@ -541,6 +747,13 @@ object SettingsKeys {
     /** Ceiling on [PENDING_DELETE_URIS] so a consent the user never grants can't grow the set
      *  unbounded. Once reached, the longest-waiting entries are dropped rather than queued on. */
     const val PENDING_DELETE_URIS_MAX = 200
+
+    /**
+     * Device copies free-up kept because nothing could tell whether they still hold what was backed up,
+     * each as "size|modified|uri" with the stamp its file had then, so the free-up list leaves them out
+     * until the file changes. See [eu.akoos.photos.data.preferences.FreeUpUncheckedStoreImpl].
+     */
+    val FREE_UP_UNCHECKED = stringSetPreferencesKey("free_up_unchecked")
 
     /**
      * Just-created but uncommitted Drive file nodes whose best-effort cleanup delete failed at the
@@ -605,6 +818,10 @@ object SettingsKeys {
      *  false, so the popup surfaces once on the first launch of the 2.5.0 stable build. Device-wide
      *  (not account-scoped): it is never cleared on sign-out. */
     val THANKS_2_5_0_SEEN = booleanPreferencesKey("thanks_2_5_0_seen")
+
+    /** True once the user has added a label for the first time. Until then the details panel's
+     *  Labels section says where labels are kept. Device-wide, so a sign-out does not bring it back. */
+    val LABELS_NOTE_SEEN = booleanPreferencesKey("labels_note_seen")
 
     /** Off switch for the news feed. Absent reads as on. When off, the feed is not fetched and the
      *  unread dot never shows, so a user who does not want it pays nothing for it. */
@@ -678,12 +895,104 @@ object SettingsKeys {
      *  modified on Drive, so a hidden album stays intact and reappears on unhide. */
     val HIDDEN_ALBUM_IDS = stringSetPreferencesKey("hidden_album_ids")
 
+    /** The duplicate groups the user ignores, one entry per group: its copies' ids sorted and joined by a
+     *  bar. Device-wide rather than per account, so a guest keeps them and a sign-out does not lose them. */
+    val DUPLICATE_IGNORED_GROUPS = stringSetPreferencesKey("duplicate_ignored_groups")
+
     /** Cloud photo linkIds individually hidden, client-side only (Proton has no custom tags). Holds
      *  single CloudOnly photos the user hid one by one, the per-photo companion to [HIDDEN_ALBUM_IDS].
      *  Folded into the same hidden-linkId set the gallery choke point drops, so a hidden cloud photo
      *  disappears from timeline, search, map, calendar, memories and folders at once. Nothing is
      *  deleted or modified on Drive, so it reappears on unhide. */
     val HIDDEN_CLOUD_PHOTO_IDS = stringSetPreferencesKey("hidden_cloud_photo_ids")
+
+    /** When each hidden photo was hidden, as `"linkId|millis"`: a cloud-only photo of [HIDDEN_CLOUD_PHOTO_IDS], or the
+     *  Drive copy of a photo moved into the vault. The shared backup merges by it, the later change winning. */
+    val HIDDEN_PHOTO_HIDE_TIMES = stringSetPreferencesKey("hidden_photo_hide_times")
+
+    /** When each photo was shown again, as `"linkId|millis"`, kept so an unhide reaches the other devices. A photo is
+     *  in this set or in [HIDDEN_PHOTO_HIDE_TIMES], never in both. */
+    val HIDDEN_PHOTO_SHOW_TIMES = stringSetPreferencesKey("hidden_photo_show_times")
+
+    /** [HIDDEN_PHOTO_HIDE_TIMES] for the albums of [HIDDEN_ALBUM_IDS]. */
+    val HIDDEN_ALBUM_HIDE_TIMES = stringSetPreferencesKey("hidden_album_hide_times")
+
+    /** [HIDDEN_PHOTO_SHOW_TIMES] for albums. */
+    val HIDDEN_ALBUM_SHOW_TIMES = stringSetPreferencesKey("hidden_album_show_times")
+
+    /** Photos another device hid, as `"linkId|millis"`, waiting for the timeline to run the ordinary hide on each: by its
+     *  link id for a cloud-only photo, into the vault behind the system's delete prompt for one this phone also holds as
+     *  a device file. The time is the other device's, so the hide is not sent back as a new one. */
+    val HIDDEN_REMOTE_HIDE_QUEUE = stringSetPreferencesKey("hidden_remote_hide_queue")
+
+    /** Whether the shared backup on Proton Drive is on: each round reads the other devices' copies of the faces,
+     *  the search index, the labels, the hidden items and the settings, merges them, and saves this device's own. Absent = off. */
+    val SHARED_BACKUP_ENABLED = booleanPreferencesKey("shared_backup_enabled")
+
+    /** When the last shared-backup round finished, epoch millis, and whether it failed. */
+    val SHARED_BACKUP_LAST_AT = longPreferencesKey("shared_backup_last_at")
+    val SHARED_BACKUP_LAST_FAILED = booleanPreferencesKey("shared_backup_last_failed")
+
+    /** How many shared-backup rounds in a row failed, so the retries wait longer each time. */
+    val SHARED_BACKUP_FAILED_ROUNDS = intPreferencesKey("shared_backup_failed_rounds")
+
+    /** What each kind's own copy on Drive held when this device last wrote it, as `"kind|sha256"` over the copy with
+     *  its time left out, so an unchanged copy is not written again. */
+    val SHARED_BACKUP_SAVED = stringSetPreferencesKey("shared_backup_saved")
+
+    /** What the last round that went through saw of the backup folders, as `"nodeUid|revisionUid"` per file, so the
+     *  check made while the app is open runs a round only when another device wrote a file since. */
+    val SHARED_BACKUP_SEEN = stringSetPreferencesKey("shared_backup_seen")
+
+    /** When each synced setting and set member last changed here, as `"id|millis|fingerprint"`, so the shared backup
+     *  can put this device's settings together with another's, the later change winning. Wiped at sign-out together
+     *  with the account-tied settings, in the same edit. */
+    val SETTINGS_SYNC_TIMES = stringSetPreferencesKey("settings_sync_times")
+
+    /** When the data behind the shared backup last changed here, epoch millis, so a round runs a few minutes after. */
+    val SHARED_BACKUP_CHANGED_AT = longPreferencesKey("shared_backup_changed_at")
+
+    /** When this device's faces, and its search index, last changed, and when a round last began saving each, so
+     *  a round writes a machine-learning copy only when something changed since it was last written. */
+    val SHARED_BACKUP_FACES_CHANGED_AT = longPreferencesKey("shared_backup_faces_changed_at")
+    val SHARED_BACKUP_SEARCH_CHANGED_AT = longPreferencesKey("shared_backup_search_changed_at")
+    val SHARED_BACKUP_FACES_SAVED_AT = longPreferencesKey("shared_backup_faces_saved_at")
+    val SHARED_BACKUP_SEARCH_SAVED_AT = longPreferencesKey("shared_backup_search_saved_at")
+
+    /** When the user last changed the faces here (a name, a merge, a cover), epoch millis, so a round writes the
+     *  faces copy at once instead of waiting out the hour a scan's changes wait. */
+    val SHARED_BACKUP_FACES_USER_CHANGED_AT = longPreferencesKey("shared_backup_faces_user_changed_at")
+
+    /** The accounts that had the automatic Drive backup on, as SHA-256 hex of their user id. Not tied to an account,
+     *  so it outlives a sign-out: the same account signing back in finds its backup on again, another does not. */
+    val SHARED_BACKUP_ACCOUNTS = stringSetPreferencesKey("shared_backup_accounts")
+
+    /** The names of the devices whose copies on Drive this one has read, as `"deviceId=name"`, for the list of the
+     *  backups on Drive: a file's name carries only the install id, the name is inside the copy. */
+    val SHARED_BACKUP_DEVICE_NAMES = stringSetPreferencesKey("shared_backup_device_names")
+
+    /** Set once a round took this install's own copies on Drive in, after a fresh install or a sign-out. Until then
+     *  a round reads the copies named after this install too: they were written by an earlier install on this phone
+     *  (the install id lasts across a reinstall) or before the sign-out wiped the data they hold. */
+    val SHARED_BACKUP_OWN_COPY_TAKEN = booleanPreferencesKey("shared_backup_own_copy_taken")
+
+    /** When the account's face data was last deleted on every device, by this one or another one whose copy on
+     *  Drive carried it, epoch milliseconds. This device's face copy carries it on, and a copy that carries an
+     *  older one holds face data from before the delete, so it is not taken in. */
+    val SHARED_BACKUP_FACES_WIPED_AT = longPreferencesKey("shared_backup_faces_wiped_at")
+
+    /** Set by a delete of the face data everywhere made here, until a round has moved the other devices' face
+     *  copies on Drive to the trash. */
+    val SHARED_BACKUP_FACES_TRASH_PENDING = booleanPreferencesKey("shared_backup_faces_trash_pending")
+
+    /** Set once the older per-kind automatic saves were folded into the automatic Drive backup. */
+    val SHARED_BACKUP_AUTOSAVE_FOLDED = booleanPreferencesKey("shared_backup_autosave_folded")
+
+    /** Set once the user answered the question after What's New whether to turn on the backup to Drive; device-wide. */
+    val SHARED_BACKUP_PROMPTED = booleanPreferencesKey("shared_backup_prompted")
+
+    /** Set once the note after What's New about Proton's Drive library was shown; device-wide. */
+    val SDK_INFO_SHOWN = booleanPreferencesKey("sdk_info_shown")
 
     // Favorites — stores URIs (local) or linkIds (cloud) of favorited photos
     val FAVORITE_IDS = stringSetPreferencesKey("favorite_ids")
@@ -692,6 +1001,14 @@ object SettingsKeys {
      *  pinned id is kept in app-private storage (filesDir/offline) so it stays viewable
      *  with no network and survives a cache clear. */
     val OFFLINE_PIN_IDS = stringSetPreferencesKey("offline_pin_ids")
+
+    /** Replacements made on another device whose offline pin this phone already moved, one `<ms>|<old link>|<new link>`
+     *  each, so a pin follows each replacement once. */
+    val REPLACE_FOLLOWED = stringSetPreferencesKey("replace_followed")
+
+    /** The replaces marks seen on Drive photos, one `<ms>|<replaced link>|<marked link>` each, so a replacement is
+     *  found by its mark whatever name it went up under. */
+    val REPLACE_MARKS = stringSetPreferencesKey("replace_marks")
 
     /**
      * Drive linkIds of photos uploaded by this client, encoded as `linkId|uploadedAtMs`.
@@ -778,6 +1095,22 @@ object SettingsKeys {
      */
     val FACE_INDEXING_PAUSED = booleanPreferencesKey("face_indexing_paused")
 
+    /** The accounts whose people have had their photo counts recounted once from their faces; see FaceIndexingScheduler. */
+    val FACE_COUNTS_RECOUNTED = stringSetPreferencesKey("face_counts_recounted")
+
+    /** The accounts whose unnamed groups holding several faces of one photo were taken apart once; see FaceIndexingScheduler. */
+    val FACE_SHARED_PHOTO_GROUPS_SPLIT = stringSetPreferencesKey("face_shared_photo_groups_split")
+
+    /** The accounts whose people differing only in the case of their name were folded into one, once. */
+    val SAME_NAMED_PEOPLE_MERGED = stringSetPreferencesKey("same_named_people_merged")
+
+    /**
+     * When true, the face and photo-search scans run only while the phone is on external power. Absent
+     * (the default) reads as OFF, so the scans run on battery as before, under the usual battery,
+     * heat and power-saver limits. Backups and the other background jobs ignore it.
+     */
+    val ML_ONLY_WHILE_CHARGING = booleanPreferencesKey("ml_only_while_charging")
+
     /**
      * When true, the face scan automatically merges each named person's closest look-alike cluster (the
      * same matches the manual "this may be the same person" card would offer), instead of surfacing them
@@ -810,6 +1143,65 @@ object SettingsKeys {
      * [FACE_MODEL_VERSION_KEY], which forces a full re-embed.
      */
     val FACE_CLUSTER_PARAMS_VERSION_KEY = intPreferencesKey("face_cluster_params_version")
+
+    /**
+     * This install's machine-learning sync id, a random UUID created the first time it is asked for.
+     * It names the install's own snapshot files in the Drive "ML data" folder
+     * ([eu.akoos.photos.data.mlsync.MlDriveNaming.fileName]), which is how every install of an account
+     * keeps its own pair and how another device tells them apart on restore. It belongs to the install
+     * rather than the account, so sign-out leaves it in place: a fresh id would strand the files
+     * already written as a second, stale device. Read and created through
+     * [eu.akoos.photos.data.mlsync.MlDriveStore.deviceId].
+     */
+    val ML_SYNC_DEVICE_ID = stringPreferencesKey("ml_sync_device_id")
+
+    /**
+     * A random id of this install, created once and kept across restarts and sign-outs, from which each
+     * account's Drive SDK client id is derived, so an upload draft the app left behind before a restart
+     * is recognised as its own instead of blocking the next attempt as another client's, while two
+     * accounts on one install never share an id. Never handed to the SDK as it is. Read and created
+     * through [eu.akoos.photos.data.sdk.SdkDriveClientProvider].
+     */
+    val DRIVE_SDK_CLIENT_UID = stringPreferencesKey("drive_sdk_client_uid")
+
+    /** Send photo tags and favourites through the Drive SDK; on until switched off, read through [eu.akoos.photos.data.sdk.SdkRouting]. */
+    val SDK_ROUTE_TAGS = booleanPreferencesKey("sdk_route_tags")
+
+    /** Move photos to the Drive trash and back through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_TRASH = booleanPreferencesKey("sdk_route_trash")
+
+    /** Download photos at full resolution through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_DOWNLOAD = booleanPreferencesKey("sdk_route_download")
+
+    /** Back up and upload photos through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_UPLOAD = booleanPreferencesKey("sdk_route_upload")
+
+    /** Create, change and delete albums and add or remove their photos through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_ALBUMS = booleanPreferencesKey("sdk_route_albums")
+
+    /** Follow the photo volume's change feed through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_EVENTS = booleanPreferencesKey("sdk_route_events")
+
+    /** List, leave and add to albums shared with this user, and download their photos, through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_SHARED = booleanPreferencesKey("sdk_route_shared")
+
+    /** List the photos this user shares by link through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_SHARED_BY_ME = booleanPreferencesKey("sdk_route_shared_by_me")
+
+    /** Save photos of an album shared with this user into the own library through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_SAVE_TO_LIBRARY = booleanPreferencesKey("sdk_route_save_to_library")
+
+    /** List the whole photo timeline through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_TIMELINE = booleanPreferencesKey("sdk_route_timeline")
+
+    /** List this user's own albums through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_ALBUM_LIST = booleanPreferencesKey("sdk_route_album_list")
+
+    /** List an album's photos through the Drive SDK; off until switched on, see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_ALBUM_PHOTOS = booleanPreferencesKey("sdk_route_album_photos")
+
+    /** Fetch grid and HD thumbnails through the Drive SDK; see [SDK_ROUTE_TAGS]. */
+    val SDK_ROUTE_THUMBNAILS = booleanPreferencesKey("sdk_route_thumbnails")
 
     /**
      * DEBUG-only large-library simulator size. N synthetic photo_listing rows are generated

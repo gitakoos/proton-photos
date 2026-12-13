@@ -39,7 +39,8 @@ import eu.akoos.photos.data.db.dao.PerceptualHashDao
 import eu.akoos.photos.data.db.dao.PhotoListingDao
 import eu.akoos.photos.data.db.dao.SyncStateDao
 import eu.akoos.photos.data.db.dao.DayMetaDao
-import eu.akoos.photos.data.db.entity.PhotoListingEntity
+import eu.akoos.photos.data.db.entity.PhotoListingDisplayRow
+import eu.akoos.photos.data.db.entity.sentCopiesBesideOriginals
 import eu.akoos.photos.data.hidden.HiddenStorageManager
 import eu.akoos.photos.data.offline.OfflineStorageManager
 import eu.akoos.photos.data.repository.drive.AlbumService
@@ -62,7 +63,9 @@ import eu.akoos.photos.domain.entity.ShareInvitation
 import eu.akoos.photos.domain.entity.ShareMember
 import eu.akoos.photos.domain.entity.SharedPhoto
 import eu.akoos.photos.domain.repository.DrivePhotoRepository
+import eu.akoos.photos.domain.repository.VaultWipe
 import eu.akoos.photos.util.combineSqlChunks
+import eu.akoos.photos.util.flatMapSqlChunks
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -94,6 +97,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     private val localExifBackfillScheduler: LocalExifBackfillScheduler,
     private val faceIndexingScheduler: eu.akoos.photos.data.face.FaceIndexingScheduler,
     private val semanticIndexingScheduler: eu.akoos.photos.data.semantic.SemanticIndexingScheduler,
+    private val firstScanGate: dagger.Lazy<eu.akoos.photos.data.sharedbackup.FirstScanDriveGate>,
+    private val replaceFollower: dagger.Lazy<eu.akoos.photos.data.offline.ReplaceFollower>,
     private val faceDao: eu.akoos.photos.data.db.dao.FaceDao,
     private val personDao: eu.akoos.photos.data.db.dao.PersonDao,
     private val faceScanDao: eu.akoos.photos.data.db.dao.FaceScanDao,
@@ -101,6 +106,11 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     private val personCoverDao: eu.akoos.photos.data.db.dao.PersonCoverDao,
     private val personManualPhotoDao: eu.akoos.photos.data.db.dao.PersonManualPhotoDao,
     private val clusterSummaryDao: eu.akoos.photos.data.db.dao.ClusterSummaryDao,
+    private val personNameDao: eu.akoos.photos.data.db.dao.PersonNameDao,
+    private val personHiddenDao: eu.akoos.photos.data.db.dao.PersonHiddenDao,
+    private val albumOrderDao: eu.akoos.photos.data.db.dao.AlbumOrderDao,
+    private val faceCurationTimeDao: eu.akoos.photos.data.db.dao.FaceCurationTimeDao,
+    private val photoLabels: eu.akoos.photos.data.label.PhotoLabelRepository,
     private val photoListingDao: PhotoListingDao,
     private val listingSweepSnapshotDao: ListingSweepSnapshotDao,
     private val syncStateDao: SyncStateDao,
@@ -109,6 +119,17 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     private val offlineStore: OfflineStorageManager,
     private val hiddenStore: HiddenStorageManager,
     private val transferCenter: eu.akoos.photos.data.transfer.TransferCenter,
+    private val sdkDriveClientProvider: eu.akoos.photos.data.sdk.SdkDriveClientProvider,
+    private val widgetSignOut: eu.akoos.photos.widget.PhotoWidgetSignOut,
+    private val mlSyncSignOut: eu.akoos.photos.data.mlsync.MlSyncSignOut,
+    private val driveFolderMemory: eu.akoos.photos.data.mlsync.DriveFolderMemory,
+    private val pendingMetadataEditDao: eu.akoos.photos.data.db.dao.PendingMetadataEditDao,
+    private val importStagedDao: eu.akoos.photos.data.db.dao.ImportStagedDao,
+    private val importHistoryDao: eu.akoos.photos.data.db.dao.ImportHistoryDao,
+    private val importUploadedDao: eu.akoos.photos.data.db.dao.ImportUploadedDao,
+    private val importAlbumMemberDao: eu.akoos.photos.data.db.dao.ImportAlbumMemberDao,
+    private val photoLocationDao: eu.akoos.photos.data.db.dao.PhotoLocationDao,
+    private val ownerAlbumKeyCache: eu.akoos.photos.data.repository.drive.OwnerAlbumKeyCache,
 ) : DrivePhotoRepository {
 
     // Long-lived scope for fire-and-forget DAO lookups in the thumbnail request path.
@@ -139,23 +160,40 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override fun observeCloudPhotos(userId: UserId): Flow<List<CloudPhoto>> =
         streamService.observeCloudPhotos(userId)
 
+    override suspend fun cloudPhotosCaptured(userId: UserId, fromSec: Long, untilSec: Long): List<CloudPhoto> =
+        streamService.cloudPhotosCaptured(userId, fromSec, untilSec)
+
+    override suspend fun cloudPhotosByLinkIds(userId: UserId, linkIds: Collection<String>): List<CloudPhoto> =
+        streamService.cloudPhotosByLinkIds(userId, linkIds)
+
     override fun observeHiddenAlbumMemberLinkIds(): Flow<Set<String>> =
         albumService.observeHiddenAlbumMemberLinkIds()
 
     override fun observePhotosByLinkIds(linkIds: List<String>): Flow<List<CloudPhoto>> =
         streamService.observePhotosByLinkIds(linkIds)
 
-    override suspend fun refreshCloudPhotos(userId: UserId, force: Boolean): Unit =
+    // Each refresh may bring a pinned photo's trash from another device; its pin follows the replacement in the background.
+    override suspend fun refreshCloudPhotos(userId: UserId, force: Boolean) {
         streamService.refreshCloudPhotos(userId, force)
+        replaceFollower.get().afterRefresh(userId)
+    }
 
-    override suspend fun refreshCloudPhotosIncremental(userId: UserId): Unit =
+    override suspend fun refreshCloudPhotosIncremental(userId: UserId) {
         streamService.refreshCloudPhotosIncremental(userId)
+        replaceFollower.get().afterRefresh(userId)
+    }
 
     override suspend fun loadAlbums(userId: UserId): List<Album> =
         albumService.loadAlbums(userId)
 
     override suspend fun loadAlbumsCached(): List<Album> =
         albumService.loadAlbumsCached()
+
+    override suspend fun getCachedAlbumIdsForPhoto(photoLinkId: String): Set<String> =
+        albumService.getCachedAlbumIdsForPhoto(photoLinkId)
+
+    override fun observeAlbumsCached(): Flow<List<Album>> =
+        albumService.observeAlbumsCached()
 
     override suspend fun loadSharedAddableAlbumsCached(): List<Album> =
         albumService.loadSharedAddableAlbumsCached()
@@ -250,9 +288,17 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         photo: CloudPhoto,
         preResolvedLinkDetail: eu.akoos.photos.data.api.dto.BatchLinkDto?,
         onProgress: ((doneBytes: Long, totalBytes: Long) -> Unit)?,
-    ): File = downloadService.downloadFullResPhoto(
+    ): eu.akoos.photos.data.localcrypto.CachedOriginal = downloadService.downloadFullResPhoto(
         userId, photo, preResolvedLinkDetail, onProgress,
     )
+
+    override suspend fun recordFileLocation(userId: UserId, photo: CloudPhoto, fileUri: String) =
+        downloadService.recordFileFix(userId, photo, fileUri)
+
+    override suspend fun fileMayFillPlace(userId: UserId, photo: CloudPhoto): Boolean =
+        runCatching { downloadService.fileMayFillPlaceOf(userId, photo) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrDefault(false)
 
     override suspend fun uploadFile(
         userId: UserId,
@@ -265,7 +311,36 @@ class DrivePhotoRepositoryImpl @Inject constructor(
             doneBytes: Long,
             totalBytes: Long,
         ) -> Unit)?,
-    ): String = uploadService.uploadFile(userId, item, sha1HexContentDigest, uploadUri, xAttrMetadata, onProgress)
+    ): String = uploadService.uploadFile(
+        userId, item, sha1HexContentDigest, uploadUri, xAttrMetadata, onProgress = onProgress,
+    )
+
+    override suspend fun findUploadedPhoto(userId: UserId, name: String, sha1Hex: String): String? =
+        uploadService.findUploadedPhoto(userId, name, sha1Hex, cloudContentHash(sha1Hex))
+
+    override suspend fun carryToExistingPhoto(userId: UserId, item: LocalMediaItem, linkId: String) =
+        uploadService.carryToExistingPhoto(userId, item, linkId)
+
+    override suspend fun uploadFileLinked(
+        userId: UserId,
+        item: LocalMediaItem,
+        sha1HexContentDigest: String,
+        uploadUri: String,
+        xAttrMetadata: eu.akoos.photos.data.repository.drive.UploadXAttrMetadata,
+        mainPhotoLinkId: String?,
+        extraTags: Set<Int>,
+        onProgress: ((
+            phase: eu.akoos.photos.data.repository.drive.UploadPhase,
+            doneBytes: Long,
+            totalBytes: Long,
+        ) -> Unit)?,
+    ): String = uploadService.uploadFile(
+        userId, item, sha1HexContentDigest, uploadUri, xAttrMetadata,
+        mainPhotoLinkId = mainPhotoLinkId, extraTags = extraTags, onProgress = onProgress,
+    )
+
+    override fun discardPartialDownload(photo: CloudPhoto) =
+        downloadService.discardPartialDownload(photo.linkId, photo.mimeType)
 
     override suspend fun retryPendingOrphanDeletes(userId: UserId) =
         uploadService.retryPendingOrphanDeletes(userId)
@@ -303,14 +378,17 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override suspend fun createPhotoShareLink(userId: UserId, photoLinkId: String): String =
         albumSharingService.createPhotoShareLink(userId, photoLinkId)
 
-    override suspend fun getPhotoShareLink(userId: UserId, photoLinkId: String): String? =
-        albumSharingService.getPhotoShareLink(userId, photoLinkId)
+    override suspend fun getPhotoPublicLink(userId: UserId, photoLinkId: String) =
+        albumSharingService.getPhotoPublicLink(userId, photoLinkId)
 
     override suspend fun revokePhotoShareLink(userId: UserId, photoLinkId: String) =
         albumSharingService.revokePhotoShareLink(userId, photoLinkId)
 
-    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?): String =
+    override suspend fun setPhotoLinkPassword(userId: UserId, photoLinkId: String, password: String?) =
         albumSharingService.setPhotoLinkPassword(userId, photoLinkId, password)
+
+    override suspend fun setPhotoLinkExpiration(userId: UserId, photoLinkId: String, expiresAt: Long?) =
+        albumSharingService.setPhotoLinkExpiration(userId, photoLinkId, expiresAt)
 
     override suspend fun inviteToAlbum(
         userId: UserId,
@@ -339,6 +417,24 @@ class DrivePhotoRepositoryImpl @Inject constructor(
             failedCount = result.failedCount,
             totalRequested = result.totalRequested,
         )
+    }
+
+    override suspend fun saveSharedPhotosToOwnLibrary(
+        userId: UserId,
+        albumLinkId: String,
+        photoLinkIds: List<String>,
+    ): DrivePhotoRepository.SaveSharedPhotosOutcome {
+        val album = loadSharedWithMeAlbumsCached().firstOrNull { it.linkId == albumLinkId }
+        val shareId = album?.sharingShareId ?: error("the shared album is not known")
+        val volumeId = album.volumeId ?: error("the shared album has no volume")
+        val result = albumSharingService.saveSharedPhotosToOwnLibrary(
+            userId = userId,
+            sharingShareId = shareId,
+            sourceAlbumLinkId = albumLinkId,
+            sourceVolumeId = volumeId,
+            photoLinkIds = photoLinkIds,
+        )
+        return DrivePhotoRepository.SaveSharedPhotosOutcome(result.copiedCount, result.failedCount, result.skippedCount)
     }
 
     override fun startSaveSharedAlbumToOwnLibrary(
@@ -434,9 +530,9 @@ class DrivePhotoRepositoryImpl @Inject constructor(
 
     override fun observeSharedByMePhotos(linkIds: List<String>): Flow<List<SharedPhoto>> =
         // Chunked: the shared-by-me feed grows with how much the user has shared. The comparator
-        // restates observeByLinkIds' ORDER BY, though the feed order below is what actually ships.
-        linkIds.combineSqlChunks(compareByDescending<PhotoListingEntity> { it.captureTime }) { chunk ->
-            photoListingDao.observeByLinkIds(chunk)
+        // restates observeDisplayRowsByLinkIds' ORDER BY, though the feed order below is what actually ships.
+        linkIds.combineSqlChunks(compareByDescending<PhotoListingDisplayRow> { it.captureTime }) { chunk ->
+            photoListingDao.observeDisplayRowsByLinkIds(chunk)
         }.map { rows ->
             val byId = rows.associateBy { it.linkId }
             // Preserve the caller's order (the feed order) and drop rows the DB doesn't have yet.
@@ -473,14 +569,31 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override suspend fun acceptInvitation(userId: UserId, invitationId: String) =
         albumSharingService.acceptInvitation(userId, invitationId)
 
-    override suspend fun clearCacheForSignOut(userId: UserId) {
-        // FIRST, and awaited: the full cloud walk runs on the app scope so it survives the screen
+    /** Sends the corrected copies of edits still queued, whose originals are still on Drive, to the trash. */
+    private suspend fun trashSentEditCopies(userId: UserId) {
+        val rows = pendingMetadataEditDao.getAll().filter { it.userId == userId.id && it.newLinkId != null }
+        if (rows.isEmpty()) return
+        val listed = rows.map { it.linkId }.flatMapSqlChunks { photoListingDao.listedLinkIds(userId.id, it) }.toSet()
+        val copies = sentCopiesBesideOriginals(rows, userId.id, listed)
+        if (copies.isNotEmpty()) deleteFiles(userId, copies)
+    }
+
+    override suspend fun clearCacheForSignOut(userId: UserId, vault: VaultWipe) {
+        // FIRST, and awaited, on every sign-out route: an ML sync save or restore calls into this
+        // account's Drive SDK client and writes its face data, both of which go below. Its client is
+        // closed to new calls, the job cancelled, and its run waited for (bounded), so nothing calls
+        // into a freed client, re-creates one for the leaving account, or commits an import after the
+        // face wipe. A no-op when the Settings sign-out has stopped it already.
+        runCatching { mlSyncSignOut.stopFor(userId) }
+        // Then, and awaited: the full cloud walk runs on the app scope so it survives the screen
         // that started it, which also means it survives sign-out unless stopped here. Every wipe
         // below is undone by a walk still paginating past it — rows land back in photo_listing for
         // an account that is gone, decrypted with material wipeKeyCache is about to zero. Every
         // sign-out route reaches this method (explicit sign-out, force-logout, 2FA and key-check
         // failures all converge on onAccountDisabled), so this is the one place that covers them.
         runCatching { streamService.cancelRefreshFor(userId) }
+        // The map's GPS walk runs on its own scope too and would write fixes for the leaving account.
+        runCatching { cloudGpsBackfillScheduler.stop() }
         // Stop the background face-indexing walk and drop its in-session state BEFORE the rows below
         // are wiped, so it is already standing down when the wipe lands and writes no face for the
         // account that is leaving. Face embeddings are biometric data, so the rows go with the session.
@@ -498,6 +611,30 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         runCatching { personCoverDao.clearForUser(userId.id) }
         runCatching { personManualPhotoDao.clearForUser(userId.id) }
         runCatching { clusterSummaryDao.clearForUser(userId.id) }
+        runCatching { personNameDao.clearStates(userId.id) }
+        runCatching { personNameDao.clearChanges(userId.id) }
+        runCatching { personHiddenDao.clearForUser(userId.id) }
+        runCatching { albumOrderDao.deleteForUser(userId.id) }
+        runCatching { faceCurationTimeDao.clearForUser(userId.id) }
+        // The account's photo labels are its own private notes about its photos and leave with it.
+        runCatching { photoLabels.clearForUser(userId) }
+        // Where the account's Drive data folders were found leaves with it too.
+        runCatching { driveFolderMemory.clearUser(userId.id) }
+        // What the account queued and imported is free text and coordinates (descriptions, places, file
+        // and album names) about a library the next person on this phone does not own.
+        runCatching { trashSentEditCopies(userId) }
+        runCatching { pendingMetadataEditDao.clear() }
+        runCatching { importStagedDao.deleteAll() }
+        runCatching { importHistoryDao.deleteAll() }
+        runCatching { importUploadedDao.deleteAll() }
+        runCatching { importAlbumMemberDao.deleteAll() }
+        // The plaintext an ML sync import or export passes through, left behind by a run killed part
+        // way, and the names still waiting to be put back on detected faces go with the face rows.
+        runCatching { mlSyncSignOut.wipePlaintext() }
+        // Close and drop this account's Drive SDK client so nothing reuses it after the session ends. It
+        // stays closed to new calls until the account signs in again, and a call still running closes it
+        // on its way out rather than having it freed underneath.
+        runCatching { sdkDriveClientProvider.remove(userId) }
         // Wipe all plaintext key material before the user's tokens disappear, so even if the
         // process keeps running afterwards a heap inspection can't pull keys from this Singleton.
         shareService.wipeKeyCache()
@@ -508,6 +645,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         // Singleton that nothing else empties, so without this they outlive the session that could
         // read them, in a process that can keep running long after the account is gone.
         sharedAlbumKeyStore.clear()
+        // The account's own album keys the location and declared-size readers decrypted, held the same way.
+        ownerAlbumKeyCache.clear()
         // Cancel any in-flight Save-to-my-library copy and reset its state to Idle so a
         // re-login by a different user doesn't pick up a stale Running banner against the
         // old account's album linkId. The Job is rooted in a Singleton-scoped SupervisorJob
@@ -523,6 +662,9 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         runCatching { listingSweepSnapshotDao.clearForUser(userId.id) }
         runCatching { syncStateDao.deleteAll(userId.id) }
         runCatching { dayMetaDao.deleteAll(userId.id) }
+        // Where the account's photos were taken, Drive copies and device files alike, keyed by this account.
+        // A guest's fixes are stored under their own partition and stay.
+        runCatching { photoLocationDao.deleteForUser(userId.id) }
         // Drop the cached cloud album list so the next signed-in user doesn't see the previous
         // account's albums. Awaited now (the method is suspend) so the wipe completes before the
         // account is disabled.
@@ -532,10 +674,15 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         // keyed by volume-unique linkId (not user-partitioned), so this clears every pin's bytes;
         // a still-signed-in account simply re-downloads its pins on demand.
         runCatching { offlineStore.clearAllAndUnpin() }
-        // Wipe the decrypted Hidden vault blobs as well. The hidden index pref is cleared on the
-        // explicit sign-out, but the converged force-logout / 2FA-fail path only runs this method,
-        // so the vault must be emptied here for every sign-out route to leave no decrypted photos.
-        runCatching { hiddenStore.clearVault() }
+        // Empty the Hidden vault as far as the caller decided, file by named file. A vault file is the
+        // only copy a device-only photo has, so only the files the caller has dealt with go: a file it
+        // never looked at, such as one a hide was still moving, stays.
+        runCatching {
+            when (vault) {
+                VaultWipe.None -> Unit
+                is VaultWipe.Only -> hiddenStore.deleteVaultFiles(vault.uris)
+            }
+        }
         // Drop the cached perceptual fingerprints so one account's near-duplicate prints don't
         // linger for the next signed-in user. Keyed by linkId / uri (not user-partitioned), so
         // this clears every row; the background scheduler refills on demand for whoever is next.
@@ -549,6 +696,9 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         // left the previous account's readable bytes on disk for the next person to hold the phone.
         runCatching { downloadService.clearDecryptedCaches() }
         runCatching { transferCenter.clearHistory() }
+        // A placed widget's bitmap is a decrypted photo of this account drawn on the launcher, so it
+        // goes here, where a session the server ended is cleared as well as a Settings sign-out.
+        runCatching { widgetSignOut.clear(userId) }
     }
 
     override fun requestThumbnailDecrypt(userId: UserId, linkId: String) {
@@ -574,7 +724,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override fun prefetchThumbnailDecrypt(userId: UserId, linkIds: List<String>) {
         if (linkIds.isEmpty()) return
         thumbnailRequestScope.launch {
-            val entities = runCatching { photoListingDao.getByLinkIds(linkIds) }.getOrElse { emptyList() }
+            val entities = runCatching { linkIds.flatMapSqlChunks { photoListingDao.getByLinkIds(it) } }
+                .getOrElse { emptyList() }
             if (entities.isNotEmpty()) thumbnailScheduler.prefetch(userId, entities)
         }
     }
@@ -582,7 +733,9 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     override fun requestThumbnailDecrypt(userId: UserId, linkIds: List<String>) {
         if (linkIds.isEmpty()) return
         thumbnailRequestScope.launch {
-            val entities = runCatching { photoListingDao.getByLinkIds(linkIds) }.getOrElse { emptyList() }
+            // Sliced: an import run's detail warms the whole run, which can pass SQLite's host-variable cap.
+            val entities = runCatching { linkIds.flatMapSqlChunks { photoListingDao.getByLinkIds(it) } }
+                .getOrElse { emptyList() }
             entities.forEach { thumbnailScheduler.request(userId, it) }
         }
     }
@@ -591,8 +744,8 @@ class DrivePhotoRepositoryImpl @Inject constructor(
         thumbnailScheduler.backfillAll(userId)
     }
 
-    override suspend fun backfillCloudGps(userId: UserId) {
-        cloudGpsBackfillScheduler.backfillAll(userId)
+    override fun startCloudGpsBackfill(userId: UserId, respectHealthGate: Boolean) {
+        cloudGpsBackfillScheduler.start(userId, respectHealthGate)
     }
 
     override suspend fun backfillVideoDurations(userId: UserId) {
@@ -604,10 +757,13 @@ class DrivePhotoRepositoryImpl @Inject constructor(
     }
 
     override suspend fun backfillFaces(userId: UserId?) {
+        // A first scan waiting for the faces other devices saved starts the walk itself once they are in.
+        if (firstScanGate.get().holds(eu.akoos.photos.data.mlsync.MlDriveFileKind.FACES)) return
         faceIndexingScheduler.indexAll(userId)
     }
 
     override suspend fun backfillSemantic(userId: UserId?) {
+        if (firstScanGate.get().holds(eu.akoos.photos.data.mlsync.MlDriveFileKind.SEARCH)) return
         semanticIndexingScheduler.indexAll(userId)
     }
 }

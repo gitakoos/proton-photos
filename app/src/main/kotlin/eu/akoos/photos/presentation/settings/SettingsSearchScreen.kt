@@ -129,7 +129,13 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
     ),
     SettingsSearchEntry(
         R.string.settings_compress_photos, R.string.settings_metadata,
-        listOf("compress", "compression", "quality", "size", "resolution", "reduce", "shrink", "jpeg", "megapixel", "tömörítés", "minőség", "méret", "felbontás", "kicsinyítés"),
+        listOf("compress", "compression", "quality", "size", "resolution", "reduce", "shrink", "jpeg", "hdr", "ultra hdr", "megapixel", "tömörítés", "minőség", "méret", "felbontás", "kicsinyítés"),
+        Screen.BackupProcessing.route,
+        cloud = true,
+    ),
+    SettingsSearchEntry(
+        R.string.compression_codec, R.string.settings_metadata,
+        listOf("codec", "h.264", "h264", "avc", "h.265", "h265", "hevc", "av1", "hdr", "kodek"),
         Screen.BackupProcessing.route,
         cloud = true,
     ),
@@ -147,6 +153,12 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
         Screen.AiSettings.route,
     ),
     SettingsSearchEntry(
+        R.string.settings_face_file_link, R.string.settings_ai_section,
+        listOf("import", "face file", "face index", "ppfi", "restore faces", "arcok importálása", "arcindex", "visszaállítás"),
+        Screen.AiSettings.route,
+        cloud = true,
+    ),
+    SettingsSearchEntry(
         R.string.settings_ai_ocr, R.string.settings_ai_section,
         listOf("text", "ocr", "copy text", "read text", "scan", "szöveg"),
         Screen.AiSettings.route,
@@ -155,6 +167,13 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
         R.string.settings_face_section, R.string.settings_ai_section,
         listOf("face", "faces", "people", "recognition", "arc", "emberek"),
         Screen.FaceRecognition.route,
+    ),
+
+    // ── Labels ─────────────────────────────────────────────────────────────────
+    SettingsSearchEntry(
+        R.string.label_section_title, R.string.settings_more_title,
+        listOf("labels", "label", "rename", "merge", "keywords", "címke", "címkék", "átnevezés"),
+        Screen.LabelsSettings.route,
     ),
 
     // ── Privacy & security ─────────────────────────────────────────────────────
@@ -176,18 +195,22 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         R.string.settings_strip_share, R.string.settings_privacy_security,
         listOf("metadata", "exif", "strip", "share", "sharing", "location", "gps", "megosztás", "metaadat", "helyadat"),
-        Screen.ShareMetadata.route,
+        Screen.PrivacySecuritySettings.route,
     ),
     SettingsSearchEntry(
-        R.string.settings_offline_photos, R.string.settings_privacy_security,
-        listOf("offline", "download", "available offline", "pinned", "letöltés"),
-        Screen.Offline.route,
-        cloud = true,
+        R.string.settings_external_picker, R.string.settings_privacy_security,
+        listOf("picker", "pick", "choose", "other apps", "attach", "választó", "kiválasztás", "más alkalmazások", "csatolás"),
+        Screen.PrivacySecuritySettings.route,
     ),
     SettingsSearchEntry(
         R.string.settings_hidden_photos, R.string.settings_privacy_security,
         listOf("hidden", "hide", "vault", "private", "secret", "conceal", "rejtett", "széf", "titkos", "elrejtés"),
         Screen.HiddenAlbum.route,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_vault_password, R.string.settings_privacy_security,
+        listOf("vault", "password", "zip", "hidden", "forced logout", "jelszó", "széf", "titkosított"),
+        Screen.PrivacySecuritySettings.route,
     ),
     SettingsSearchEntry(
         R.string.permissions_title, R.string.settings_privacy_security,
@@ -212,14 +235,49 @@ fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
         Screen.ThemeSettings.route,
     ),
     SettingsSearchEntry(
+        R.string.settings_seasonal_logo, R.string.settings_appearance,
+        listOf("seasonal", "logo", "holiday", "christmas", "festive", "ünnepi", "karácsony", "logó"),
+        Screen.ThemeSettings.route,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_liquid_glass, R.string.settings_appearance,
+        listOf("liquid glass", "glass", "blur", "frosted", "translucent", "üveg", "folyékony üveg", "elmosás", "homályos"),
+        Screen.ThemeSettings.route,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_app_icon, R.string.settings_appearance,
+        listOf("icon", "app icon", "launcher", "disguise", "hide", "clock", "calculator", "notes", "logo", "name", "santa", "christmas", "ikon", "alkalmazás ikon", "álcázás", "elrejtés", "óra", "számológép", "jegyzetek", "név", "mikulás", "karácsony"),
+        Screen.AppIcon.route,
+    ),
+    SettingsSearchEntry(
         R.string.language_section, R.string.settings_appearance,
-        listOf("language", "locale", "nyelv"),
+        listOf("language", "locale", "nyelv", "dil"),
         Screen.LanguageSettings.route,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_time_format, R.string.settings_appearance,
+        listOf("time", "clock", "24", "12", "hour", "am", "pm", "idő", "óra"),
+        Screen.ClockFormatSettings.route,
     ),
     SettingsSearchEntry(
         R.string.settings_timeline, R.string.settings_appearance,
         listOf("timeline", "layout", "grid", "categories", "idővonal"),
         Screen.TimelineFilter.route,
+    ),
+    SettingsSearchEntry(
+        R.string.gallery_tab_albums, R.string.settings_appearance,
+        listOf("albums", "cover size", "columns", "collection", "default filter", "albumok", "borító"),
+        Screen.AlbumsSettings.route,
+    ),
+    SettingsSearchEntry(
+        R.string.gallery_category_people, R.string.settings_appearance,
+        listOf("people", "faces", "person", "cover size", "columns", "list", "grid", "emberek", "arcok"),
+        Screen.PeopleSettings.route,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_viewer_long_press, R.string.settings_viewer,
+        listOf("long press", "hold", "press and hold", "menu", "one hand", "viewer", "text", "select", "copy", "ocr", "hosszú nyomás", "nyomva tartás", "menü", "szöveg", "kijelölés", "másolás"),
+        Screen.ViewerSettings.route,
     ),
 
     // ── Help & about ───────────────────────────────────────────────────────────
