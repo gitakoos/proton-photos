@@ -1,18 +1,27 @@
 <p align="center">
-  <img src="docs/logo.png" alt="Photos for Proton" width="96" />
+  <a href="https://www.photosforproton.eu"><img src="https://raw.githubusercontent.com/gitakoos/proton-photos/beta/docs/banner.png" alt="Photos for Proton on a phone and a desktop" width="100%" /></a>
 </p>
 
-<h1 align="center">Photos for Proton</h1>
+<p align="center">
+  <a href="https://github.com/gitakoos/proton-photos/releases/latest"><img src="https://img.shields.io/badge/Download-Android-8B7CFF?style=for-the-badge&logo=android&logoColor=white" alt="Download for Android" /></a>
+  <a href="https://github.com/gitakoos/photos-desktop/releases/latest"><img src="https://img.shields.io/badge/Download-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-8B7CFF?style=for-the-badge" alt="Download for Windows, Linux and macOS" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/gitakoos/proton-photos">Android app</a> ·
+  <a href="https://github.com/gitakoos/photos-desktop">Desktop app</a> ·
+  <a href="https://www.photosforproton.eu">www.photosforproton.eu</a>
+</p>
 
 <p align="center">
   End-to-end encrypted photo backup and browsing for your Proton Drive Photos library.<br />
-  <strong>Unofficial</strong> open-source Android client built against the publicly documented Drive API by
+  <strong>Unofficial</strong> open-source Android client built mostly on Proton's own Drive SDK by
   <a href="https://akoos.eu">Akoos</a>. Not affiliated with Proton AG.
 </p>
 
 <p align="center">
   <a href="https://github.com/gitakoos/proton-photos/releases/latest"><img src="https://img.shields.io/github/v/release/gitakoos/proton-photos?label=release&color=blue" alt="Release" /></a>
-  <a href="https://github.com/gitakoos/proton-photos/releases"><img src="https://img.shields.io/github/downloads/gitakoos/proton-photos/total?label=downloads&color=8B7CFF" alt="Downloads" /></a>
+  <a href="https://github.com/gitakoos/proton-photos/releases"><img src="https://img.shields.io/github/downloads/gitakoos/proton-photos/total?label=all%20downloads&color=8B7CFF" alt="Downloads" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License" /></a>
   <img src="https://img.shields.io/badge/minSdk-26-orange" alt="Min SDK" />
   <a href="https://www.photosforproton.eu"><img src="https://img.shields.io/badge/website-photosforproton.eu-8B7CFF" alt="Website" /></a>
